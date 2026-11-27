@@ -262,6 +262,7 @@
     "created": "Created. Write it, send it for review: visitors see it once approved.",
     "create": "Create",
     "default_title_faq": "Frequently asked questions",
-    "default_title_update": "Security updates"
+    "default_title_update": "Security updates",
+    "show_again": "Show again"
   }
 }

@@ -262,6 +262,7 @@
     "created": "Dibuat. Tulis isinya, lalu kirim untuk ditinjau: pengunjung akan melihatnya setelah disetujui.",
     "create": "Buat",
     "default_title_faq": "Pertanyaan yang sering diajukan",
-    "default_title_update": "Pembaruan keamanan"
+    "default_title_update": "Pembaruan keamanan",
+    "show_again": "Tampilkan lagi"
   }
 }

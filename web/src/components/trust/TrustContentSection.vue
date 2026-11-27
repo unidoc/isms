@@ -42,9 +42,12 @@
               <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" /></svg>
             </button>
           </div>
+          <button v-if="row.hidden_reason" type="button" data-trust="show-again" :disabled="busy" @click="showAgain(row)"
+            class="px-2.5 py-1 text-xs rounded-md bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-50 disabled:cursor-not-allowed">{{ $t('trust_manager.content.show_again') }}</button>
           <button type="button" data-trust="remove" :disabled="busy" @click="ask = row"
             class="text-xs text-slate-400 hover:text-red-400 transition-colors">{{ $t('trust_manager.documents.remove') }}</button>
         </div>
+        <p v-if="rowErrors[row.id]" class="text-xs text-red-400" role="alert" data-trust="row-error">{{ rowErrors[row.id] }}</p>
         <p v-if="parseError(row)" class="text-xs text-amber-300 border border-amber-500/30 bg-amber-500/10 rounded-lg px-3 py-2" role="status" data-trust="parse-error">{{ parseError(row) }}</p>
         <ul v-if="row.content.warnings.length" class="text-xs text-amber-300/90 list-disc pl-5 space-y-0.5" data-trust="warnings">
           <li v-for="(w, i) in row.content.warnings" :key="i" data-trust="warning">{{ warningText(w) }}</li>
@@ -221,6 +224,25 @@ async function changeLevel(row, ev) {
   } catch (e) {
     ev.target.value = row.access_level
     await fail(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+// A hidden item (its document was retired or deleted) is shown again only by the
+// manager, once the document is live: a restore never does it by itself. The
+// server answers 409 while the document is still retired or deleted.
+const rowErrors = ref({})
+async function showAgain(row) {
+  busy.value = true
+  rowErrors.value = { ...rowErrors.value, [row.id]: '' }
+  try {
+    const out = await api.republishTrustContentItem(row.id)
+    items.value = items.value.map((r) => (r.id === row.id ? out : r))
+    emit('changed')
+  } catch (e) {
+    rowErrors.value = { ...rowErrors.value, [row.id]: renderApiError(e) || t('common.state.unknown') }
+    if (e?.status === 404) await load()
   } finally {
     busy.value = false
   }

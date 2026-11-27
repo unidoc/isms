@@ -262,6 +262,7 @@
     "created": "Erstellt. Schreiben Sie den Inhalt und senden Sie ihn zur Prüfung: Besucher sehen ihn nach der Freigabe.",
     "create": "Erstellen",
     "default_title_faq": "Häufig gestellte Fragen",
-    "default_title_update": "Sicherheitsneuigkeiten"
+    "default_title_update": "Sicherheitsneuigkeiten",
+    "show_again": "Wieder anzeigen"
   }
 }

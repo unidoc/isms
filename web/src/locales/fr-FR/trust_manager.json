@@ -262,6 +262,7 @@
     "created": "Créé. Rédigez-le puis envoyez-le en relecture : les visiteurs le verront une fois approuvé.",
     "create": "Créer",
     "default_title_faq": "Questions fréquentes",
-    "default_title_update": "Actualités de sécurité"
+    "default_title_update": "Actualités de sécurité",
+    "show_again": "Afficher à nouveau"
   }
 }

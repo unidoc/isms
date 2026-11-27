@@ -340,3 +340,37 @@ test('create errors show inline in the dialog: the 409 codes, an existing id and
     assert.ok(still, 'the dialog stays open')
   }
 })
+
+test('a hidden row has Show again: it POSTs republish and the row shows the item again', async () => {
+  const hidden = row(A, 'card', 'card-a', 'Alpha', 1, { hidden_reason: 'retired' }, { status: 'hidden', document_status: 'retired' })
+  const back = row(A, 'card', 'card-a', 'Alpha', 1)
+  const calls = stub([hidden, row(B, 'card', 'card-b', 'Beta', 2)], (m, p) => { if (m === 'POST' && p.endsWith('/republish')) return json(200, back) })
+  let before, after, visibleHas
+  await mount(async (host, settle) => {
+    visibleHas = !!rowEl(host, 'card-b').querySelector('[data-trust="show-again"]')
+    before = rowEl(host, 'card-a').querySelector('[data-trust="status"]').textContent.trim()
+    click(rowEl(host, 'card-a'), '[data-trust="show-again"]')
+    await settle(() => calls.some(c => c.method === 'POST'))
+    await flush()
+    after = rowEl(host, 'card-a').querySelector('[data-trust="status"]').textContent.trim()
+    assert.equal(rowEl(host, 'card-a').querySelector('[data-trust="show-again"]'), null)
+  })
+  assert.equal(visibleHas, false, 'only hidden rows have it')
+  assert.equal(before, 'Hidden: document retired')
+  assert.equal(after, 'Showing v1.0')
+  assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.path), [`/trust-center/items/${A}/republish`])
+})
+
+test('Show again while the document is still retired shows the server error on the row', async () => {
+  const hidden = row(A, 'card', 'card-a', 'Alpha', 1, { hidden_reason: 'deleted' }, { status: 'hidden', document_status: '' })
+  stub([hidden], (m, p) => { if (m === 'POST') return json(409, { message: 'raw', code: 'trust_document_retired' }) })
+  let err, status
+  await mount(async (host, settle) => {
+    click(rowEl(host, 'card-a'), '[data-trust="show-again"]')
+    await settle(h => h.includes('data-trust="row-error"'))
+    err = rowEl(host, 'card-a').querySelector('[data-trust="row-error"]').textContent.trim()
+    status = rowEl(host, 'card-a').querySelector('[data-trust="status"]').textContent.trim()
+  })
+  assert.ok(err.includes('retired document cannot be published') && !err.includes('raw'), err)
+  assert.equal(status, 'Hidden: document deleted')
+})

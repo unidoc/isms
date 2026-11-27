@@ -262,6 +262,7 @@
     "created": "Creado. Escríbalo y envíelo a revisión: los visitantes lo verán una vez aprobado.",
     "create": "Crear",
     "default_title_faq": "Preguntas frecuentes",
-    "default_title_update": "Novedades de seguridad"
+    "default_title_update": "Novedades de seguridad",
+    "show_again": "Mostrar de nuevo"
   }
 }

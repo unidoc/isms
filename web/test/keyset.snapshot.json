@@ -2920,6 +2920,7 @@
   "trust_manager.content.reason_render_failed",
   "trust_manager.content.remove_body",
   "trust_manager.content.remove_title",
+  "trust_manager.content.show_again",
   "trust_manager.content.status_draft",
   "trust_manager.content.status_error",
   "trust_manager.content.status_hidden_deleted",

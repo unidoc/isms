@@ -262,6 +262,7 @@
     "created": "作成しました。内容を書いてレビューに送ってください。承認されると訪問者に表示されます。",
     "create": "作成",
     "default_title_faq": "よくある質問",
-    "default_title_update": "セキュリティ更新情報"
+    "default_title_update": "セキュリティ更新情報",
+    "show_again": "再表示"
   }
 }

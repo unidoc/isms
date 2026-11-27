@@ -262,6 +262,7 @@
     "created": "Búið til. Skrifaðu það og sendu til yfirferðar: gestir sjá það þegar það hefur verið samþykkt.",
     "create": "Búa til",
     "default_title_faq": "Algengar spurningar",
-    "default_title_update": "Öryggisuppfærslur"
+    "default_title_update": "Öryggisuppfærslur",
+    "show_again": "Sýna aftur"
   }
 }

@@ -91,11 +91,8 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
 	folder := strings.Trim(strings.TrimSpace(req.Folder), "/")
-	docID := strings.ToLower(strings.TrimSpace(req.DocumentID))
-	if docID == "" {
-		docID = trustSlug(title)
-	}
-	if !trustDocIDPattern.MatchString(docID) {
+	explicitID := strings.ToLower(strings.TrimSpace(req.DocumentID))
+	if explicitID != "" && !trustDocIDPattern.MatchString(explicitID) {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
 	level := req.AccessLevel
@@ -119,21 +116,53 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 	if !st.DocFolderExists(folder) {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
-	if st.FindDocumentByID(docID) != "" {
-		return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("document_id %q already exists", docID))
+	// An explicit id that is not free is a 409. Without one, the first free
+	// candidate is used: the slug of the title (trust-<kind> when it has no
+	// Latin letters or digits), then -2 to -20.
+	var docID string
+	if explicitID != "" {
+		free, err := s.trustContentIDFree(ctx, orgID, st, folder, explicitID)
+		if err != nil {
+			return trustInternalError(c, "checking the document id", err)
+		}
+		if !free {
+			return trustContentIDTaken(explicitID)
+		}
+		docID = explicitID
+	} else {
+		for _, cand := range trustIDCandidates(title, req.Kind) {
+			free, err := s.trustContentIDFree(ctx, orgID, st, folder, cand)
+			if err != nil {
+				return trustInternalError(c, "checking the document id", err)
+			}
+			if free {
+				docID = cand
+				break
+			}
+		}
+		if docID == "" {
+			return trustContentIDTaken(trustIDCandidates(title, req.Kind)[0])
+		}
 	}
 	// One trust role per document is the other direction of the guard on
-	// publishing a document: a new document has no role, and an id that is
-	// in use is refused above, so a card never takes over an existing document.
+	// publishing a document: a new document has no role, and an id with any
+	// history or item is refused above, so a card never takes over a document.
 
 	actor := getUserEmail(c)
 	item := &db.TrustCenterItem{Kind: req.Kind, Reference: docID, AccessLevel: level}
-	spec := newDocumentSpec{
+	nd := s.prepareNewDocument(ctx, actor, newDocumentSpec{
 		Folder: folder, Filename: docID + ".md", DocumentID: docID, Title: title,
 		Content: trustStarterBody(req.Kind, title, trustNow().UTC().Format("2006-01-02")),
-	}
+	})
+	// Only the git write runs inside the transaction; the search index, activity
+	// and notifications follow once it has committed.
 	err = s.db.CreateTrustContentItem(ctx, orgID, item, actor, func(ctx context.Context) error {
-		_, _, err := s.writeNewDocument(ctx, orgID, st, actor, spec)
+		if free, err := trustContentPathFree(st, folder, docID); err != nil {
+			return err
+		} else if !free {
+			return db.ErrTrustContentIDTaken
+		}
+		_, err := nd.commit(st)
 		return err
 	})
 	switch {
@@ -141,11 +170,12 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 		return apiError(http.StatusConflict, CodeTrustContentExists)
 	case errors.Is(err, db.ErrTrustCardLimit):
 		return apiError(http.StatusConflict, CodeTrustCardLimit, Count(db.TrustMaxCards))
-	case errors.Is(err, db.ErrTrustItemAlreadyPublished):
-		return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("document_id %q already exists", docID))
+	case errors.Is(err, db.ErrTrustContentIDTaken), errors.Is(err, db.ErrTrustItemAlreadyPublished):
+		return trustContentIDTaken(docID)
 	case err != nil:
 		return trustInternalError(c, "creating content", err)
 	}
+	s.afterDocumentCreated(ctx, orgID, nd)
 	created, err := s.db.GetTrustCenterItem(ctx, orgID, item.PublicID)
 	if err != nil {
 		return trustInternalError(c, "reading trust center item", err)
@@ -155,6 +185,51 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 		return err
 	}
 	return c.JSON(http.StatusCreated, row)
+}
+
+func trustContentIDTaken(id string) error {
+	return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("document_id %q already exists", id))
+}
+
+// trustIDCandidates are the ids a new document may take when the manager gave
+// none, in order: the slug of the title (trust-<kind> when the slug is empty),
+// then the same with -2 to -20.
+func trustIDCandidates(title, kind string) []string {
+	base := trustSlug(title)
+	if base == "" {
+		base = "trust-" + kind
+	}
+	if len(base) > 90 {
+		base = strings.TrimRight(base[:90], "-")
+	}
+	out := []string{base}
+	for i := 2; i <= 20; i++ {
+		out = append(out, fmt.Sprintf("%s-%d", base, i))
+	}
+	return out
+}
+
+// trustContentPathFree reports that documents/<folder>/<id>.md is not a file at
+// HEAD, whatever document_id that file carries: committing over it would erase
+// another document.
+func trustContentPathFree(st *store.Store, folder, id string) (bool, error) {
+	has, err := st.HasFileAtHead("documents/" + folder + "/" + id + ".md")
+	return !has, err
+}
+
+// trustContentIDFree reports whether a new document may take id: no document
+// with that id at HEAD, no file at the target path, no recorded versions (a
+// deleted document keeps its versions, and visitors would be served that old
+// approved text under the new document) and no trust item of any kind.
+func (s *Server) trustContentIDFree(ctx context.Context, orgID int, st *store.Store, folder, id string) (bool, error) {
+	if st.FindDocumentByID(id) != "" {
+		return false, nil
+	}
+	if free, err := trustContentPathFree(st, folder, id); err != nil || !free {
+		return false, err
+	}
+	used, err := s.db.TrustDocIDInUse(ctx, orgID, id)
+	return !used, err
 }
 
 // DELETE /api/v1/trust-center/items/:id removes a card, FAQ or updates item. The
@@ -182,6 +257,56 @@ func (s *Server) handleDeleteTrustContentItem(c echo.Context) error {
 		return trustInternalError(c, "removing item", err)
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+// POST /api/v1/trust-center/items/:id/republish shows a hidden card, FAQ or
+// updates item again, at its current level. Restoring a retired or deleted
+// document never republishes by itself: the manager does it here, once the
+// document is live. A document that is still retired or deleted is a 409
+// (trust_document_retired). An item that is not hidden is answered as it is.
+func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
+	if err := requireRole(c, "admin", "manager"); err != nil {
+		return err
+	}
+	orgID := getOrgID(c)
+	ctx := c.Request().Context()
+	it, err := s.db.GetTrustCenterItem(ctx, orgID, c.Param("id"))
+	if errors.Is(err, db.ErrTrustItemNotFound) {
+		return errNotFound("item")
+	}
+	if err != nil {
+		return trustInternalError(c, "reading trust center item", err)
+	}
+	if !trustContentKind(it.Kind) {
+		return apiError(http.StatusBadRequest, CodeInvalidRequest)
+	}
+	st, err := s.storeForOrg(ctx, orgID)
+	if err != nil {
+		return trustInternalError(c, "opening repository", err)
+	}
+	if it.HiddenAt != nil {
+		head, err := s.trustDocumentHead(ctx, st, orgID, it.Reference)
+		if err != nil {
+			return trustInternalError(c, "reading document", err)
+		}
+		if trustHideReason(head) != "" {
+			return apiError(http.StatusConflict, CodeTrustDocumentRetired)
+		}
+		if err := s.db.RepublishTrustCenterItem(ctx, orgID, it.ID, it.AccessLevel, getUserEmail(c)); err != nil {
+			if errors.Is(err, db.ErrTrustItemNotFound) {
+				return errNotFound("item")
+			}
+			return trustInternalError(c, "showing the item again", err)
+		}
+		if it, err = s.db.GetTrustCenterItem(ctx, orgID, it.PublicID); err != nil {
+			return trustInternalError(c, "reading trust center item", err)
+		}
+	}
+	row, err := s.trustManagerRow(c, orgID, &st, it)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, row)
 }
 
 // trustManagerContent is the content summary of a card, FAQ or updates row.

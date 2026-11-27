@@ -140,22 +140,29 @@ type trustDocInfo struct {
 // organization against the repository and returns the servable ones keyed by
 // document id. An item whose document is retired or deleted at HEAD is hidden
 // (D6) and left out; one with no approved version is left out. Computed once
-// per request. Card, FAQ and updates items are hidden by the same rule.
+// per request. Only document items: the callers that never serve cards, the FAQ
+// or updates (the document page, the overview, the NDA) pay nothing for them.
 func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []db.TrustCenterItem) (map[string]*trustDocInfo, error) {
-	docs, _, err := s.trustServableItems(ctx, orgID, items)
+	docs, _, err := s.trustServableItems(ctx, orgID, items, nil)
 	return docs, err
 }
 
-// trustServableItems is trustServableDocuments plus the set of card, FAQ and
-// updates items (by item id) whose document is neither retired nor deleted at
-// HEAD and could be read; the caller resolves their content, which needs the
-// documents map for its links.
-func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.TrustCenterItem) (map[string]*trustDocInfo, map[int64]bool, error) {
+// trustServableItems is trustServableDocuments plus, for the card, FAQ and
+// updates items that wantContent accepts, the set (by item id) whose document is
+// neither retired nor deleted at HEAD and could be read; such an item that is
+// retired or deleted is hidden. wantContent is asked before any repository read,
+// so a caller passes "this viewer may read the level" and a viewer who may not
+// costs nothing. The caller resolves the content, which needs the documents map
+// for its links. A nil wantContent skips every content item.
+func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.TrustCenterItem, wantContent func(db.TrustCenterItem) bool) (map[string]*trustDocInfo, map[int64]bool, error) {
 	out := map[string]*trustDocInfo{}
 	live := map[int64]bool{}
 	var st *store.Store
 	for _, it := range items {
-		if (it.Kind != db.TrustKindDocument && !trustContentKind(it.Kind)) || it.HiddenAt != nil {
+		if it.HiddenAt != nil {
+			continue
+		}
+		if it.Kind != db.TrustKindDocument && !(trustContentKind(it.Kind) && wantContent != nil && wantContent(it)) {
 			continue
 		}
 		if st == nil {

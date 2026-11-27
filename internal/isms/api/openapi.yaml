@@ -1668,8 +1668,14 @@ paths:
         merged. Everything is validated first and nothing is written on a refusal:
         400 (`invalid_request`) for an unknown kind, an empty or over-long title, a
         folder that does not exist, an invalid `document_id` or an access level
-        other than `public` or `gated`; 409 for a `document_id` that exists (the
-        same message as `POST /documents`), `trust_content_exists` when a FAQ or an
+        other than `public` or `gated`. Without a `document_id` the id is the slug
+        of the title (`trust-card`, `trust-faq` or `trust-update` when the title has
+        no Latin letters or digits), or the first of that with `-2` to `-20` that is
+        free; 409 when none is. An id is free only when no document has it at
+        HEAD, no file exists at `documents/<folder>/<id>.md`, no version was ever
+        recorded for it (a deleted document keeps its versions) and no trust item
+        of any kind refers to it; an explicit `document_id` that is not free is a
+        409 (the same message as `POST /documents`), `trust_content_exists` when a FAQ or an
         updates item already exists (one each), and `trust_card_limit` at 50
         cards. Answers with the item as `GET /trust-center/items` lists it.
       requestBody:
@@ -1687,6 +1693,40 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409':
           description: The document id exists, or code `trust_content_exists` or `trust_card_limit`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trust-center/items/{id}/republish:
+    post:
+      tags: [Trust Center]
+      summary: Show a hidden card, FAQ or updates item again
+      description: >-
+        Admin or manager only. A card, FAQ or updates item is hidden when its
+        document is retired or deleted, and restoring the document never shows it
+        again by itself. This shows it again at its current level when the
+        document is live at HEAD; 409 with code `trust_document_retired` while it
+        is still retired or deleted. An item that is not hidden is answered as it
+        is, with nothing written. 400 (`invalid_request`) for any other kind;
+        404 for an id that is not a UUID, is unknown, or belongs to another
+        organization. Answers with the item as `GET /trust-center/items` lists it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: Public id of the item.
+      responses:
+        '200':
+          description: The item after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustCenterManagerItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The document is still retired or deleted (code `trust_document_retired`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

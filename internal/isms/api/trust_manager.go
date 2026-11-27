@@ -471,8 +471,17 @@ func (s *Server) handlePatchTrustItem(c echo.Context) error {
 		if err != nil {
 			return trustInternalError(c, "reading document", err)
 		}
-		served, err := s.trustServed(ctx, st, orgID, it.Reference)
-		if err != nil {
+		// The version that counts is the one visitors are served: for a card,
+		// FAQ or updates item the newest approved version that parses, not
+		// merely the newest approved one.
+		var served *trustServedVersion
+		if trustContentKind(it.Kind) {
+			res, err := s.trustServedContent(ctx, st, orgID, it.Reference, it.Kind, trustLinkPolicy{})
+			if err != nil {
+				return trustInternalError(c, "resolving served version", err)
+			}
+			served = res.Served
+		} else if served, err = s.trustServed(ctx, st, orgID, it.Reference); err != nil {
 			return trustInternalError(c, "resolving served version", err)
 		}
 		classes := []string{head.Classification}

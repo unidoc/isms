@@ -342,7 +342,9 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 	if err != nil {
 		return trustPublicError(c, err)
 	}
-	docs, live, err := s.trustServableItems(ctx, org.ID, rows)
+	// A content item is looked at in the repository only when this viewer may
+	// read its level: an anonymous visitor does not cost a read for a gated card.
+	docs, live, err := s.trustServableItems(ctx, org.ID, rows, func(it db.TrustCenterItem) bool { return trustViewerMayRead(it.AccessLevel, v) })
 	if err != nil {
 		return trustPublicError(c, err)
 	}

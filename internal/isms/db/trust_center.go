@@ -254,7 +254,32 @@ var (
 	ErrTrustContentExists = errors.New("the trust center already has an item of this kind")
 	// ErrTrustCardLimit: the organization already has TrustMaxCards card items.
 	ErrTrustCardLimit = errors.New("the trust center has the most card items it can have")
+	// ErrTrustContentIDTaken: the document id has history (recorded versions) or
+	// a trust item of some kind, so a new document must not reuse it.
+	ErrTrustContentIDTaken = errors.New("the document id is already in use")
 )
+
+type trustRowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// trustDocIDInUse reports whether docID has recorded versions or any trust item
+// (of any kind, hidden included) in the organization. A deleted document keeps
+// its versions, so a new document with the same id would be served the old one's
+// approved text.
+func trustDocIDInUse(ctx context.Context, q trustRowQuerier, orgID int, docID string) (bool, error) {
+	var used bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM document_versions WHERE organization_id = $1 AND lower(document_id) = lower($2))
+		    OR EXISTS (SELECT 1 FROM trust_center_items WHERE organization_id = $1 AND lower(reference) = lower($2))
+	`, orgID, docID).Scan(&used)
+	return used, err
+}
+
+// TrustDocIDInUse is trustDocIDInUse for callers outside a transaction.
+func (d *DB) TrustDocIDInUse(ctx context.Context, orgID int, docID string) (bool, error) {
+	return trustDocIDInUse(ctx, d.pool, orgID, docID)
+}
 
 // CreateTrustContentItem inserts a card, FAQ or updates item and then calls
 // write, all in one transaction: when write fails the item is rolled back, and
@@ -291,6 +316,13 @@ func (d *DB) CreateTrustContentItem(ctx context.Context, orgID int, item *TrustC
 			return ErrTrustCardLimit
 		case item.Kind != TrustKindCard && n > 0:
 			return ErrTrustContentExists
+		}
+		// Checked again under the lock: another request may have used the id
+		// since the caller looked.
+		if used, err := trustDocIDInUse(ctx, tx, orgID, item.Reference); err != nil {
+			return err
+		} else if used {
+			return ErrTrustContentIDTaken
 		}
 		if err := publishTrustCenterItemTx(ctx, tx, orgID, item, actor); err != nil {
 			return err

@@ -603,6 +603,7 @@ func (s *Server) routes() {
 	api.PATCH("/trust-center/items/:id", s.handlePatchTrustItem)
 	api.DELETE("/trust-center/items/:id", s.handleDeleteTrustContentItem)
 	api.POST("/trust-center/content", s.handleCreateTrustContent)
+	api.POST("/trust-center/items/:id/republish", s.handleRepublishTrustContentItem)
 	api.GET("/trust-center/preview", s.handleTrustPreviewOverview)
 	api.GET("/trust-center/preview/items", s.handleTrustPreviewItems)
 	api.GET("/trust-center/preview/documents/:id", s.handleTrustPreviewDocument)
@@ -1706,16 +1707,20 @@ func (s *Server) handleCreateDocument(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", err))
 	}
 
-	commitHash, gitPath, err := s.writeNewDocument(c.Request().Context(), orgID, st, getUserEmail(c), newDocumentSpec{
+	email := getUserEmail(c)
+	nd := s.prepareNewDocument(c.Request().Context(), email, newDocumentSpec{
 		Folder: req.Folder, Filename: req.Filename, DocumentID: req.DocumentID, Title: req.Title,
 		Type: req.Type, Content: req.Content, Author: req.Author,
 	})
+	commitHash, err := nd.commit(st)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	s.afterDocumentCreated(c.Request().Context(), orgID, nd)
+
 	return c.JSON(http.StatusCreated, map[string]string{
 		"document_id": req.DocumentID,
-		"path":        gitPath,
+		"path":        nd.gitPath,
 		"commit":      commitHash,
 	})
 }
@@ -1725,11 +1730,21 @@ type newDocumentSpec struct {
 	Folder, Filename, DocumentID, Title, Type, Content, Author string
 }
 
-// writeNewDocument writes a new draft document: frontmatter, the body, the git
-// commit, the search-index invalidation and the activity log. It is the one
-// code path of POST /documents and of the trust center's content creation. The
-// caller has checked that the document_id is unused.
-func (s *Server) writeNewDocument(ctx context.Context, orgID int, st *store.Store, email string, req newDocumentSpec) (commitHash, gitPath string, err error) {
+// newDocument is a document ready to be committed. Creating one is three steps,
+// shared by POST /documents and the trust center's content creation:
+// prepareNewDocument (reads the author, writes nothing), commit (the git write
+// and nothing else, so it can run inside a database transaction) and
+// afterDocumentCreated (search index, activity and notifications, once the
+// document really exists). The caller has checked that the document_id is unused.
+type newDocument struct {
+	spec       newDocumentSpec
+	email      string
+	authorName string
+	gitPath    string
+	content    []byte
+}
+
+func (s *Server) prepareNewDocument(ctx context.Context, email string, req newDocumentSpec) *newDocument {
 	author := req.Author
 	if author == "" {
 		author = email
@@ -1746,28 +1761,36 @@ func (s *Server) writeNewDocument(ctx context.Context, orgID int, st *store.Stor
 		body = fmt.Sprintf("# %s\n\n> TODO: Write content for this document.\n", req.Title)
 	}
 
-	gitPath = filepath.Join("documents", req.Folder, req.Filename)
 	user, _ := s.db.GetUserByEmail(ctx, email)
 	authorName := email
 	if user != nil && user.Name != "" {
 		authorName = user.Name
 	}
-
-	commitHash, err = st.CommitFile(gitPath, []byte(fm+body), authorName, email,
-		fmt.Sprintf("docs(%s): create document", req.DocumentID))
-	if err != nil {
-		return "", "", fmt.Errorf("creating document: %w", err)
+	return &newDocument{
+		spec: req, email: email, authorName: authorName,
+		gitPath: filepath.Join("documents", req.Folder, req.Filename),
+		content: []byte(fm + body),
 	}
+}
 
+// commit writes the document to git: nothing else, no database access.
+func (nd *newDocument) commit(st *store.Store) (string, error) {
+	h, err := st.CommitFile(nd.gitPath, nd.content, nd.authorName, nd.email,
+		fmt.Sprintf("docs(%s): create document", nd.spec.DocumentID))
+	if err != nil {
+		return "", fmt.Errorf("creating document: %w", err)
+	}
+	return h, nil
+}
+
+func (s *Server) afterDocumentCreated(ctx context.Context, orgID int, nd *newDocument) {
 	s.searchIndex.Invalidate(orgID)
-
 	s.logAndNotify(ctx, orgID, &db.Activity{
-		DocumentID: req.DocumentID,
-		Actor:      email,
+		DocumentID: nd.spec.DocumentID,
+		Actor:      nd.email,
 		Action:     "document_created",
-		Detail:     fmt.Sprintf("Created %s in %s", req.Title, req.Folder),
+		Detail:     fmt.Sprintf("Created %s in %s", nd.spec.Title, nd.spec.Folder),
 	})
-	return commitHash, gitPath, nil
 }
 
 // DELETE /api/v1/documents/:docId — archive/delete a document

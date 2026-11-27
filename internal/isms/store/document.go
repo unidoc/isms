@@ -80,6 +80,22 @@ func (s *Store) ListDocFolders() []string {
 	return folders
 }
 
+// DocFolderExists reports whether rel, a slash-separated path below the
+// documents root, is an existing directory at HEAD. A path with an empty, hidden
+// or relative segment is never a folder.
+func (s *Store) DocFolderExists(rel string) bool {
+	if rel == "" {
+		return false
+	}
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") || strings.Contains(seg, "\\") {
+			return false
+		}
+	}
+	_, err := s.readDir(filepath.Join(s.DocsRoot(), filepath.FromSlash(rel)))
+	return err == nil
+}
+
 // LoadDocumentsFromDir reads all markdown files recursively from a named
 // subdirectory under the documents root.
 func (s *Store) LoadDocumentsFromDir(folder string) ([]DocumentFile, error) {

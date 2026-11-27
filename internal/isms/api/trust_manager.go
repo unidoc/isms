@@ -100,6 +100,8 @@ type trustManagerItem struct {
 	// Subprocessor is set for kind subprocessor (#522); null for other kinds
 	// and when the supplier row is gone.
 	Subprocessor *trustManagerSubprocessor `json:"subprocessor"`
+	// Content is set for kind card, faq and update (#523); null for other kinds.
+	Content *trustManagerContent `json:"content"`
 }
 
 type trustOrderRequest struct {
@@ -320,7 +322,7 @@ func (s *Server) trustManagerRow(c echo.Context, orgID int, st **store.Store, it
 			return nil, err
 		}
 	}
-	if it.Kind == db.TrustKindDocument {
+	if it.Kind == db.TrustKindDocument || trustContentKind(it.Kind) {
 		if *st == nil {
 			opened, err := s.storeForOrg(c.Request().Context(), orgID)
 			if err != nil {
@@ -328,7 +330,11 @@ func (s *Server) trustManagerRow(c echo.Context, orgID int, st **store.Store, it
 			}
 			*st = opened
 		}
-		row.Document = s.trustManagerDocumentFor(c, *st, orgID, it, row)
+		if it.Kind == db.TrustKindDocument {
+			row.Document = s.trustManagerDocumentFor(c, *st, orgID, it, row)
+		} else {
+			row.Content = s.trustManagerContentFor(c, *st, orgID, it, row)
+		}
 	}
 	return row, nil
 }
@@ -451,8 +457,12 @@ func (s *Server) handlePatchTrustItem(c echo.Context) error {
 	if it.Kind == db.TrustKindSubprocessor && req.AccessLevel != db.TrustAccessPublic {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
+	// Cards, the FAQ and updates are entirely public or entirely gated.
+	if trustContentKind(it.Kind) && req.AccessLevel == db.TrustAccessRestricted {
+		return apiError(http.StatusBadRequest, CodeInvalidRequest)
+	}
 	var st *store.Store
-	if it.Kind == db.TrustKindDocument && req.AccessLevel == db.TrustAccessPublic &&
+	if (it.Kind == db.TrustKindDocument || trustContentKind(it.Kind)) && req.AccessLevel == db.TrustAccessPublic &&
 		it.AccessLevel != db.TrustAccessPublic && !req.ConfirmClassification {
 		if st, err = s.storeForOrg(ctx, orgID); err != nil {
 			return trustInternalError(c, "opening repository", err)

@@ -494,6 +494,8 @@
     "trust_document_retired": "a retired document cannot be published",
     "trust_already_published": "this document is already published in the trust center",
     "trust_document_has_other_role": "this document is already published in the trust center as a card, FAQ or updates item",
+    "trust_content_exists": "the trust center already has an item of this kind — there is one FAQ and one updates list",
+    "trust_card_limit": "the trust center already has {count} cards, the most it can have",
     "trust_order_stale": "the trust center changed while you were reordering — reload and try again",
     "trust_classification_confirm": "this document is classified {value}; confirm to publish it to anyone on the internet",
     "trust_sign_in_unavailable": "sign-in by email is not available for this trust center",

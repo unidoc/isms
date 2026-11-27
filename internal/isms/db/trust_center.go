@@ -246,6 +246,60 @@ func publishTrustCenterItemTx(ctx context.Context, tx pgx.Tx, orgID int, item *T
 	})
 }
 
+// TrustMaxCards is the most card items an organization can have.
+const TrustMaxCards = 50
+
+var (
+	// ErrTrustContentExists: the organization already has a FAQ or updates item.
+	ErrTrustContentExists = errors.New("the trust center already has an item of this kind")
+	// ErrTrustCardLimit: the organization already has TrustMaxCards card items.
+	ErrTrustCardLimit = errors.New("the trust center has the most card items it can have")
+)
+
+// CreateTrustContentItem inserts a card, FAQ or updates item and then calls
+// write, all in one transaction: when write fails the item is rolled back, and
+// a failed commit afterwards is the only way write's effect can outlive the
+// item. A FAQ and an updates item are one per organization and cards are capped
+// at TrustMaxCards; both are counted under a lock, so two requests cannot both
+// pass. Hidden items count: remove one to make room.
+func (d *DB) CreateTrustContentItem(ctx context.Context, orgID int, item *TrustCenterItem, actor string, write func(ctx context.Context) error) error {
+	switch item.Kind {
+	case TrustKindCard, TrustKindFAQ, TrustKindUpdate:
+	default:
+		return trustInvalid("kind %q", item.Kind)
+	}
+	if !trustAccessLevels[item.AccessLevel] {
+		return trustInvalid("access_level %q", item.AccessLevel)
+	}
+	if n := len(item.Reference); n < 1 || n > 200 {
+		return trustInvalid("reference must be 1 to 200 characters")
+	}
+	if actor == "" {
+		return trustInvalid("actor is required")
+	}
+	err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('trust_content_items'), $1::int)`, orgID); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM trust_center_items WHERE organization_id = $1 AND kind = $2`,
+			orgID, item.Kind).Scan(&n); err != nil {
+			return err
+		}
+		switch {
+		case item.Kind == TrustKindCard && n >= TrustMaxCards:
+			return ErrTrustCardLimit
+		case item.Kind != TrustKindCard && n > 0:
+			return ErrTrustContentExists
+		}
+		if err := publishTrustCenterItemTx(ctx, tx, orgID, item, actor); err != nil {
+			return err
+		}
+		return write(ctx)
+	})
+	return mapTrustAlreadyPublished(err)
+}
+
 // UnpublishTrustCenterItem removes an item and records it in the changelog in
 // the same transaction. An id that does not belong to orgID is not found.
 func (d *DB) UnpublishTrustCenterItem(ctx context.Context, orgID int, itemID int64, actor string) error {

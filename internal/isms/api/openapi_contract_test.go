@@ -385,6 +385,9 @@ var contractTable = []contractEntry{
 		shapes: []contractShape{
 			shape(tReq(trustPublicItem{}), "api_trust_public.go:186 handleTrustPublic: element of the array, trustPublicItem"),
 			shape(tReq(trustPublicSubprocessorItem{}), "api_trust_public.go trustPublicItems: a subprocessor row, trustPublicSubprocessorItem"),
+			shape(tReq(trustPublicCardItem{}), "api_trust_public.go trustPublicItems: a card row, trustPublicCardItem"),
+			shape(tReq(trustPublicFAQItem{}), "api_trust_public.go trustPublicItems: a FAQ row, trustPublicFAQItem"),
+			shape(tReq(trustPublicUpdatesItem{}), "api_trust_public.go trustPublicItems: an updates row, trustPublicUpdatesItem"),
 		},
 	},
 	{
@@ -455,6 +458,11 @@ var contractTable = []contractEntry{
 		component: "TrustCenterItemUpdateRequest",
 		// trust_manager.go handlePatchTrustItem binds trustItemPatchRequest.
 		shapes:      []contractShape{shape(tReq(trustItemPatchRequest{}), "trust_manager.go handlePatchTrustItem: request body, trustItemPatchRequest")},
+		requestOnly: true,
+	},
+	{
+		component:   "TrustCenterContentCreateRequest",
+		shapes:      []contractShape{shape(tReq(trustContentCreateRequest{}), "trust_content_manager.go handleCreateTrustContent: request body, trustContentCreateRequest")},
 		requestOnly: true,
 	},
 	{
@@ -585,6 +593,11 @@ var neverNullKeys = map[string]bool{"created_at": true, "updated_at": true}
 var neverNullByComponent = map[string]map[string]string{
 	"DocumentNeedingReview": {
 		"change_summary": "both branches of handleNeedsReview set a non-empty slice: server.go:1909 (never reviewed) and server.go:1944-1950 (changeSummary falls back to a one-item slice)",
+	},
+	"TrustCenterItem": {
+		"items":   "a card row is emitted only when the served version parsed, which needs at least one bullet (trustContentRow, parseTrustCard)",
+		"entries": "a FAQ row is emitted only when the served version parsed, which needs at least one entry (trustContentRow, parseTrustFAQ)",
+		"notices": "an updates row is emitted only when the served version parsed, which needs at least one notice (trustContentRow, parseTrustUpdates)",
 	},
 	"TrustCenterSettings": {
 		"default_blocked_email_domains": "trustSettingsResponse always sets it from db.TrustBuiltinBlockedEmailDomains(), a non-empty list",

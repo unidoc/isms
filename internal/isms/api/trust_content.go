@@ -430,6 +430,8 @@ type trustParseFailure struct {
 // nil when no approved version parses. Failed is set when the newest approved
 // version did not parse, whether or not an older one did.
 type trustContentResult struct {
+	// Newest is the newest approved version, parsed or not; nil when none.
+	Newest   *trustServedVersion
 	Served   *trustServedVersion
 	Content  *trustContent
 	Warnings []trustWarning
@@ -443,6 +445,9 @@ func (s *Server) trustServedContent(ctx context.Context, st *store.Store, orgID 
 	res := &trustContentResult{}
 	newest := true
 	err := s.trustWalkApproved(ctx, st, orgID, docID, func(v *trustServedVersion) (bool, error) {
+		if res.Newest == nil {
+			res.Newest = v
+		}
 		content, warns, reason := parseTrustContent(kind, v.Body, p)
 		if reason != "" {
 			if newest {

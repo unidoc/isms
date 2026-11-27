@@ -122,7 +122,7 @@
 
         <!-- Landing page -->
         <template v-else>
-          <p v-if="!hasOverview && !documents.length && !certifications.length && !subprocessors.length" class="text-slate-600" data-trust="empty">
+          <p v-if="!hasOverview && !documents.length && !certifications.length && !subprocessors.length && !cards.length && !faqs.length && !updateLists.length" class="text-slate-600" data-trust="empty">
             {{ $t('trust.public.empty') }}
           </p>
 
@@ -133,6 +133,21 @@
               <a v-if="isEmail(ov.security_contact)" :href="'mailto:' + ov.security_contact" class="font-medium trust-brand-text hover:underline">{{ ov.security_contact }}</a>
               <span v-else class="font-medium text-slate-900">{{ ov.security_contact }}</span>
             </p>
+          </section>
+
+          <!-- Topic cards (#523): the row exists only when this visitor may read it,
+               so nothing is shown about a card that is not readable. -->
+          <section v-if="cards.length" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-trust="cards">
+            <article v-for="c in cards" :key="c.id" class="bg-white border border-slate-200 rounded-xl p-5 flex flex-col" data-trust="card">
+              <h2 class="text-base font-semibold break-words" data-trust="card-title">{{ c.title }}</h2>
+              <ul class="mt-3 space-y-2 text-sm text-slate-700 list-disc pl-5 flex-1" data-trust="card-items">
+                <li v-for="(it, i) in c.items" :key="i" data-trust="card-item">
+                  <div class="trust-prose" @click="onContentClick" v-html="sanitize(it.html)"></div>
+                  <a v-if="it.source" :href="basePath + '/documents/' + it.source.id" class="mt-1 inline-block text-xs font-medium trust-brand-text hover:underline"
+                    data-trust="card-source" @click="go($event, basePath + '/documents/' + it.source.id)">{{ $t('trust.public.cards.source', { title: it.source.title }) }}</a>
+                </li>
+              </ul>
+            </article>
           </section>
 
           <p v-if="ndaUnavailableNote" class="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" role="status" data-trust="nda-unavailable-note">{{ $t('trust.public.nda_unavailable_note') }}</p>
@@ -250,6 +265,33 @@
                 </div>
               </div>
             </div>
+          </section>
+
+          <section v-for="f in faqs" :key="f.id" data-trust="faq">
+            <h2 class="text-lg font-semibold break-words" data-trust="faq-title">{{ f.title }}</h2>
+            <div class="mt-4 bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+              <details v-for="(e, i) in f.entries" :key="i" class="group px-4 py-3" data-trust="faq-entry">
+                <summary class="cursor-pointer font-medium break-words" data-trust="faq-question">{{ e.question }}</summary>
+                <div class="trust-prose mt-2 text-sm" data-trust="faq-answer" @click="onContentClick" v-html="sanitize(e.html)"></div>
+              </details>
+            </div>
+          </section>
+
+          <section v-for="u in updateLists" :key="u.id" data-trust="updates">
+            <h2 class="text-lg font-semibold break-words" data-trust="updates-title">{{ u.title }}</h2>
+            <ol class="mt-4 space-y-4">
+              <li v-for="(n, i) in shownNotices(u)" :key="i" class="bg-white border border-slate-200 rounded-xl px-5 py-4" data-trust="notice">
+                <div class="flex flex-wrap items-baseline gap-x-3">
+                  <time class="text-xs font-medium text-slate-500" :datetime="n.date" data-trust="notice-date">{{ fmtDay(n.date) }}</time>
+                  <h3 class="font-medium break-words" data-trust="notice-title">{{ n.title }}</h3>
+                </div>
+                <div class="trust-prose mt-2 text-sm" data-trust="notice-body" @click="onContentClick" v-html="sanitize(n.html)"></div>
+              </li>
+            </ol>
+            <button v-if="u.notices.length > UPDATES_SHOWN" type="button" class="mt-3 text-sm font-medium trust-brand-text hover:underline" data-trust="updates-toggle"
+              :aria-expanded="allUpdates" @click="allUpdates = !allUpdates">
+              {{ allUpdates ? $t('trust.public.updates.show_fewer') : $t('trust.public.updates.show_all') }}
+            </button>
           </section>
         </template>
       </main>
@@ -583,6 +625,15 @@ const subprocessors = computed(() =>
     .filter((i) => i.kind === 'subprocessor')
     .sort(compareTrustItems),
 )
+// Cards, the FAQ and updates (#523). Each row carries its parsed content and is
+// present only when this viewer may read it; a row without its content (an older
+// server) is never rendered. The order is the server's: sort_order, then title.
+const cards = computed(() => items.value.filter((i) => i.kind === 'card' && Array.isArray(i.items)).sort(compareTrustItems))
+const faqs = computed(() => items.value.filter((i) => i.kind === 'faq' && Array.isArray(i.entries)).sort(compareTrustItems))
+const updateLists = computed(() => items.value.filter((i) => i.kind === 'update' && Array.isArray(i.notices)).sort(compareTrustItems))
+const UPDATES_SHOWN = 5
+const allUpdates = ref(false)
+const shownNotices = (u) => (allUpdates.value ? u.notices : u.notices.slice(0, UPDATES_SHOWN))
 const certStateLabel = (s) => t(s === 'expiring' ? 'trust.public.certifications.state_expiring' : 'trust.public.certifications.state_current')
 const certStateClass = (s) => (s === 'expiring' ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')
 const certTypeLabel = (v) => enumLabel('external_link_type', v)

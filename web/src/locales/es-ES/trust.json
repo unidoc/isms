@@ -87,6 +87,13 @@
       "col_purpose": "Finalidad",
       "col_location": "Ubicación",
       "col_data": "Categorías de datos"
+    },
+    "cards": {
+      "source": "Fuente: {title}"
+    },
+    "updates": {
+      "show_all": "Mostrar todas las novedades",
+      "show_fewer": "Mostrar menos novedades"
     }
   },
   "signin": {

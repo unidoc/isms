@@ -87,6 +87,13 @@
       "col_purpose": "Cel",
       "col_location": "Lokalizacja",
       "col_data": "Kategorie danych"
+    },
+    "cards": {
+      "source": "Źródło: {title}"
+    },
+    "updates": {
+      "show_all": "Pokaż wszystkie aktualności",
+      "show_fewer": "Pokaż mniej aktualności"
     }
   },
   "signin": {

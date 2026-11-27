@@ -87,6 +87,13 @@
       "col_purpose": "Tilgangur",
       "col_location": "Staðsetning",
       "col_data": "Gagnaflokkar"
+    },
+    "cards": {
+      "source": "Heimild: {title}"
+    },
+    "updates": {
+      "show_all": "Sýna allar uppfærslur",
+      "show_fewer": "Sýna færri uppfærslur"
     }
   },
   "signin": {

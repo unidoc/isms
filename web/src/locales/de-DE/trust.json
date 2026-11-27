@@ -87,6 +87,13 @@
       "col_purpose": "Zweck",
       "col_location": "Ort",
       "col_data": "Datenkategorien"
+    },
+    "cards": {
+      "source": "Quelle: {title}"
+    },
+    "updates": {
+      "show_all": "Alle Neuigkeiten anzeigen",
+      "show_fewer": "Weniger Neuigkeiten anzeigen"
     }
   },
   "signin": {

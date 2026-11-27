@@ -87,6 +87,13 @@
       "col_purpose": "Tujuan",
       "col_location": "Lokasi",
       "col_data": "Kategori data"
+    },
+    "cards": {
+      "source": "Sumber: {title}"
+    },
+    "updates": {
+      "show_all": "Tampilkan semua pembaruan",
+      "show_fewer": "Tampilkan lebih sedikit pembaruan"
     }
   },
   "signin": {

@@ -511,7 +511,10 @@
     "export_failed": "Export fehlgeschlagen",
     "export_version_ambiguous": "nur version oder version_id angeben, nicht beides",
     "export_version_invalid": "version_id muss eine positive ganze Zahl sein",
-    "export_rate_limited": "Exportlimit erreicht, bitte in {count} Min. erneut versuchen"
+    "export_rate_limited": "Exportlimit erreicht, bitte in {count} Min. erneut versuchen",
+    "trust_content_exists": "das Trust Center hat bereits einen Eintrag dieser Art — es gibt eine FAQ und eine Neuigkeitenliste",
+    "trust_card_limit": "das Trust Center hat bereits {count} Karten, mehr sind nicht möglich",
+    "trust_document_has_other_role": "dieses Dokument ist bereits als Karte, FAQ oder Neuigkeitenliste im Trust Center veröffentlicht"
   },
   "region": {
     "global": "Global",

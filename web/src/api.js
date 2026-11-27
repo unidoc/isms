@@ -368,6 +368,8 @@ export const api = {
   setTrustVisitorBlocked: (id, blocked) => putJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/blocked`, { blocked }),
   getTrustItems: () => fetchJSON(`${API}/trust-center/items`),
   setTrustItemLevel: (id, accessLevel, confirm) => patchJSON(`${API}/trust-center/items/${encodeURIComponent(id)}`, { access_level: accessLevel, ...(confirm && { confirm_classification: true }) }),
+  createTrustContent: (body) => postJSON(`${API}/trust-center/content`, body),
+  deleteTrustContentItem: (id) => deleteNoContent(`${API}/trust-center/items/${encodeURIComponent(id)}`),
   reorderTrustItems: (kind, ids) => putJSON(`${API}/trust-center/items/order`, { kind, ids }),
   // Certifications and reports (#521). Dates are YYYY-MM-DD text.
   getTrustCertifications: () => fetchJSON(`${API}/trust-center/certifications`),

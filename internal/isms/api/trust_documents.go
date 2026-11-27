@@ -81,12 +81,12 @@ func (s *Server) trustDocumentHead(ctx context.Context, st *store.Store, orgID i
 		Title: doc.Frontmatter.Title, Classification: doc.Frontmatter.Classification}, nil
 }
 
-// trustServed resolves the served version of a document, or nil when no
-// approved version exists.
-func (s *Server) trustServed(ctx context.Context, st *store.Store, orgID int, docID string) (*trustServedVersion, error) {
+// trustWalkApproved calls fn with each approved version of the document, newest
+// first, until fn says stop. A version that cannot be read is an error.
+func (s *Server) trustWalkApproved(ctx context.Context, st *store.Store, orgID int, docID string, fn func(*trustServedVersion) (stop bool, err error)) error {
 	versions, err := s.db.ListVersions(ctx, orgID, docID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	sort.SliceStable(versions, func(i, j int) bool {
 		if !versions[i].CreatedAt.Equal(versions[j].CreatedAt.Time) {
@@ -97,23 +97,37 @@ func (s *Server) trustServed(ctx context.Context, st *store.Store, orgID int, do
 	for _, v := range versions {
 		raw, err := st.ReadFileAtRef(v.CommitHash, v.FilePath)
 		if err != nil {
-			return nil, fmt.Errorf("version %s of %s: %w", v.Version, docID, err)
+			return fmt.Errorf("version %s of %s: %w", v.Version, docID, err)
 		}
 		doc, err := store.ParseDocument(v.FilePath, raw)
 		if err != nil {
-			return nil, fmt.Errorf("version %s of %s: %w", v.Version, docID, err)
+			return fmt.Errorf("version %s of %s: %w", v.Version, docID, err)
 		}
 		if doc.Frontmatter.Status != "approved" {
 			continue
 		}
-		return &trustServedVersion{
+		stop, err := fn(&trustServedVersion{
 			VersionID: v.ID, Version: v.Version, ApprovedAt: v.CreatedAt, ContentHash: v.ContentHash,
 			CommitHash: v.CommitHash, FilePath: v.FilePath,
 			Title: doc.Frontmatter.Title, Body: doc.Body,
 			Classification: doc.Frontmatter.Classification,
-		}, nil
+		})
+		if err != nil || stop {
+			return err
+		}
 	}
-	return nil, nil
+	return nil
+}
+
+// trustServed resolves the served version of a document, or nil when no
+// approved version exists.
+func (s *Server) trustServed(ctx context.Context, st *store.Store, orgID int, docID string) (*trustServedVersion, error) {
+	var served *trustServedVersion
+	err := s.trustWalkApproved(ctx, st, orgID, docID, func(v *trustServedVersion) (bool, error) {
+		served = v
+		return true, nil
+	})
+	return served, err
 }
 
 // trustDocInfo is a published document item that visitors can be served.
@@ -126,18 +140,28 @@ type trustDocInfo struct {
 // organization against the repository and returns the servable ones keyed by
 // document id. An item whose document is retired or deleted at HEAD is hidden
 // (D6) and left out; one with no approved version is left out. Computed once
-// per request.
+// per request. Card, FAQ and updates items are hidden by the same rule.
 func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []db.TrustCenterItem) (map[string]*trustDocInfo, error) {
+	docs, _, err := s.trustServableItems(ctx, orgID, items)
+	return docs, err
+}
+
+// trustServableItems is trustServableDocuments plus the set of card, FAQ and
+// updates items (by item id) whose document is neither retired nor deleted at
+// HEAD and could be read; the caller resolves their content, which needs the
+// documents map for its links.
+func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.TrustCenterItem) (map[string]*trustDocInfo, map[int64]bool, error) {
 	out := map[string]*trustDocInfo{}
+	live := map[int64]bool{}
 	var st *store.Store
 	for _, it := range items {
-		if it.Kind != db.TrustKindDocument || it.HiddenAt != nil {
+		if (it.Kind != db.TrustKindDocument && !trustContentKind(it.Kind)) || it.HiddenAt != nil {
 			continue
 		}
 		if st == nil {
 			var err error
 			if st, err = s.storeForOrg(ctx, orgID); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		// An error about one document leaves that item out and is logged; it
@@ -151,6 +175,10 @@ func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []
 			s.hideTrustItem(ctx, orgID, it.ID, reason, "system")
 			continue
 		}
+		if it.Kind != db.TrustKindDocument {
+			live[it.ID] = true
+			continue
+		}
 		served, err := s.trustServed(ctx, st, orgID, it.Reference)
 		if err != nil {
 			log.Printf("trust center: org %d item %d document %s: %v", orgID, it.ID, it.Reference, err)
@@ -160,7 +188,7 @@ func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []
 			out[it.Reference] = &trustDocInfo{Item: it, Served: served}
 		}
 	}
-	return out, nil
+	return out, live, nil
 }
 
 // sensitiveTrustClassification returns the normalised classification when the
@@ -193,19 +221,22 @@ func (s *Server) hideTrustItem(ctx context.Context, orgID int, itemID int64, rea
 	}
 }
 
-// hideTrustItemForDocument hides the document's trust item, if it has one. Used
-// when the document is retired or deleted through the API, so the item is
-// hidden at once instead of at the next read.
+// hideTrustItemForDocument hides the document's trust items, if it has any: the
+// document item and a card, FAQ or updates item. Used when the document is
+// retired or deleted through the API, so the item is hidden at once instead of
+// at the next read.
 func (s *Server) hideTrustItemForDocument(ctx context.Context, orgID int, docID, reason, actor string) {
-	it, err := s.db.GetTrustCenterItemByReference(ctx, orgID, db.TrustKindDocument, strings.ToLower(docID))
-	if errors.Is(err, db.ErrTrustItemNotFound) {
-		return
+	for _, kind := range append([]string{db.TrustKindDocument}, trustContentKinds...) {
+		it, err := s.db.GetTrustCenterItemByReference(ctx, orgID, kind, strings.ToLower(docID))
+		if errors.Is(err, db.ErrTrustItemNotFound) {
+			continue
+		}
+		if err != nil {
+			log.Printf("trust center: looking up %s item for document %s: %v", kind, docID, err)
+			continue
+		}
+		s.hideTrustItem(ctx, orgID, it.ID, reason, actor)
 	}
-	if err != nil {
-		log.Printf("trust center: looking up item for document %s: %v", docID, err)
-		return
-	}
-	s.hideTrustItem(ctx, orgID, it.ID, reason, actor)
 }
 
 // clearTrustOverviewForDocument clears the trust center's overview document
@@ -369,6 +400,18 @@ func (s *Server) handlePublishDocumentTrust(c echo.Context) error {
 	}
 	if served == nil {
 		return apiError(http.StatusConflict, CodeTrustNoApprovedVersion)
+	}
+
+	// One trust role per document: a card, FAQ or updates document is not also
+	// a document item. A hidden item still holds the role until it is removed.
+	for _, kind := range trustContentKinds {
+		_, err := s.db.GetTrustCenterItemByReference(ctx, d.orgID, kind, d.docID)
+		if err == nil {
+			return apiError(http.StatusConflict, CodeTrustDocumentHasOtherRole)
+		}
+		if !errors.Is(err, db.ErrTrustItemNotFound) {
+			return trustInternalError(c, "reading trust center item", err)
+		}
 	}
 
 	actor := getUserEmail(c)

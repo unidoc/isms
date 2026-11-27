@@ -1009,6 +1009,7 @@
   "common.error.trust_certification_source",
   "common.error.trust_classification_confirm",
   "common.error.trust_date_invalid",
+  "common.error.trust_document_has_other_role",
   "common.error.trust_document_retired",
   "common.error.trust_email_domain_blocked",
   "common.error.trust_file_required",

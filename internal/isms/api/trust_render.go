@@ -45,13 +45,28 @@ type trustLinkPolicy struct {
 	// Docs maps a lowercase document_id to the public id of its published,
 	// servable trust center item.
 	Docs map[string]string
+	// DocTitles maps the public id of a published document to its title; the
+	// card parser names the source of a bullet with it. Optional.
+	DocTitles map[string]string
 }
 
 const trustDocAttr = "data-trust-document"
 
 // renderTrustMarkdown renders markdown to HTML with the link policy applied.
 func renderTrustMarkdown(src []byte, p trustLinkPolicy) (string, error) {
-	md := goldmark.New(
+	md := newTrustMarkdown(p)
+	var buf bytes.Buffer
+	if err := md.Convert(src, &buf); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+// newTrustMarkdown is the one goldmark pipeline for text served to visitors:
+// the content parsers parse with it and render pieces of the tree with it, so
+// a bullet or an answer gets exactly the rules of a document body.
+func newTrustMarkdown(p trustLinkPolicy) goldmark.Markdown {
+	return goldmark.New(
 		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Linkify),
 		goldmark.WithParserOptions(parser.WithASTTransformers(
 			util.Prioritized(&trustLinkTransformer{policy: p}, 100),
@@ -61,11 +76,6 @@ func renderTrustMarkdown(src []byte, p trustLinkPolicy) (string, error) {
 			renderer.WithNodeRenderers(util.Prioritized(trustLinkRenderer{}, 100)),
 		),
 	)
-	var buf bytes.Buffer
-	if err := md.Convert(src, &buf); err != nil {
-		return "", err
-	}
-	return buf.String(), nil
 }
 
 type trustLinkTransformer struct{ policy trustLinkPolicy }

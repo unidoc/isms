@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"isms.sh/internal/isms/db"
 	"isms.sh/internal/isms/i18n"
+	"isms.sh/internal/isms/store"
 )
 
 // The trust center read API is the one part of the server that answers people
@@ -125,6 +126,46 @@ type trustPublicItem struct {
 	URL        string `json:"url,omitempty"`
 	FileName   string `json:"file_name,omitempty"`
 	FileSize   int64  `json:"file_size,omitempty"`
+}
+
+// The row of a card, FAQ or updates item. Each kind has its own struct, so a
+// field of another kind can never go out with it, and none of them is the
+// generic trustPublicItem: such a row is emitted only with its content, only to
+// a viewer who may read it, and never as a bare row.
+type trustPublicCardItem struct {
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Section     string          `json:"section"`
+	SortOrder   int             `json:"sort_order"`
+	AccessLevel string          `json:"access_level"`
+	Title       string          `json:"title"`
+	Version     string          `json:"version"`
+	ApprovedAt  int64           `json:"approved_at"` // epoch seconds
+	Items       []trustCardItem `json:"items"`
+}
+
+type trustPublicFAQItem struct {
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Section     string          `json:"section"`
+	SortOrder   int             `json:"sort_order"`
+	AccessLevel string          `json:"access_level"`
+	Title       string          `json:"title"`
+	Version     string          `json:"version"`
+	ApprovedAt  int64           `json:"approved_at"` // epoch seconds
+	Entries     []trustFAQEntry `json:"entries"`
+}
+
+type trustPublicUpdatesItem struct {
+	ID          string        `json:"id"`
+	Kind        string        `json:"kind"`
+	Section     string        `json:"section"`
+	SortOrder   int           `json:"sort_order"`
+	AccessLevel string        `json:"access_level"`
+	Title       string        `json:"title"`
+	Version     string        `json:"version"`
+	ApprovedAt  int64         `json:"approved_at"` // epoch seconds
+	Notices     []trustNotice `json:"notices"`
 }
 
 // trustPublicDocument is the response of GET /api/v1/trust/:slug/documents/:id.
@@ -301,7 +342,7 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 	if err != nil {
 		return trustPublicError(c, err)
 	}
-	docs, err := s.trustServableDocuments(ctx, org.ID, rows)
+	docs, live, err := s.trustServableItems(ctx, org.ID, rows)
 	if err != nil {
 		return trustPublicError(c, err)
 	}
@@ -318,6 +359,8 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 		return trustPublicError(c, err)
 	}
 	out := make([]any, 0, len(rows))
+	var st *store.Store
+	var policy *trustLinkPolicy
 	for _, it := range rows {
 		if it.HiddenAt != nil {
 			continue
@@ -332,6 +375,33 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 					Name: trustPublicName(sp), Purpose: strings.TrimSpace(sp.PublicPurpose),
 					Location: strings.TrimSpace(sp.ProcessingLocation), DataCategories: strings.TrimSpace(sp.DataCategories),
 				})
+			}
+			continue
+		}
+		if trustContentKind(it.Kind) {
+			// A card, FAQ or updates item goes out only with its parsed content
+			// and only to a viewer who may read it; otherwise there is no row,
+			// not even a title (the generic struct is never used for these).
+			if !live[it.ID] || !trustViewerMayRead(it.AccessLevel, v) {
+				continue
+			}
+			if st == nil {
+				if st, err = s.storeForOrg(ctx, org.ID); err != nil {
+					return trustPublicError(c, err)
+				}
+			}
+			if policy == nil {
+				p := s.trustLinkPolicyFor(org, docs)
+				policy = &p
+			}
+			res, err := s.trustServedContent(ctx, st, org.ID, it.Reference, it.Kind, *policy)
+			if err != nil {
+				// One unreadable document leaves its item out, like a document.
+				log.Printf("trust center: org %d item %d document %s: %v", org.ID, it.ID, it.Reference, err)
+				continue
+			}
+			if row := trustContentRow(it, res); row != nil {
+				out = append(out, row)
 			}
 			continue
 		}
@@ -374,6 +444,30 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 		return trustPublicError(c, err)
 	}
 	return c.JSON(http.StatusOK, out)
+}
+
+// trustContentRow is the public row of a card, FAQ or updates item, or nil when
+// nothing parsed (no approved version, or none that parses for the kind).
+func trustContentRow(it db.TrustCenterItem, res *trustContentResult) any {
+	if res == nil || res.Content == nil || res.Served == nil {
+		return nil
+	}
+	sv := res.Served
+	switch it.Kind {
+	case db.TrustKindCard:
+		return trustPublicCardItem{ID: it.PublicID, Kind: it.Kind, Section: it.Section, SortOrder: it.SortOrder,
+			AccessLevel: it.AccessLevel, Title: sv.Title, Version: sv.Version, ApprovedAt: sv.ApprovedAt.Unix(),
+			Items: res.Content.Items}
+	case db.TrustKindFAQ:
+		return trustPublicFAQItem{ID: it.PublicID, Kind: it.Kind, Section: it.Section, SortOrder: it.SortOrder,
+			AccessLevel: it.AccessLevel, Title: sv.Title, Version: sv.Version, ApprovedAt: sv.ApprovedAt.Unix(),
+			Entries: res.Content.Entries}
+	case db.TrustKindUpdate:
+		return trustPublicUpdatesItem{ID: it.PublicID, Kind: it.Kind, Section: it.Section, SortOrder: it.SortOrder,
+			AccessLevel: it.AccessLevel, Title: sv.Title, Version: sv.Version, ApprovedAt: sv.ApprovedAt.Unix(),
+			Notices: res.Content.Notices}
+	}
+	return nil
 }
 
 // trustOverviewDocument serves the overview document like a published one: the
@@ -437,23 +531,25 @@ func (s *Server) trustOverviewDocument(ctx context.Context, org *db.Organization
 // trustLinkPolicyFor is the link policy for text served to visitors of org:
 // a link to a published document of the same trust center is allowed.
 func (s *Server) trustLinkPolicyFor(org *db.Organization, docs map[string]*trustDocInfo) trustLinkPolicy {
-	policy := trustLinkPolicy{ApexHost: s.apexHost, Slug: org.Slug, Docs: map[string]string{}}
+	policy := trustLinkPolicy{ApexHost: s.apexHost, Slug: org.Slug, Docs: map[string]string{}, DocTitles: map[string]string{}}
 	if org.Domain != nil {
 		policy.OrgHost = *org.Domain
 	}
 	for ref, d := range docs {
 		policy.Docs[ref] = d.Item.PublicID
+		policy.DocTitles[d.Item.PublicID] = d.Served.Title
 	}
 	return policy
 }
 
 // trustOverviewWithheld reports whether the overview document docID must not be
-// served: it is also published as a visible trust item at a level that a
+// served: it is also published, as a document or as a card, FAQ or updates
+// item, as a visible trust item at a level that a
 // viewer who is not signed in may not read. The overview is a public element, so
 // the answer does not depend on who asks.
 func trustOverviewWithheld(items []db.TrustCenterItem, docID string) bool {
 	for _, it := range items {
-		if it.Kind == db.TrustKindDocument && it.HiddenAt == nil && strings.EqualFold(it.Reference, docID) &&
+		if (it.Kind == db.TrustKindDocument || trustContentKind(it.Kind)) && it.HiddenAt == nil && strings.EqualFold(it.Reference, docID) &&
 			!trustViewerMayRead(it.AccessLevel, nil) {
 			return true
 		}

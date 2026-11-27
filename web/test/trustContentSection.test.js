@@ -374,3 +374,31 @@ test('Show again while the document is still retired shows the server error on t
   assert.ok(err.includes('retired document cannot be published') && !err.includes('raw'), err)
   assert.equal(status, 'Hidden: document deleted')
 })
+
+test('Show again asks the classification confirm and resends with the flag; declining sends nothing more', async () => {
+  const hidden = row(A, 'card', 'card-a', 'Alpha', 1, { access_level: 'public', hidden_reason: 'retired' }, { status: 'hidden', document_status: 'approved' })
+  let n = 0
+  const calls = stub([hidden], (m, p) => {
+    if (m === 'POST' && p.endsWith('/republish')) return ++n === 1 ? json(409, needsConfirm) : json(200, row(A, 'card', 'card-a', 'Alpha', 1, { access_level: 'public' }))
+  })
+  let status
+  await mount(async (host, settle) => {
+    click(rowEl(host, 'card-a'), '[data-trust="show-again"]')
+    await settle(h => h.includes('classification-dialog'))
+    click(host, '[data-trust="classification-confirm"]')
+    await settle(() => calls.filter(c => c.method === 'POST').length === 2)
+    await flush()
+    status = rowEl(host, 'card-a').querySelector('[data-trust="status"]').textContent.trim()
+  })
+  assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.body), [{}, { confirm_classification: true }])
+  assert.equal(status, 'Showing v1.0')
+
+  const c2 = stub([hidden], (m) => (m === 'POST' ? json(409, needsConfirm) : undefined))
+  await mount(async (host, settle) => {
+    click(rowEl(host, 'card-a'), '[data-trust="show-again"]')
+    await settle(h => h.includes('classification-dialog'))
+    click(host, '[data-trust="classification-cancel"]')
+    await flush()
+  })
+  assert.equal(c2.filter(c => c.method === 'POST').length, 1)
+})

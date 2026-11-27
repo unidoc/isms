@@ -1707,7 +1707,11 @@ paths:
         again by itself. This shows it again at its current level when the
         document is live at HEAD; 409 with code `trust_document_retired` while it
         is still retired or deleted. An item that is not hidden is answered as it
-        is, with nothing written. 400 (`invalid_request`) for any other kind;
+        is, with nothing written. Showing a `public` item again whose document, at
+        HEAD or in the version visitors would be served, is classified confidential
+        or restricted needs `confirm_classification: true` in the optional body;
+        otherwise 409 with code `trust_classification_confirm` and nothing is
+        written. 400 (`invalid_request`) for any other kind;
         404 for an id that is not a UUID, is unknown, or belongs to another
         organization. Answers with the item as `GET /trust-center/items` lists it.
       parameters:
@@ -1716,6 +1720,14 @@ paths:
           required: true
           schema: { type: string, format: uuid }
           description: Public id of the item.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm_classification: { type: boolean, description: "Confirms showing a confidential or restricted document at `public`. Default false." }
       responses:
         '200':
           description: The item after the change
@@ -1726,7 +1738,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The document is still retired or deleted (code `trust_document_retired`)
+          description: The document is still retired or deleted (code `trust_document_retired`), or confirmation is needed (code `trust_classification_confirm`)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

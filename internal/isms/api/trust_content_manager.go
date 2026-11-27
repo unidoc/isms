@@ -280,6 +280,15 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 	if !trustContentKind(it.Kind) {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
+	// Optional body; an empty one means no confirmation.
+	var req struct {
+		ConfirmClassification bool `json:"confirm_classification"`
+	}
+	if c.Request().ContentLength != 0 {
+		if err := c.Bind(&req); err != nil {
+			return apiError(http.StatusBadRequest, CodeInvalidRequest)
+		}
+	}
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
 		return trustInternalError(c, "opening repository", err)
@@ -291,6 +300,22 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 		}
 		if trustHideReason(head) != "" {
 			return apiError(http.StatusConflict, CodeTrustDocumentRetired)
+		}
+		// Showing a public item again makes it readable by anyone, so the same
+		// confirmation as publishing applies: the document may have been
+		// reclassified while it was hidden.
+		if it.AccessLevel == db.TrustAccessPublic && !req.ConfirmClassification {
+			res, err := s.trustServedContent(ctx, st, orgID, it.Reference, it.Kind, trustLinkPolicy{})
+			if err != nil {
+				return trustInternalError(c, "resolving served version", err)
+			}
+			classes := []string{head.Classification}
+			if res.Served != nil {
+				classes = append(classes, res.Served.Classification)
+			}
+			if cls := sensitiveTrustClassification(classes...); cls != "" {
+				return apiError(http.StatusConflict, CodeTrustClassificationConfirm, Value(cls))
+			}
 		}
 		if err := s.db.RepublishTrustCenterItem(ctx, orgID, it.ID, it.AccessLevel, getUserEmail(c)); err != nil {
 			if errors.Is(err, db.ErrTrustItemNotFound) {

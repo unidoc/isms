@@ -237,9 +237,12 @@ async function showAgain(row) {
   busy.value = true
   rowErrors.value = { ...rowErrors.value, [row.id]: '' }
   try {
-    const out = await api.republishTrustContentItem(row.id)
-    items.value = items.value.map((r) => (r.id === row.id ? out : r))
-    emit('changed')
+    // The same confirmation as the level select when the document is classified.
+    const out = await run((confirm) => api.republishTrustContentItem(row.id, confirm))
+    if (!out.cancelled) {
+      items.value = items.value.map((r) => (r.id === row.id ? out.result : r))
+      emit('changed')
+    }
   } catch (e) {
     rowErrors.value = { ...rowErrors.value, [row.id]: renderApiError(e) || t('common.state.unknown') }
     if (e?.status === 404) await load()

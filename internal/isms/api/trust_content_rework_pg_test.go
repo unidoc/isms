@@ -324,3 +324,37 @@ func TestTrustContentReworkNoActivityForARefusedCreate(t *testing.T) {
 		t.Error("a refused create was logged or written")
 	}
 }
+
+// Showing a public item again asks for the classification confirmation.
+func TestTrustContentReworkRepublishNeedsTheClassificationConfirm(t *testing.T) {
+	x := newTCFx(t, "tw9")
+	d, id := x.published(db.TrustKindCard, "card-cf", "C", "- point\n", "public")
+	path := tcAPI + "/items/" + id + "/republish"
+	d.mustOK(d.docCall(d.s.handleUpdateDocumentMetadata, http.MethodPut, `{"fields":{"status":"retired"}}`, "manager", d.mgr), "retire")
+	// Reclassified while retired, then restored.
+	abs := x.st.FindDocumentByID("card-cf")
+	raw := "---\ndocument_id: card-cf\ntitle: C\nversion: \"1.0\"\nstatus: approved\nclassification: confidential\n---\n- point\n"
+	if _, err := x.st.CommitFile(abs, []byte(raw), "Seed", "seed@example.com", "reclassify"); err != nil {
+		t.Fatal(err)
+	}
+	r := x.asMgr(http.MethodPost, path, "")
+	if r.code != http.StatusConflict || !strings.Contains(r.body, "trust_classification_confirm") || !strings.Contains(r.body, "confidential") {
+		t.Fatalf("republish without confirm = %d %s", r.code, r.body)
+	}
+	if it, _ := x.itemRef("card", "card-cf"); it.HiddenAt == nil {
+		t.Fatal("a refused republish showed the item")
+	}
+	if r := x.asMgr(http.MethodPost, path, `{"confirm_classification":true}`); r.code != http.StatusOK {
+		t.Fatalf("with confirm = %d %s", r.code, r.body)
+	}
+	if rowOf(x.rows(t), id) == nil {
+		t.Error("not shown after the confirm")
+	}
+	// A gated item needs no confirmation.
+	g, gid := x.published(db.TrustKindFAQ, "faq-cf", "F", "## Q?\n\nA\n", "gated")
+	g.mustOK(g.docCall(g.s.handleUpdateDocumentMetadata, http.MethodPut, `{"fields":{"status":"retired"}}`, "manager", g.mgr), "retire")
+	g.mustOK(g.docCall(g.s.handleUpdateDocumentMetadata, http.MethodPut, `{"fields":{"status":"approved","classification":"confidential"}}`, "manager", g.mgr), "restore")
+	if r := x.asMgr(http.MethodPost, tcAPI+"/items/"+gid+"/republish", ""); r.code != http.StatusOK {
+		t.Errorf("gated republish = %d %s", r.code, r.body)
+	}
+}

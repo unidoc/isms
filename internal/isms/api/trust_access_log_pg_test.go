@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -777,4 +778,24 @@ func TestTrustAccessLogCSV(t *testing.T) {
 	if strings.TrimSpace(r.body) != wantHeader {
 		t.Errorf("empty export body = %q", r.body)
 	}
+}
+
+// A gated download whose blob is missing answers 404 and writes no row: a row
+// means a file was served.
+func TestTrustAccessLogMissingBlobWritesNoRow(t *testing.T) {
+	g := newNDAFx(t, "alog-blob")
+	gated := g.mkFile("Gone file", certPDF, map[string]string{"publish": "true", "access_level": "gated"})
+	if r := g.certFile(gated.Item.ID, g.cookie); r.code != http.StatusOK {
+		t.Fatalf("download = %d", r.code)
+	}
+	wantLogCount(t, g.o.id, db.TrustLogDownloaded, "", 1, "after a real download")
+	for _, p := range g.blobFiles() {
+		_ = os.Remove(p)
+	}
+	for i := 0; i < 2; i++ {
+		if r := g.certFile(gated.Item.ID, g.cookie); r.code != http.StatusNotFound {
+			t.Fatalf("download with a missing blob = %d, want 404", r.code)
+		}
+	}
+	wantLogCount(t, g.o.id, db.TrustLogDownloaded, "", 1, "after two 404s")
 }

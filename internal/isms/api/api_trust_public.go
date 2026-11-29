@@ -522,15 +522,15 @@ func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publi
 		}
 		return trustPublicNotFound(c)
 	}
+	html, err := renderTrustMarkdown([]byte(info.Served.Body), s.trustLinkPolicyFor(org, docs))
+	if err != nil {
+		return trustPublicError(c, err)
+	}
 	if err := s.recordTrustGatedRead(c, org, info.Item.AccessLevel, v, db.TrustAccessEntry{
 		Action: db.TrustLogViewed, ItemKind: "document", ItemPublicID: info.Item.PublicID, ItemRef: info.Item.Reference,
 		ItemTitle: info.Served.Title, VersionID: int64(info.Served.VersionID), Version: info.Served.Version,
 		ContentHash: info.Served.ContentHash, CommitHash: info.Served.CommitHash, FilePath: info.Served.FilePath,
 	}); err != nil {
-		return trustPublicError(c, err)
-	}
-	html, err := renderTrustMarkdown([]byte(info.Served.Body), s.trustLinkPolicyFor(org, docs))
-	if err != nil {
 		return trustPublicError(c, err)
 	}
 	return c.JSON(http.StatusOK, trustPublicDocument{

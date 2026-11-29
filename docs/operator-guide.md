@@ -327,6 +327,18 @@ Sign-in link requests are rate limited; see [Rate limiting in development/testin
 
 When a document is deleted (in the app, by removing a template, or by a git push), its recorded versions are archived: they are kept for audit but are never listed, exported, served on the trust center or counted for review reminders again, and its open reviews are closed. A new document that later uses the same id starts with an empty history. Documents deleted before this existed are handled once, in the background, the first time the server starts: for each organization it reads the repository and archives the versions of every document that is no longer there, and logs how many. An organization whose repository cannot be read, or has no commits while versions are recorded, is skipped and tried again at the next start; nothing is archived on a doubtful read.
 
+### Trust center access log
+
+The trust center keeps an access log of what visitors do and what managers do to visitors. Managers read it on the trust center screen, Access log tab: newest first, with filters for visitor, item, action and dates (UTC days), a per-visitor History link on the Visitors tab, and a CSV export of the current filters.
+
+- **What is logged.** Visitor sign-ins; NDA acceptances, and the first time a visitor is let through the NDA by an allowed email domain; every view of a gated document and every download of a gated certification or report file, with the version served (version, content hash and the git commit and path) or the file name and its SHA-256; and a manager blocking, unblocking, ending the sessions of, or erasing a visitor, with the manager's email. Each entry also records the visitor's IP address.
+- **What is not logged.** Public items, for anyone, signed in or not. The manager preview. Reading the item list, the overview or the NDA text. A gated certification that is a link to another site is handed out in the item list and the visit itself happens elsewhere, so it is not logged.
+- **A read is logged before it is served.** If the entry cannot be written, the document or file is not served (the visitor gets an error).
+- **Retention.** Entries are kept for 1 to 10 years, 3 by default, set in the trust center settings. `isms server manager` (the daily cron, see [Scheduled housekeeping](#scheduled-housekeeping)) deletes older entries; without it nothing is ever deleted. Lowering the setting deletes the older entries at the next run.
+- **Erasure.** Erasing a visitor on the Visitors tab deletes their profile (name, company), sign-in links, sessions and NDA acceptances. Their log entries are kept with the IP address removed, so the record of what was read stays, and an `erased` entry with the manager's email is added. Erasing a blocked visitor is allowed and removes the block; the person can then sign in again as a new visitor.
+- **CSV export.** The export holds every entry of the current filters (not just the loaded page). Cells that a spreadsheet would run as a formula (starting with `=`, `+`, `-`, `@`, a tab or a carriage return) are prefixed with a single quote.
+- **The log cannot be edited.** A database trigger refuses every update except removing an IP address, and refuses deleting an entry before the retention has passed (an entry is also removed when its organization is deleted). There is no API to change or delete entries.
+
 ### Notifications
 
 Slack and Matrix notifications are configured **per-organization** in the web UI under **Admin > Settings**. There are no server-level env vars for notifications — each org manages its own webhook URLs and tokens.
@@ -834,6 +846,7 @@ Each run:
 - Backfills missing next-review dates on suppliers and systems.
 - Notifies on supplier contracts 30 days, 7 days, and 0 days from expiry.
 - Emails each member their weekly digest (see [Weekly digest](#weekly-digest)).
+- Deletes trust center access log entries older than each organization's retention (see [Trust center access log](#trust-center-access-log)).
 
 Tasks are assigned to the item's owner. An item with no owner is skipped and reported as unassigned (the dashboard's Create Tasks button assigns those to whoever clicks it). A task that cannot be created is reported as failed and logged. If an organization's overdue data cannot be read, that organization's run creates no tasks and reports an error (printed even with `--quiet`), while its contract-expiry notifications are still sent. The first run on an existing installation creates a task for every item that is overdue at that moment, so expect a one-off batch.
 

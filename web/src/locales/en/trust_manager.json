@@ -4,7 +4,8 @@
     "label": "Trust center sections",
     "content": "Content",
     "settings": "Settings",
-    "visitors": "Visitors"
+    "visitors": "Visitors",
+    "access": "Access log"
   },
   "not_allowed": "Only admins and managers can manage the trust center.",
   "load_error": "Could not load the trust center: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "The NDA document cannot be read: gated items are locked for every visitor.",
     "nda_skip_label": "NDA skip domains",
     "nda_skip_help": "One domain per line. example.com matches only that domain; *.example.com matches its subdomains, not example.com itself. Visitors at these domains skip the NDA (their email is verified at sign-in).",
-    "nda_skip_error": "Check the skip list: each entry must be a domain such as example.com or *.example.com, and there can be at most 500."
+    "nda_skip_error": "Check the skip list: each entry must be a domain such as example.com or *.example.com, and there can be at most 500.",
+    "retention_label": "Keep access log for",
+    "retention_years": "{count} year | {count} years",
+    "retention_help": "Older entries are deleted by the daily cleanup. Lowering this deletes older entries at the next cleanup."
   },
   "preview": {
     "banner": "Preview: this is what visitors see",
@@ -142,7 +146,13 @@
     "nda_again": "Needs to accept again (accepted v{version})",
     "nda_not_yet": "Not accepted yet",
     "nda_skipped": "Skipped (allowed domain)",
-    "nda_unavailable": "NDA unavailable"
+    "nda_unavailable": "NDA unavailable",
+    "history": "History",
+    "history_title": "Shows this person's entries in the access log.",
+    "erase": "Erase",
+    "erase_title": "Deletes this person's data. Their access log entries are kept without the IP address.",
+    "erase_confirm": "Erase {email}? Their name, company, sign-in links, sessions and NDA acceptances are deleted. Their access log entries are kept without the IP address. This cannot be undone.",
+    "erase_blocked_note": "They are blocked: erasing removes the block too, so they could sign in again with this address."
   },
   "warnings": {
     "email_not_configured": "Email is not configured: visitors cannot sign in. Gated documents show the security contact instead.",
@@ -217,6 +227,44 @@
       "terminated": "Supplier terminated",
       "no_data_access": "No data access",
       "deleted": "Supplier deleted"
+    }
+  },
+  "access": {
+    "heading": "Access log",
+    "download_csv": "Download CSV",
+    "download_error": "Could not download the access log: {message}",
+    "filter_visitor": "Visitor",
+    "all_visitors": "All visitors",
+    "filter_item": "Item",
+    "all_items": "All items",
+    "filter_action": "Action",
+    "all_actions": "All actions",
+    "filter_from": "From",
+    "filter_to": "To",
+    "utc_hint": "Dates are UTC days; both ends are included.",
+    "clear_filters": "Clear filters",
+    "loading": "Loading the access log...",
+    "empty": "No activity yet.",
+    "empty_filtered": "No entries match these filters.",
+    "load_more": "Load more",
+    "col_time": "Time",
+    "col_visitor": "Visitor",
+    "col_action": "Action",
+    "col_item": "Item",
+    "col_by": "By",
+    "col_ip": "IP address",
+    "deleted_visitor": "Deleted visitor #{id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Signed in",
+      "nda_accepted": "Accepted the NDA",
+      "nda_skipped": "Skipped the NDA (allowed domain)",
+      "viewed": "Viewed a document",
+      "downloaded": "Downloaded a file",
+      "blocked": "Blocked",
+      "unblocked": "Unblocked",
+      "sessions_revoked": "Sessions revoked",
+      "erased": "Erased"
     }
   }
 }

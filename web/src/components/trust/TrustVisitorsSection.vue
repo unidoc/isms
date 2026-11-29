@@ -44,12 +44,17 @@
                 <button type="button" data-trust="revoke" :disabled="v.active_sessions === 0 || busyId === v.id"
                   :title="$t('trust_manager.visitors.revoke_title')" @click="revoke(v)"
                   class="text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed">{{ $t('trust_manager.visitors.revoke') }}</button>
+                <button type="button" data-trust="history" :title="$t('trust_manager.visitors.history_title')" @click="showHistory(v)"
+                  class="text-slate-300 hover:text-white">{{ $t('trust_manager.visitors.history') }}</button>
                 <button v-if="!v.blocked" type="button" data-trust="block" :disabled="busyId === v.id"
                   :title="$t('trust_manager.visitors.block_title')" @click="setBlocked(v, true)"
                   class="text-slate-300 hover:text-red-400 disabled:opacity-40">{{ $t('trust_manager.visitors.block') }}</button>
                 <button v-else type="button" data-trust="unblock" :disabled="busyId === v.id"
                   :title="$t('trust_manager.visitors.unblock_title')" @click="setBlocked(v, false)"
                   class="text-slate-300 hover:text-white disabled:opacity-40">{{ $t('trust_manager.visitors.unblock') }}</button>
+                <button type="button" data-trust="erase" :disabled="busyId === v.id"
+                  :title="$t('trust_manager.visitors.erase_title')" @click="erase(v)"
+                  class="text-red-400 hover:text-red-300 disabled:opacity-40">{{ $t('trust_manager.visitors.erase') }}</button>
               </div>
             </td>
           </tr>
@@ -62,13 +67,17 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api'
+import { useConfirm } from '../../composables/useConfirm.js'
 import { renderApiError } from '../../composables/useApiError.js'
 import { formatDate } from '../../composables/useFormat.js'
 
 // The people who signed in to the public trust center. They are not users: this
 // list is its own endpoint and none of these actions touch the user list.
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const rows = ref([])
 const loading = ref(true)
 const loadError = ref('')
@@ -132,6 +141,19 @@ const revoke = (v) => act(v, async () => {
 const setBlocked = (v, blocked) => act(v, async () => {
   const next = await api.setTrustVisitorBlocked(v.id, blocked)
   rows.value = rows.value.map((r) => (r.id === next.id ? next : r))
+})
+
+// Opens the Access log tab filtered to this visitor.
+const showHistory = (v) => router?.replace({ query: { ...route?.query, tab: 'access', visitor_id: String(v.id) } })
+
+// Erasing deletes the person's data; their log entries stay, without the ip. A
+// blocked visitor can be erased too (the block goes with them), so that is said.
+const erase = (v) => act(v, async () => {
+  let msg = t('trust_manager.visitors.erase_confirm', { email: v.email })
+  if (v.blocked) msg += ' ' + t('trust_manager.visitors.erase_blocked_note')
+  if (!await useConfirm().ask(msg, { confirm: t('trust_manager.visitors.erase') })) return
+  await api.eraseTrustVisitor(v.id)
+  await load()
 })
 
 onMounted(load)

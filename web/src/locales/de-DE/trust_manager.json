@@ -4,7 +4,8 @@
     "label": "Bereiche des Trust Centers",
     "content": "Inhalt",
     "settings": "Einstellungen",
-    "visitors": "Besucher"
+    "visitors": "Besucher",
+    "access": "Zugriffsprotokoll"
   },
   "not_allowed": "Nur Administratoren und Manager können das Trust Center verwalten.",
   "load_error": "Das Trust Center konnte nicht geladen werden: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Das NDA-Dokument kann nicht gelesen werden: Geschützte Einträge sind für alle Besucher gesperrt.",
     "nda_skip_label": "Domains ohne NDA",
     "nda_skip_help": "Eine Domain pro Zeile. example.com gilt nur für diese Domain; *.example.com gilt für alle Subdomains, nicht für example.com selbst. Besucher dieser Domains überspringen das NDA (ihre E-Mail-Adresse wird bei der Anmeldung bestätigt).",
-    "nda_skip_error": "Prüfen Sie die Liste: Jeder Eintrag muss eine Domain wie example.com oder *.example.com sein, höchstens 500 Einträge."
+    "nda_skip_error": "Prüfen Sie die Liste: Jeder Eintrag muss eine Domain wie example.com oder *.example.com sein, höchstens 500 Einträge.",
+    "retention_label": "Zugriffsprotokoll aufbewahren",
+    "retention_years": "{count} Jahr | {count} Jahre",
+    "retention_help": "Ältere Einträge werden von der täglichen Bereinigung gelöscht. Wird der Wert verringert, werden ältere Einträge bei der nächsten Bereinigung gelöscht."
   },
   "preview": {
     "banner": "Vorschau: So sehen Besucher es",
@@ -142,7 +146,13 @@
     "nda_again": "Muss erneut akzeptieren (akzeptiert v{version})",
     "nda_not_yet": "Noch nicht akzeptiert",
     "nda_skipped": "Übersprungen (erlaubte Domain)",
-    "nda_unavailable": "NDA nicht verfügbar"
+    "nda_unavailable": "NDA nicht verfügbar",
+    "history": "Verlauf",
+    "history_title": "Zeigt die Einträge dieser Person im Zugriffsprotokoll.",
+    "erase": "Löschen",
+    "erase_title": "Löscht die Daten dieser Person. Ihre Einträge im Zugriffsprotokoll bleiben ohne IP-Adresse erhalten.",
+    "erase_confirm": "{email} löschen? Name, Unternehmen, Anmelde-Links, Sitzungen und NDA-Zustimmungen werden gelöscht. Die Einträge im Zugriffsprotokoll bleiben ohne IP-Adresse erhalten. Das kann nicht rückgängig gemacht werden.",
+    "erase_blocked_note": "Die Person ist gesperrt: Das Löschen hebt die Sperre ebenfalls auf, sodass sie sich mit dieser Adresse erneut anmelden könnte."
   },
   "warnings": {
     "email_not_configured": "E-Mail ist nicht eingerichtet: Besucher können sich nicht anmelden. Als „Mit Anmeldung“ veröffentlichte Dokumente zeigen stattdessen den Sicherheitskontakt.",
@@ -217,6 +227,44 @@
       "terminated": "Lieferant beendet",
       "no_data_access": "Kein Datenzugriff",
       "deleted": "Lieferant gelöscht"
+    }
+  },
+  "access": {
+    "heading": "Zugriffsprotokoll",
+    "download_csv": "CSV herunterladen",
+    "download_error": "Das Zugriffsprotokoll konnte nicht heruntergeladen werden: {message}",
+    "filter_visitor": "Besucher",
+    "all_visitors": "Alle Besucher",
+    "filter_item": "Element",
+    "all_items": "Alle Elemente",
+    "filter_action": "Aktion",
+    "all_actions": "Alle Aktionen",
+    "filter_from": "Von",
+    "filter_to": "Bis",
+    "utc_hint": "Datumsangaben sind UTC-Tage; beide Enden sind eingeschlossen.",
+    "clear_filters": "Filter zurücksetzen",
+    "loading": "Zugriffsprotokoll wird geladen...",
+    "empty": "Noch keine Aktivität.",
+    "empty_filtered": "Keine Einträge entsprechen diesen Filtern.",
+    "load_more": "Mehr laden",
+    "col_time": "Zeit",
+    "col_visitor": "Besucher",
+    "col_action": "Aktion",
+    "col_item": "Element",
+    "col_by": "Von",
+    "col_ip": "IP-Adresse",
+    "deleted_visitor": "Gelöschter Besucher #{id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Angemeldet",
+      "nda_accepted": "NDA akzeptiert",
+      "nda_skipped": "NDA übersprungen (erlaubte Domain)",
+      "viewed": "Dokument angesehen",
+      "downloaded": "Datei heruntergeladen",
+      "blocked": "Gesperrt",
+      "unblocked": "Entsperrt",
+      "sessions_revoked": "Sitzungen beendet",
+      "erased": "Gelöscht"
     }
   }
 }

@@ -4,7 +4,8 @@
     "label": "トラストセンターのセクション",
     "content": "コンテンツ",
     "settings": "設定",
-    "visitors": "訪問者"
+    "visitors": "訪問者",
+    "access": "アクセスログ"
   },
   "not_allowed": "トラストセンターを管理できるのは管理者とマネージャーのみです。",
   "load_error": "トラストセンターを読み込めませんでした: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "NDA文書を読み取れません。ログインが必要な項目は、すべての訪問者に対してロックされています。",
     "nda_skip_label": "NDAを免除するドメイン",
     "nda_skip_help": "1行に1ドメイン。example.comはそのドメインのみ、*.example.comはそのサブドメイン（example.com自体は含みません）が対象です。これらのドメインの訪問者はNDAを省略できます（メールアドレスはサインイン時に確認済みです）。",
-    "nda_skip_error": "リストを確認してください。各項目はexample.comまたは*.example.comのようなドメインで、最大500件です。"
+    "nda_skip_error": "リストを確認してください。各項目はexample.comまたは*.example.comのようなドメインで、最大500件です。",
+    "retention_label": "アクセスログの保持期間",
+    "retention_years": "{count}年 | {count}年",
+    "retention_help": "古いエントリは毎日のクリーンアップで削除されます。値を小さくすると、次回のクリーンアップで古いエントリが削除されます。"
   },
   "preview": {
     "banner": "プレビュー: 訪問者に表示される内容です",
@@ -142,7 +146,13 @@
     "nda_again": "再同意が必要（v{version}に同意済み）",
     "nda_not_yet": "未同意",
     "nda_skipped": "免除（許可ドメイン）",
-    "nda_unavailable": "NDA利用不可"
+    "nda_unavailable": "NDA利用不可",
+    "history": "履歴",
+    "history_title": "この人のアクセスログのエントリを表示します。",
+    "erase": "消去",
+    "erase_title": "この人のデータを削除します。アクセスログのエントリはIPアドレスなしで保持されます。",
+    "erase_confirm": "{email} を消去しますか? 名前、会社名、サインインリンク、セッション、NDAの同意が削除されます。アクセスログのエントリはIPアドレスなしで保持されます。この操作は元に戻せません。",
+    "erase_blocked_note": "この人はブロックされています。消去するとブロックも解除されるため、このアドレスで再びサインインできるようになります。"
   },
   "warnings": {
     "email_not_configured": "メールが設定されていません。訪問者はサインインできません。ログイン必須の文書には代わりにセキュリティ連絡先が表示されます。",
@@ -217,6 +227,44 @@
       "terminated": "サプライヤー契約終了",
       "no_data_access": "データアクセスなし",
       "deleted": "サプライヤー削除済み"
+    }
+  },
+  "access": {
+    "heading": "アクセスログ",
+    "download_csv": "CSVをダウンロード",
+    "download_error": "アクセスログをダウンロードできませんでした: {message}",
+    "filter_visitor": "訪問者",
+    "all_visitors": "すべての訪問者",
+    "filter_item": "項目",
+    "all_items": "すべての項目",
+    "filter_action": "操作",
+    "all_actions": "すべての操作",
+    "filter_from": "開始日",
+    "filter_to": "終了日",
+    "utc_hint": "日付はUTCの日単位で、両端を含みます。",
+    "clear_filters": "フィルターをクリア",
+    "loading": "アクセスログを読み込み中...",
+    "empty": "まだ操作はありません。",
+    "empty_filtered": "これらのフィルターに一致するエントリはありません。",
+    "load_more": "さらに読み込む",
+    "col_time": "日時",
+    "col_visitor": "訪問者",
+    "col_action": "操作",
+    "col_item": "項目",
+    "col_by": "実行者",
+    "col_ip": "IPアドレス",
+    "deleted_visitor": "削除済みの訪問者 #{id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "サインイン",
+      "nda_accepted": "NDAに同意",
+      "nda_skipped": "NDAをスキップ(許可ドメイン)",
+      "viewed": "文書を閲覧",
+      "downloaded": "ファイルをダウンロード",
+      "blocked": "ブロック",
+      "unblocked": "ブロック解除",
+      "sessions_revoked": "セッションを取り消し",
+      "erased": "消去"
     }
   }
 }

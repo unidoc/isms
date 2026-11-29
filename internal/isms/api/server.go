@@ -599,6 +599,7 @@ func (s *Server) routes() {
 	api.POST("/trust-center/visitors/:id/revoke-sessions", s.handleRevokeTrustVisitorSessions)
 	api.PUT("/trust-center/visitors/:id/blocked", s.handleBlockTrustVisitor)
 	api.DELETE("/trust-center/visitors/:id", s.handleEraseTrustVisitor)
+	api.GET("/trust-center/access-log", s.handleListTrustAccessLog)
 	api.GET("/trust-center/items", s.handleListTrustItems)
 	api.PUT("/trust-center/items/order", s.handleReorderTrustItems)
 	api.PATCH("/trust-center/items/:id", s.handlePatchTrustItem)

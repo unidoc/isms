@@ -12,6 +12,8 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"isms.sh/internal/isms/db"
@@ -444,5 +447,334 @@ func TestTrustAccessLogRetentionSetting(t *testing.T) {
 	}
 	if r := m.do("reader", http.MethodPut, "/settings", `{"access_log_retention_years":5}`); r.code != http.StatusForbidden {
 		t.Errorf("reader PUT = %d", r.code)
+	}
+}
+
+// ---- the read API (#526 C) -------------------------------------------------
+
+type alogFx struct {
+	mgrEnv
+	ids              map[string]int64 // r1..r7 -> row id
+	v1, v2, v3       int64            // v3 has no visitor row (erased)
+	item1, item2     string           // public ids
+	otherOrg         trustOrg
+	order            []string // names newest first
+	foreignRowsCount int
+}
+
+type alogEntry struct {
+	ID        int64   `json:"id"`
+	CreatedAt int64   `json:"created_at"`
+	Action    string  `json:"action"`
+	Actor     *string `json:"actor"`
+	IP        string  `json:"ip"`
+	Visitor   *struct {
+		ID      int64  `json:"id"`
+		Email   string `json:"email"`
+		Name    string `json:"name"`
+		Company string `json:"company"`
+		Erased  bool   `json:"erased"`
+	} `json:"visitor"`
+	Item *struct {
+		Kind     string  `json:"kind"`
+		PublicID *string `json:"public_id"`
+		Ref      string  `json:"ref"`
+		Title    string  `json:"title"`
+	} `json:"item"`
+	Version     string `json:"version"`
+	VersionID   *int64 `json:"version_id"`
+	ContentHash string `json:"content_hash"`
+	CommitHash  string `json:"commit_hash"`
+	FilePath    string `json:"file_path"`
+	FileName    string `json:"file_name"`
+	FileSHA256  string `json:"file_sha256"`
+}
+
+type alogPage struct {
+	Entries    []alogEntry `json:"entries"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+func newAlogFx(t *testing.T) *alogFx {
+	t.Helper()
+	f := &alogFx{mgrEnv: mgrSetup(t), ids: map[string]int64{}}
+	f.otherOrg = trustNewOrg(t, f.s, "alogrd2", true)
+	f.item1, f.item2 = "6f1d3c52-0c0a-4a52-9d0e-5f1f6a2c9b11", "0a5b6c7d-1e2f-4a3b-8c4d-9e0f1a2b3c4d"
+	mk := func(org int, email, name, company string) int64 {
+		var id int64
+		rawQuery(t, `INSERT INTO trust_visitors (organization_id, email, name, company) VALUES ($1, $2, $3, $4) RETURNING id`,
+			[]any{org, email, name, company}, &id)
+		return id
+	}
+	f.v1 = mk(f.org.id, "ada@alog-read.test", "Ada", "=1+1 Corp")
+	f.v2 = mk(f.org.id, "bob@alog-read.test", "Bob", "Bob, \"Inc\"")
+	f.v3 = f.v1 + 1000000 // erased: no visitor row
+	vo := mk(f.otherOrg.id, "other@alog-read.test", "Other", "Other Co")
+	add := func(name string, org int, vid any, action, actor, kind string, pub any, ref, title, at string) {
+		var id int64
+		rawQuery(t, `INSERT INTO trust_access_log (organization_id, visitor_id, action, actor, item_kind, item_public_id, item_ref, item_title,
+			version_id, version, content_hash, commit_hash, file_path, file_name, file_sha256, ip, created_at)
+			VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6::uuid, $7, $8, 5, '2', 'ch', 'cm', 'documents/x.md', 'f.pdf', 'sha', '192.0.2.1', $9::timestamptz)
+			RETURNING id`, []any{org, vid, action, actor, kind, pub, ref, title, at}, &id)
+		if name != "" {
+			f.ids[name] = id
+		}
+	}
+	add("r1", f.org.id, f.v1, "signed_in", "", "", nil, "", "", "2026-01-10T10:00:00Z")
+	add("r2", f.org.id, f.v1, "viewed", "", "document", f.item1, "doc-1", "@SUM(A1)", "2026-01-10T12:00:00Z")
+	add("r3", f.org.id, f.v2, "downloaded", "", "certification", f.item2, "42", "Cert", "2026-01-11T09:00:00Z")
+	add("r4", f.org.id, f.v2, "viewed", "", "document", f.item1, "doc-1", "Doc", "2026-01-11T09:00:00Z")
+	add("r5", f.org.id, f.v2, "blocked", "manager@vmgr.test", "", nil, "", "", "2026-01-12T23:59:59Z")
+	add("r6", f.org.id, f.v3, "viewed", "", "document", f.item2, "doc-2", "Old", "2026-01-05T00:00:00Z") // older, higher id
+	add("r7", f.org.id, nil, "sessions_revoked", "manager@vmgr.test", "", nil, "", "", "2026-01-09T08:00:00Z")
+	// Another organization's rows must never show, whatever the filter.
+	add("", f.otherOrg.id, vo, "viewed", "", "document", f.item1, "doc-1", "Foreign", "2026-01-11T10:00:00Z")
+	add("", f.otherOrg.id, vo, "signed_in", "", "", nil, "", "", "2026-01-12T10:00:00Z")
+	f.order = []string{"r5", "r4", "r3", "r2", "r1", "r7", "r6"}
+	return f
+}
+
+func (f *alogFx) get(role, query string) trustResp {
+	return f.do(role, http.MethodGet, "/access-log"+query, "")
+}
+
+func (f *alogFx) page(t *testing.T, query string) alogPage {
+	t.Helper()
+	r := f.get("manager", query)
+	if r.code != http.StatusOK {
+		t.Fatalf("GET access-log%s = %d %s", query, r.code, r.body)
+	}
+	var p alogPage
+	if err := json.Unmarshal([]byte(r.body), &p); err != nil || p.Entries == nil {
+		t.Fatalf("body %q: %v", r.body, err)
+	}
+	return p
+}
+
+func (f *alogFx) names(t *testing.T, p alogPage) []string {
+	t.Helper()
+	back := map[int64]string{}
+	for n, id := range f.ids {
+		back[id] = n
+	}
+	out := []string{}
+	for _, e := range p.Entries {
+		n, ok := back[e.ID]
+		if !ok {
+			t.Fatalf("entry %d is not one of this test's rows (another organization's?)", e.ID)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func (f *alogFx) want(t *testing.T, query string, want ...string) {
+	t.Helper()
+	got := f.names(t, f.page(t, query))
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("access-log%s = %v, want %v", query, got, want)
+	}
+}
+
+func TestTrustAccessLogListAndFilters(t *testing.T) {
+	f := newAlogFx(t)
+	f.want(t, "", f.order...)
+	f.want(t, fmt.Sprintf("?visitor_id=%d", f.v1), "r2", "r1")
+	f.want(t, fmt.Sprintf("?visitor_id=%d", f.v3), "r6")
+	f.want(t, "?item="+strings.ToUpper(f.item1), "r4", "r2")
+	f.want(t, "?item="+f.item2, "r3", "r6")
+	f.want(t, "?action=viewed&action=downloaded", "r4", "r3", "r2", "r6")
+	f.want(t, "?action=viewed,downloaded", "r4", "r3", "r2", "r6")
+	f.want(t, "?action=blocked", "r5")
+	f.want(t, "?from=2026-01-11", "r5", "r4", "r3")
+	f.want(t, "?to=2026-01-10", "r2", "r1", "r7", "r6")
+	f.want(t, "?to=2026-01-12", f.order...)
+	f.want(t, "?from=2026-01-10&to=2026-01-10", "r2", "r1")
+	f.want(t, fmt.Sprintf("?visitor_id=%d&action=blocked", f.v2), "r5")
+	f.want(t, fmt.Sprintf("?visitor_id=%d&action=blocked", f.v1))
+	f.want(t, "?from=2030-01-01")
+
+	// Entry shape.
+	p := f.page(t, "")
+	by := map[int64]alogEntry{}
+	for _, e := range p.Entries {
+		by[e.ID] = e
+	}
+	r2 := by[f.ids["r2"]]
+	if r2.Visitor == nil || r2.Visitor.ID != f.v1 || r2.Visitor.Email != "ada@alog-read.test" || r2.Visitor.Name != "Ada" ||
+		r2.Visitor.Company != "=1+1 Corp" || r2.Visitor.Erased || r2.Item == nil || r2.Item.Kind != "document" ||
+		r2.Item.PublicID == nil || *r2.Item.PublicID != f.item1 || r2.Item.Ref != "doc-1" || r2.Item.Title != "@SUM(A1)" ||
+		r2.Version != "2" || r2.VersionID == nil || *r2.VersionID != 5 || r2.ContentHash != "ch" || r2.CommitHash != "cm" ||
+		r2.FilePath != "documents/x.md" || r2.FileName != "f.pdf" || r2.FileSHA256 != "sha" || r2.IP != "192.0.2.1" ||
+		r2.Actor != nil || r2.CreatedAt != 1768046400 {
+		t.Errorf("r2 = %+v visitor %+v item %+v", r2, r2.Visitor, r2.Item)
+	}
+	if r1 := by[f.ids["r1"]]; r1.Item != nil || r1.VersionID == nil {
+		t.Errorf("r1 item = %+v", r1.Item)
+	}
+	r5 := by[f.ids["r5"]]
+	if r5.Actor == nil || *r5.Actor != "manager@vmgr.test" {
+		t.Errorf("r5 actor = %v", r5.Actor)
+	}
+	r6 := by[f.ids["r6"]]
+	if r6.Visitor == nil || r6.Visitor.ID != f.v3 || !r6.Visitor.Erased || r6.Visitor.Email != "" || r6.Visitor.Name != "" || r6.Visitor.Company != "" {
+		t.Errorf("erased visitor = %+v", r6.Visitor)
+	}
+	if r7 := by[f.ids["r7"]]; r7.Visitor != nil {
+		t.Errorf("row without a visitor has visitor %+v", r7.Visitor)
+	}
+	if p.NextCursor != nil {
+		t.Errorf("next_cursor = %q with every row on one page", *p.NextCursor)
+	}
+}
+
+// Paging is keyset on (created_at, id): r3 and r4 share a created_at, and r6 is
+// older than every other row yet has a higher id than most.
+func TestTrustAccessLogPaging(t *testing.T) {
+	f := newAlogFx(t)
+	for _, limit := range []int{1, 2, 3, 7, 8} {
+		var got []string
+		cursor := ""
+		for pages := 0; pages < 20; pages++ {
+			q := fmt.Sprintf("?limit=%d", limit)
+			if cursor != "" {
+				q += "&cursor=" + cursor
+			}
+			p := f.page(t, q)
+			if len(p.Entries) > limit {
+				t.Fatalf("limit %d: page of %d", limit, len(p.Entries))
+			}
+			got = append(got, f.names(t, p)...)
+			if p.NextCursor == nil {
+				break
+			}
+			if len(p.Entries) != limit {
+				t.Fatalf("limit %d: a short page with a cursor", limit)
+			}
+			cursor = *p.NextCursor
+		}
+		if strings.Join(got, ",") != strings.Join(f.order, ",") {
+			t.Errorf("limit %d walked %v, want %v", limit, got, f.order)
+		}
+	}
+	// A cursor keeps the filters honest.
+	p := f.page(t, "?limit=1&action=viewed")
+	if p.NextCursor == nil {
+		t.Fatal("no cursor")
+	}
+	f.want(t, "?limit=2&action=viewed&cursor="+*p.NextCursor, "r2", "r6")
+}
+
+func TestTrustAccessLogBadRequestsAndRoles(t *testing.T) {
+	f := newAlogFx(t)
+	for _, q := range []string{
+		"?visitor_id=0", "?visitor_id=-1", "?visitor_id=abc", "?visitor_id=1.5", "?item=nope", "?item=6f1d3c52",
+		"?action=bogus", "?action=viewed,bogus", "?action=",
+		"?from=2026-13-01", "?from=2026-1-1", "?from=yesterday", "?to=2026-02-30", "?from=2026-01-12&to=2026-01-11",
+		"?limit=0", "?limit=501", "?limit=abc", "?limit=-5", "?cursor=!!", "?cursor=YWJj", "?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("x:y")),
+		"?format=xml", "?format=",
+	} {
+		r := f.get("manager", q)
+		if r.code != http.StatusBadRequest || codeOfBody(r) != CodeInvalidRequest {
+			t.Errorf("GET %s = %d %s, want 400 invalid_request", q, r.code, r.body)
+		}
+	}
+	for _, q := range []string{"?limit=500", "?limit=1", "?format=json", "?format=csv", "?to=2026-01-10&from=2026-01-10"} {
+		if r := f.get("admin", q); r.code != http.StatusOK {
+			t.Errorf("GET %s = %d %s, want 200", q, r.code, r.body)
+		}
+	}
+	for _, role := range []string{"contributor", "reader"} {
+		for _, q := range []string{"", "?format=csv"} {
+			if r := f.get(role, q); r.code != http.StatusForbidden {
+				t.Errorf("%s GET %s = %d, want 403", role, q, r.code)
+			}
+		}
+	}
+	if r := vdo(f.s, http.MethodGet, tcAPI+"/access-log", ""); r.code != http.StatusUnauthorized {
+		t.Errorf("anonymous = %d, want 401", r.code)
+	}
+}
+
+func TestTrustAccessLogCSV(t *testing.T) {
+	f := newAlogFx(t)
+	read := func(query string) (trustResp, [][]string) {
+		t.Helper()
+		r := f.get("manager", query)
+		if r.code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", query, r.code, r.body)
+		}
+		recs, err := csv.NewReader(strings.NewReader(r.body)).ReadAll()
+		if err != nil {
+			t.Fatalf("csv: %v\n%s", err, r.body)
+		}
+		return r, recs
+	}
+	r, recs := read("?format=csv&limit=1&cursor=ignored")
+	wantHeader := "time,action,visitor_id,visitor_email,visitor_name,visitor_company,visitor_erased,actor,item_kind,item_title,item_ref,item_public_id,version,content_hash,commit_hash,file_path,file_name,file_sha256,ip"
+	if strings.Join(recs[0], ",") != wantHeader {
+		t.Errorf("header = %v", recs[0])
+	}
+	if ct := r.hdr.Get("Content-Type"); ct != "text/csv; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	wantDisp := fmt.Sprintf(`attachment; filename="trust-access-log-%s.csv"`, time.Now().UTC().Format("2006-01-02"))
+	if cd := r.hdr.Get("Content-Disposition"); cd != wantDisp {
+		t.Errorf("Content-Disposition = %q, want %q", cd, wantDisp)
+	}
+	if r.hdr.Get("Cache-Control") != "no-store" || r.hdr.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("headers = %v", r.hdr)
+	}
+
+	// Same rows, same order as the JSON of the same filter (no paging).
+	for _, q := range []string{"", "?action=viewed,downloaded", fmt.Sprintf("?visitor_id=%d", f.v1), "?from=2026-01-11&to=2026-01-11"} {
+		sep := "?"
+		if q != "" {
+			sep = "&"
+		}
+		p := f.page(t, q)
+		_, rows := read(q + sep + "format=csv")
+		if len(rows)-1 != len(p.Entries) {
+			t.Fatalf("%s: %d csv rows, %d json entries", q, len(rows)-1, len(p.Entries))
+		}
+		for i, e := range p.Entries {
+			row := rows[i+1]
+			vid := ""
+			if e.Visitor != nil {
+				vid = fmt.Sprint(e.Visitor.ID)
+			}
+			if row[0] != time.Unix(e.CreatedAt, 0).UTC().Format(time.RFC3339) || row[1] != e.Action || row[2] != vid {
+				t.Errorf("%s row %d = %v, json %+v", q, i, row[:3], e)
+			}
+		}
+	}
+
+	_, rows := read("?format=csv")
+	if len(rows) != 8 {
+		t.Fatalf("csv rows = %d, want header + 7", len(rows))
+	}
+	byAction := map[string][]string{}
+	for _, row := range rows[1:] {
+		byAction[row[1]+"/"+row[2]] = row
+	}
+	r2 := byAction[fmt.Sprintf("viewed/%d", f.v1)]
+	if r2 == nil || r2[5] != "'=1+1 Corp" || r2[9] != "'@SUM(A1)" || r2[3] != "ada@alog-read.test" || r2[6] != "false" ||
+		r2[8] != "document" || r2[10] != "doc-1" || r2[11] != f.item1 || r2[0] != "2026-01-10T12:00:00Z" || r2[18] != "192.0.2.1" {
+		t.Errorf("r2 row = %q", r2)
+	}
+	if bob := byAction[fmt.Sprintf("downloaded/%d", f.v2)]; bob == nil || bob[5] != `Bob, "Inc"` {
+		t.Errorf("a company with a comma and quotes = %q", bob)
+	}
+	if er := byAction[fmt.Sprintf("viewed/%d", f.v3)]; er == nil || er[6] != "true" || er[3] != "" {
+		t.Errorf("erased visitor row = %q", er)
+	}
+	if rv := byAction["sessions_revoked/"]; rv == nil || rv[7] != "manager@vmgr.test" || rv[2] != "" {
+		t.Errorf("row without a visitor = %q", rv)
+	}
+
+	// Nothing matched: the header only.
+	r, _ = read("?format=csv&from=2030-01-01")
+	if strings.TrimSpace(r.body) != wantHeader {
+		t.Errorf("empty export body = %q", r.body)
 	}
 }

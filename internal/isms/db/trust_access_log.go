@@ -3,6 +3,9 @@ package db
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -158,4 +161,111 @@ func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, 
 		_, err = tx.Exec(ctx, `DELETE FROM trust_visitors WHERE organization_id = $1 AND id = $2`, orgID, visitorID)
 		return err
 	})
+}
+
+// TrustAccessFilter selects access log rows. Zero fields do not filter.
+type TrustAccessFilter struct {
+	VisitorID    int64
+	ItemPublicID string
+	Actions      []string
+	// From is the first instant included, Before the first one excluded (UTC
+	// day boundaries are the caller's business).
+	From, Before *time.Time
+	// Limit caps the rows (0 = all). After continues a page: only rows older than
+	// (AfterAt, AfterID) in the newest-first order, set both or neither.
+	Limit   int
+	AfterAt *time.Time
+	AfterID int64
+}
+
+// TrustAccessRow is one log row with the visitor joined live: VisitorFound is
+// false when the row has a visitor id whose visitor is gone (erased).
+type TrustAccessRow struct {
+	ID           int64
+	CreatedAt    time.Time
+	Action       string
+	Actor        *string
+	IP           string
+	VisitorID    *int64
+	VisitorFound bool
+	Email        string
+	Name         string
+	Company      string
+	ItemKind     string
+	ItemPublicID *string
+	ItemRef      string
+	ItemTitle    string
+	VersionID    *int64
+	Version      string
+	ContentHash  string
+	CommitHash   string
+	FilePath     string
+	FileName     string
+	FileSHA256   string
+}
+
+// EachTrustAccess calls each for the organization's matching rows, newest
+// first (created_at, then id, descending), streaming from the database. A
+// non-nil error from each stops the walk and is returned.
+func (d *DB) EachTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter, each func(*TrustAccessRow) error) error {
+	where := []string{"l.organization_id = $1"}
+	args := []any{orgID}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + strconv.Itoa(len(args))
+	}
+	if f.VisitorID > 0 {
+		where = append(where, "l.visitor_id = "+arg(f.VisitorID))
+	}
+	if f.ItemPublicID != "" {
+		where = append(where, "l.item_public_id = "+arg(f.ItemPublicID)+"::uuid")
+	}
+	if len(f.Actions) > 0 {
+		where = append(where, "l.action = ANY("+arg(f.Actions)+"::text[])")
+	}
+	if f.From != nil {
+		where = append(where, "l.created_at >= "+arg(*f.From))
+	}
+	if f.Before != nil {
+		where = append(where, "l.created_at < "+arg(*f.Before))
+	}
+	if f.AfterAt != nil {
+		where = append(where, "(l.created_at, l.id) < ("+arg(*f.AfterAt)+"::timestamptz, "+arg(f.AfterID)+"::bigint)")
+	}
+	q := `
+		SELECT l.id, l.created_at, l.action, l.actor, l.ip, l.visitor_id, v.id IS NOT NULL,
+		       COALESCE(v.email, ''), COALESCE(v.name, ''), COALESCE(v.company, ''),
+		       l.item_kind, l.item_public_id::text, l.item_ref, l.item_title, l.version_id, l.version,
+		       l.content_hash, l.commit_hash, l.file_path, l.file_name, l.file_sha256
+		FROM trust_access_log l
+		LEFT JOIN trust_visitors v ON v.organization_id = l.organization_id AND v.id = l.visitor_id
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY l.created_at DESC, l.id DESC`
+	if f.Limit > 0 {
+		q += " LIMIT " + arg(f.Limit)
+	}
+	rows, err := d.pool.Query(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r TrustAccessRow
+		if err := rows.Scan(&r.ID, &r.CreatedAt, &r.Action, &r.Actor, &r.IP, &r.VisitorID, &r.VisitorFound,
+			&r.Email, &r.Name, &r.Company, &r.ItemKind, &r.ItemPublicID, &r.ItemRef, &r.ItemTitle, &r.VersionID,
+			&r.Version, &r.ContentHash, &r.CommitHash, &r.FilePath, &r.FileName, &r.FileSHA256); err != nil {
+			return err
+		}
+		if err := each(&r); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// TrustAccessActions is every value the action column allows.
+func TrustAccessActions() []string {
+	return []string{TrustLogSignedIn, TrustLogNDAAccepted, TrustLogNDASkipped, TrustLogViewed, TrustLogDownloaded,
+		TrustLogBlocked, TrustLogUnblocked, TrustLogSessionsRevoked, TrustLogErased, TrustLogRequested,
+		TrustLogApproved, TrustLogDenied, TrustLogExpired, TrustLogRevoked}
 }

@@ -1552,6 +1552,47 @@ paths:
                 items: { $ref: '#/components/schemas/TrustCenterVisitor' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /trust-center/access-log:
+    get:
+      tags: [Trust Center]
+      summary: Access log of the trust center
+      description: >-
+        Admin or manager only. What visitors did (sign-ins, NDA acceptances, gated
+        views and downloads) and what managers did to visitors (block, unblock,
+        end sessions, erase), newest first. The organization's rows only. The
+        visitor is joined live: an erased visitor reads as `{id, erased: true}`
+        with no identity. Every filter is optional and any invalid value is a 400.
+        `format=csv` returns the same filter, unpaged and streamed, as an
+        attachment; `limit` and `cursor` are ignored there. A CSV cell that starts
+        with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`.
+      parameters:
+        - { name: visitor_id, in: query, schema: { type: integer, format: int64, minimum: 1 }, description: Rows of this visitor, also one that was erased. }
+        - { name: item, in: query, schema: { type: string, format: uuid }, description: "Rows about this item's public id (case-insensitive)." }
+        - name: action
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [signed_in, nda_accepted, nda_skipped, viewed, downloaded, blocked, unblocked, sessions_revoked, erased, requested, approved, denied, expired, revoked] }
+          description: One or more actions, repeated or comma-separated; an unknown one is a 400.
+        - { name: from, in: query, schema: { type: string, format: date }, description: "First day included, a UTC date (YYYY-MM-DD)." }
+        - { name: to, in: query, schema: { type: string, format: date }, description: "Last day included, a UTC date; the whole day counts. Earlier than `from` is a 400." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 }, description: Page size (JSON only). }
+        - { name: cursor, in: query, schema: { type: string }, description: "The `next_cursor` of the previous page (JSON only); an invalid one is a 400." }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200':
+          description: A page of entries, or the CSV export
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessLogPage' }
+            text/csv:
+              schema: { type: string }
+              example: "time,action,visitor_id,visitor_email,visitor_name,visitor_company,visitor_erased,actor,item_kind,item_title,item_ref,item_public_id,version,content_hash,commit_hash,file_path,file_name,file_sha256,ip\n"
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   /trust-center/visitors/{id}:
     delete:
       tags: [Trust Center]
@@ -5495,6 +5536,47 @@ components:
         nda_version: { type: string, readOnly: true, description: "The served NDA version's label; only when nda_status is approved." }
         nda_approved_at: { $ref: '#/components/schemas/EpochSeconds', readOnly: true, description: "When the served NDA version was recorded; only when nda_status is approved." }
         nda_unavailable_reason: { type: string, enum: [not_approved, retired, deleted, error], readOnly: true, description: "Only when nda_status is unavailable. error: the document could not be read or its served version has no content hash." }
+    TrustAccessLogPage:
+      type: object
+      required: [entries, next_cursor]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/TrustAccessLogEntry' } }
+        next_cursor: { type: [string, 'null'], description: "Pass as `cursor` for the next page; null on the last page." }
+    TrustAccessLogEntry:
+      type: object
+      required: [id, created_at, action, actor, ip, visitor, item, version, version_id, content_hash, commit_hash, file_path, file_name, file_sha256]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { $ref: '#/components/schemas/EpochSeconds' }
+        action: { type: string, enum: [signed_in, nda_accepted, nda_skipped, viewed, downloaded, blocked, unblocked, sessions_revoked, erased, requested, approved, denied, expired, revoked] }
+        actor: { type: [string, 'null'], description: Email of the manager for a manager action; null otherwise. }
+        ip: { type: string, description: The visitor's address; empty after the visitor was erased and for the erased row itself. }
+        visitor:
+          type: [object, 'null']
+          description: Null when the row has no visitor.
+          required: [id, email, name, company, erased]
+          properties:
+            id: { type: integer, format: int64 }
+            email: { type: string, description: Empty when erased. }
+            name: { type: string }
+            company: { type: string }
+            erased: { type: boolean, description: True when the visitor no longer exists. }
+        item:
+          type: [object, 'null']
+          description: What was read, snapshotted when it happened; null for rows without an item.
+          required: [kind, public_id, ref, title]
+          properties:
+            kind: { type: string, enum: [document, certification] }
+            public_id: { type: [string, 'null'], format: uuid }
+            ref: { type: string, description: The document id, or the certification id as text. }
+            title: { type: string }
+        version: { type: string }
+        version_id: { type: [integer, 'null'], format: int64 }
+        content_hash: { type: string }
+        commit_hash: { type: string }
+        file_path: { type: string }
+        file_name: { type: string }
+        file_sha256: { type: string }
     TrustCenterVisitor:
       type: object
       required: [id, email, name, company, verified_at, first_seen, last_seen, blocked, blocked_at, blocked_by, active_sessions, nda]

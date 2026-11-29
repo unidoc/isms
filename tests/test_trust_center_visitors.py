@@ -220,7 +220,8 @@ def test_visitor_routes_need_manager_or_admin(api_url, test_setup, reader_header
     for headers in (reader_headers, contributor_headers):
         for method, path, body in [("GET", "/visitors", None), ("POST", "/visitors/1/revoke-sessions", None),
                                    ("PUT", "/visitors/1/blocked", {"blocked": True}),
-                                   ("DELETE", "/visitors/999999999", None)]:
+                                   ("DELETE", "/visitors/999999999", None),
+                                   ("GET", "/access-log", None), ("GET", "/access-log?format=csv", None)]:
             r = requests.request(method, f"{api_url}/trust-center{path}", headers=headers, json=body)
             assert r.status_code == 403, f"{method} {path}: {r.status_code} {r.text}"
     assert requests.get(f"{api_url}/trust-center/visitors").status_code == 401
@@ -251,3 +252,28 @@ def test_access_log_retention_setting(api_url, tv_org):
         assert requests.put(url, headers=h, json={"access_log_retention_years": None}).json()["access_log_retention_years"] == 7
     finally:
         requests.put(url, headers=h, json={"access_log_retention_years": 3})
+
+
+_CSV_HEADER = ("time,action,visitor_id,visitor_email,visitor_name,visitor_company,visitor_erased,actor,item_kind,"
+               "item_title,item_ref,item_public_id,version,content_hash,commit_hash,file_path,file_name,file_sha256,ip")
+
+
+def test_access_log_shape_for_a_fresh_org(api_url, tv_org):
+    # A server without mail has no visitors, so no rows: only the shape is checked here.
+    r = requests.get(f"{api_url}/trust-center/access-log", headers=tv_org["admin"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"entries": [], "next_cursor": None}
+    r = requests.get(f"{api_url}/trust-center/access-log?format=csv&limit=1", headers=tv_org["admin"])
+    assert r.status_code == 200, r.text
+    assert r.headers["Content-Type"].startswith("text/csv")
+    assert "attachment" in r.headers["Content-Disposition"]
+    assert r.text.strip() == _CSV_HEADER
+
+
+@pytest.mark.parametrize("query", [
+    "action=bogus", "from=2026-13-01", "to=nope", "from=2026-02-02&to=2026-02-01", "visitor_id=0", "item=nope",
+    "limit=0", "limit=501", "cursor=!!", "format=xml",
+])
+def test_access_log_rejects_bad_filters(api_url, tv_org, query):
+    r = requests.get(f"{api_url}/trust-center/access-log?{query}", headers=tv_org["admin"])
+    assert r.status_code == 400, r.text

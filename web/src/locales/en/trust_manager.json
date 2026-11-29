@@ -5,7 +5,8 @@
     "content": "Content",
     "settings": "Settings",
     "visitors": "Visitors",
-    "access": "Access log"
+    "access": "Access log",
+    "requests": "Requests"
   },
   "not_allowed": "Only admins and managers can manage the trust center.",
   "load_error": "Could not load the trust center: {message}",
@@ -152,7 +153,9 @@
     "erase": "Erase",
     "erase_title": "Deletes this person's data. Their access log entries are kept without the IP address.",
     "erase_confirm": "Erase {email}? Their name, company, sign-in links, sessions and NDA acceptances are deleted. Their access log entries are kept without the IP address. This cannot be undone.",
-    "erase_blocked_note": "They are blocked: erasing removes the block too, so they could sign in again with this address."
+    "erase_blocked_note": "They are blocked: erasing removes the block too, so they could sign in again with this address.",
+    "access": "Access",
+    "access_title": "Shows this person's access requests and grants."
   },
   "warnings": {
     "email_not_configured": "Email is not configured: visitors cannot sign in. Gated documents show the security contact instead.",
@@ -264,11 +267,63 @@
       "blocked": "Blocked",
       "unblocked": "Unblocked",
       "sessions_revoked": "Sessions revoked",
-      "erased": "Erased"
+      "erased": "Erased",
+      "requested": "Requested access",
+      "approved": "Approved access",
+      "denied": "Denied access",
+      "revoked": "Revoked access",
+      "expired": "Access expired"
     },
     "kind": {
       "document": "Document",
       "certification": "Certification"
     }
+  },
+  "requests": {
+    "heading": "Access requests",
+    "intro": "Visitors ask for restricted items here. Decide each item on its own: approve it with an end date, or deny it. Approved access ends on the end date (UTC) or when you revoke it.",
+    "filter_label": "Show requests",
+    "filter_open": "Open",
+    "filter_all": "All",
+    "visitor_chip": "Visitor: {who}",
+    "visitor_chip_id": "Visitor {id}",
+    "clear_visitor": "Show all visitors",
+    "loading": "Loading requests...",
+    "empty_open": "No open access requests.",
+    "empty_all": "No access requests yet.",
+    "empty_visitor": "This visitor has no access requests.",
+    "load_more": "Load more",
+    "reason": {
+      "existing_customer": "Existing customer",
+      "prospective_customer": "Prospective customer",
+      "auditor": "Auditor",
+      "other": "Other"
+    },
+    "decision_label": "Decision for {title}",
+    "approve": "Approve",
+    "deny": "Deny",
+    "undecided": "Undecided",
+    "end_date": "Last day of access",
+    "end_date_hint": "Access is valid through the end of this day (UTC).",
+    "no_end_date": "No end date",
+    "save": "Save decisions",
+    "saving": "Saving...",
+    "save_none": "Choose Approve or Deny for at least one item.",
+    "save_end_date": "Enter the last day of access or choose No end date.",
+    "save_error": "Could not save the decisions: {message}",
+    "unavailable_note": "No longer available. It can only be denied.",
+    "approved_until": "Approved until {date}",
+    "approved_no_end": "Approved, no end date",
+    "decided_tip": "Decided by {by} · {time}",
+    "status": {
+      "denied": "Denied",
+      "revoked": "Revoked",
+      "expired": "Expired",
+      "unavailable": "No longer available"
+    },
+    "revoked_tip": "Revoked by {by} · {time}",
+    "revoke": "Revoke",
+    "revoke_confirm": "Revoke access to {title} for {email}? They lose access immediately.",
+    "revoke_error": "Could not revoke the access: {message}"
   }
 }

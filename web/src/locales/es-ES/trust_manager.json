@@ -5,7 +5,8 @@
     "content": "Contenido",
     "settings": "Ajustes",
     "visitors": "Visitantes",
-    "access": "Registro de accesos"
+    "access": "Registro de accesos",
+    "requests": "Solicitudes"
   },
   "not_allowed": "Solo los administradores y gestores pueden gestionar el centro de confianza.",
   "load_error": "No se pudo cargar el centro de confianza: {message}",
@@ -152,7 +153,9 @@
     "erase": "Eliminar",
     "erase_title": "Elimina los datos de esta persona. Sus entradas del registro de accesos se conservan sin la dirección IP.",
     "erase_confirm": "¿Eliminar a {email}? Se eliminan su nombre, empresa, enlaces de inicio de sesión, sesiones y aceptaciones del NDA. Sus entradas del registro de accesos se conservan sin la dirección IP. Esta acción no se puede deshacer.",
-    "erase_blocked_note": "Está bloqueada: al eliminarla también se quita el bloqueo, por lo que podría volver a iniciar sesión con esta dirección."
+    "erase_blocked_note": "Está bloqueada: al eliminarla también se quita el bloqueo, por lo que podría volver a iniciar sesión con esta dirección.",
+    "access": "Acceso",
+    "access_title": "Muestra las solicitudes de acceso y las concesiones de esta persona."
   },
   "warnings": {
     "email_not_configured": "El correo no está configurado: los visitantes no pueden iniciar sesión. Los documentos con acceso muestran el contacto de seguridad.",
@@ -264,11 +267,63 @@
       "blocked": "Bloqueado",
       "unblocked": "Desbloqueado",
       "sessions_revoked": "Sesiones revocadas",
-      "erased": "Eliminado"
+      "erased": "Eliminado",
+      "requested": "Solicitó acceso",
+      "approved": "Aprobó el acceso",
+      "denied": "Denegó el acceso",
+      "revoked": "Revocó el acceso",
+      "expired": "Acceso caducado"
     },
     "kind": {
       "document": "Documento",
       "certification": "Certificación"
     }
+  },
+  "requests": {
+    "heading": "Solicitudes de acceso",
+    "intro": "Aquí los visitantes solicitan elementos restringidos. Decida cada elemento por separado: apruébelo con una fecha de fin o deniéguelo. El acceso aprobado termina en la fecha de fin (UTC) o cuando lo revoque.",
+    "filter_label": "Mostrar solicitudes",
+    "filter_open": "Abiertas",
+    "filter_all": "Todas",
+    "visitor_chip": "Visitante: {who}",
+    "visitor_chip_id": "Visitante {id}",
+    "clear_visitor": "Mostrar todos los visitantes",
+    "loading": "Cargando solicitudes...",
+    "empty_open": "No hay solicitudes de acceso abiertas.",
+    "empty_all": "Aún no hay solicitudes de acceso.",
+    "empty_visitor": "Este visitante no tiene solicitudes de acceso.",
+    "load_more": "Cargar más",
+    "reason": {
+      "existing_customer": "Cliente actual",
+      "prospective_customer": "Posible cliente",
+      "auditor": "Auditor",
+      "other": "Otro"
+    },
+    "decision_label": "Decisión para {title}",
+    "approve": "Aprobar",
+    "deny": "Denegar",
+    "undecided": "Sin decidir",
+    "end_date": "Último día de acceso",
+    "end_date_hint": "El acceso es válido hasta el final de este día (UTC).",
+    "no_end_date": "Sin fecha de fin",
+    "save": "Guardar decisiones",
+    "saving": "Guardando...",
+    "save_none": "Elija Aprobar o Denegar para al menos un elemento.",
+    "save_end_date": "Introduzca el último día de acceso o elija Sin fecha de fin.",
+    "save_error": "No se pudieron guardar las decisiones: {message}",
+    "unavailable_note": "Ya no está disponible. Solo se puede denegar.",
+    "approved_until": "Aprobado hasta el {date}",
+    "approved_no_end": "Aprobado, sin fecha de fin",
+    "decided_tip": "Decidido por {by} · {time}",
+    "status": {
+      "denied": "Denegado",
+      "revoked": "Revocado",
+      "expired": "Caducado",
+      "unavailable": "Ya no está disponible"
+    },
+    "revoked_tip": "Revocado por {by} · {time}",
+    "revoke": "Revocar",
+    "revoke_confirm": "¿Revocar el acceso a {title} para {email}? Perderá el acceso de inmediato.",
+    "revoke_error": "No se pudo revocar el acceso: {message}"
   }
 }

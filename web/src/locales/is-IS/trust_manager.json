@@ -5,7 +5,8 @@
     "content": "Efni",
     "settings": "Stillingar",
     "visitors": "Gestir",
-    "access": "Aðgangsskrá"
+    "access": "Aðgangsskrá",
+    "requests": "Beiðnir"
   },
   "not_allowed": "Aðeins stjórnendur og umsjónarmenn geta stýrt traustmiðstöðinni.",
   "load_error": "Ekki tókst að hlaða traustmiðstöðinni: {message}",
@@ -152,7 +153,9 @@
     "erase": "Eyða",
     "erase_title": "Eyðir gögnum þessa aðila. Færslur þeirra í aðgangsskránni haldast án IP-tölu.",
     "erase_confirm": "Eyða {email}? Nafni, fyrirtæki, innskráningartenglum, lotum og samþykktum á NDA er eytt. Færslur í aðgangsskránni haldast án IP-tölu. Ekki er hægt að afturkalla þetta.",
-    "erase_blocked_note": "Aðilinn er lokaður: Eyðing fjarlægir lokunina líka, svo hann gæti skráð sig aftur inn með þessu netfangi."
+    "erase_blocked_note": "Aðilinn er lokaður: Eyðing fjarlægir lokunina líka, svo hann gæti skráð sig aftur inn með þessu netfangi.",
+    "access": "Aðgangur",
+    "access_title": "Sýnir aðgangsbeiðnir og veitingar þessa einstaklings."
   },
   "warnings": {
     "email_not_configured": "Tölvupóstur er ekki settur upp: gestir geta ekki skráð sig inn. Skjöl með innskráningu sýna öryggistengiliðinn í staðinn.",
@@ -264,11 +267,63 @@
       "blocked": "Lokað á",
       "unblocked": "Opnað fyrir",
       "sessions_revoked": "Lotur afturkallaðar",
-      "erased": "Eytt"
+      "erased": "Eytt",
+      "requested": "Bað um aðgang",
+      "approved": "Samþykkti aðgang",
+      "denied": "Hafnaði aðgangi",
+      "revoked": "Afturkallaði aðgang",
+      "expired": "Aðgangur rann út"
     },
     "kind": {
       "document": "Skjal",
       "certification": "Vottun"
     }
+  },
+  "requests": {
+    "heading": "Aðgangsbeiðnir",
+    "intro": "Hér biðja gestir um takmörkuð atriði. Taktu ákvörðun um hvert atriði fyrir sig: samþykktu það með lokadegi eða hafnaðu því. Samþykktur aðgangur rennur út á lokadegi (UTC) eða þegar þú afturkallar hann.",
+    "filter_label": "Sýna beiðnir",
+    "filter_open": "Opnar",
+    "filter_all": "Allar",
+    "visitor_chip": "Gestur: {who}",
+    "visitor_chip_id": "Gestur {id}",
+    "clear_visitor": "Sýna alla gesti",
+    "loading": "Hleð beiðnum...",
+    "empty_open": "Engar opnar aðgangsbeiðnir.",
+    "empty_all": "Engar aðgangsbeiðnir enn.",
+    "empty_visitor": "Þessi gestur á engar aðgangsbeiðnir.",
+    "load_more": "Hlaða meira",
+    "reason": {
+      "existing_customer": "Núverandi viðskiptavinur",
+      "prospective_customer": "Mögulegur viðskiptavinur",
+      "auditor": "Úttektaraðili",
+      "other": "Annað"
+    },
+    "decision_label": "Ákvörðun fyrir {title}",
+    "approve": "Samþykkja",
+    "deny": "Hafna",
+    "undecided": "Óákveðið",
+    "end_date": "Síðasti dagur aðgangs",
+    "end_date_hint": "Aðgangur gildir til loka þessa dags (UTC).",
+    "no_end_date": "Enginn lokadagur",
+    "save": "Vista ákvarðanir",
+    "saving": "Vista...",
+    "save_none": "Veldu Samþykkja eða Hafna fyrir að minnsta kosti eitt atriði.",
+    "save_end_date": "Sláðu inn síðasta dag aðgangs eða veldu Enginn lokadagur.",
+    "save_error": "Ekki tókst að vista ákvarðanirnar: {message}",
+    "unavailable_note": "Ekki lengur aðgengilegt. Aðeins er hægt að hafna því.",
+    "approved_until": "Samþykkt til {date}",
+    "approved_no_end": "Samþykkt, enginn lokadagur",
+    "decided_tip": "Ákvörðun: {by} · {time}",
+    "status": {
+      "denied": "Hafnað",
+      "revoked": "Afturkallað",
+      "expired": "Útrunnið",
+      "unavailable": "Ekki lengur aðgengilegt"
+    },
+    "revoked_tip": "Afturkallað af {by} · {time}",
+    "revoke": "Afturkalla",
+    "revoke_confirm": "Afturkalla aðgang að {title} fyrir {email}? Aðgangurinn hverfur strax.",
+    "revoke_error": "Ekki tókst að afturkalla aðganginn: {message}"
   }
 }

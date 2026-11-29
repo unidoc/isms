@@ -5,7 +5,8 @@
     "content": "Zawartość",
     "settings": "Ustawienia",
     "visitors": "Odwiedzający",
-    "access": "Dziennik dostępu"
+    "access": "Dziennik dostępu",
+    "requests": "Prośby"
   },
   "not_allowed": "Tylko administratorzy i menedżerowie mogą zarządzać centrum zaufania.",
   "load_error": "Nie udało się wczytać centrum zaufania: {message}",
@@ -152,7 +153,9 @@
     "erase": "Usuń",
     "erase_title": "Usuwa dane tej osoby. Jej wpisy w dzienniku dostępu są zachowane bez adresu IP.",
     "erase_confirm": "Usunąć {email}? Imię i nazwisko, firma, linki logowania, sesje i akceptacje NDA zostaną usunięte. Wpisy w dzienniku dostępu są zachowane bez adresu IP. Tej operacji nie można cofnąć.",
-    "erase_blocked_note": "Ta osoba jest zablokowana: usunięcie zdejmuje też blokadę, więc mogłaby zalogować się ponownie tym adresem."
+    "erase_blocked_note": "Ta osoba jest zablokowana: usunięcie zdejmuje też blokadę, więc mogłaby zalogować się ponownie tym adresem.",
+    "access": "Dostęp",
+    "access_title": "Pokazuje prośby o dostęp i przyznane dostępy tej osoby."
   },
   "warnings": {
     "email_not_configured": "Poczta e-mail nie jest skonfigurowana: odwiedzający nie mogą się zalogować. Dokumenty „Po zalogowaniu” pokazują zamiast tego kontakt do spraw bezpieczeństwa.",
@@ -264,11 +267,63 @@
       "blocked": "Zablokowano",
       "unblocked": "Odblokowano",
       "sessions_revoked": "Unieważniono sesje",
-      "erased": "Usunięto"
+      "erased": "Usunięto",
+      "requested": "Poprosił o dostęp",
+      "approved": "Zatwierdził dostęp",
+      "denied": "Odrzucił dostęp",
+      "revoked": "Cofnął dostęp",
+      "expired": "Dostęp wygasł"
     },
     "kind": {
       "document": "Dokument",
       "certification": "Certyfikat"
     }
+  },
+  "requests": {
+    "heading": "Prośby o dostęp",
+    "intro": "Tutaj odwiedzający proszą o pozycje z ograniczonym dostępem. Zdecyduj o każdej pozycji osobno: zatwierdź ją z datą zakończenia albo odrzuć. Zatwierdzony dostęp kończy się w dniu zakończenia (UTC) lub po jego cofnięciu.",
+    "filter_label": "Pokaż prośby",
+    "filter_open": "Otwarte",
+    "filter_all": "Wszystkie",
+    "visitor_chip": "Odwiedzający: {who}",
+    "visitor_chip_id": "Odwiedzający {id}",
+    "clear_visitor": "Pokaż wszystkich odwiedzających",
+    "loading": "Ładowanie próśb...",
+    "empty_open": "Brak otwartych próśb o dostęp.",
+    "empty_all": "Brak próśb o dostęp.",
+    "empty_visitor": "Ten odwiedzający nie ma próśb o dostęp.",
+    "load_more": "Wczytaj więcej",
+    "reason": {
+      "existing_customer": "Obecny klient",
+      "prospective_customer": "Potencjalny klient",
+      "auditor": "Audytor",
+      "other": "Inny"
+    },
+    "decision_label": "Decyzja dla: {title}",
+    "approve": "Zatwierdź",
+    "deny": "Odrzuć",
+    "undecided": "Bez decyzji",
+    "end_date": "Ostatni dzień dostępu",
+    "end_date_hint": "Dostęp obowiązuje do końca tego dnia (UTC).",
+    "no_end_date": "Bez daty zakończenia",
+    "save": "Zapisz decyzje",
+    "saving": "Zapisywanie...",
+    "save_none": "Wybierz Zatwierdź lub Odrzuć dla co najmniej jednej pozycji.",
+    "save_end_date": "Podaj ostatni dzień dostępu lub wybierz Bez daty zakończenia.",
+    "save_error": "Nie udało się zapisać decyzji: {message}",
+    "unavailable_note": "Już niedostępne. Można ją tylko odrzucić.",
+    "approved_until": "Zatwierdzono do {date}",
+    "approved_no_end": "Zatwierdzono, bez daty zakończenia",
+    "decided_tip": "Zdecydował: {by} · {time}",
+    "status": {
+      "denied": "Odrzucono",
+      "revoked": "Cofnięto",
+      "expired": "Wygasło",
+      "unavailable": "Już niedostępne"
+    },
+    "revoked_tip": "Cofnął: {by} · {time}",
+    "revoke": "Cofnij",
+    "revoke_confirm": "Cofnąć dostęp do {title} dla {email}? Dostęp zostanie natychmiast zakończony.",
+    "revoke_error": "Nie udało się cofnąć dostępu: {message}"
   }
 }

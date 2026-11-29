@@ -31,7 +31,7 @@
       </div>
 
       <!-- Tab bar -->
-      <div class="flex gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1">
+      <div class="flex flex-wrap gap-1 bg-slate-900 border border-slate-800 rounded-lg p-1">
         <button
           v-for="tab in tabs"
           :key="tab.key"
@@ -441,6 +441,30 @@
         </div>
       </template>
 
+      <!-- ===================== TRUST REQUESTS TAB (managers and admins) ===================== -->
+      <template v-if="activeTab === 'trust_requests' && isManagerOrAdmin">
+        <div v-if="trustRequests.length === 0" class="bg-slate-900 border border-slate-800 rounded-lg p-12 text-center" data-testid="trust-requests-empty">
+          <div class="text-sm text-slate-500">{{ t('inbox.trust_requests.empty') }}</div>
+        </div>
+        <div v-else class="space-y-2" data-testid="trust-requests">
+          <router-link
+            v-for="r in trustRequests"
+            :key="r.id"
+            :to="trustRequestLink(r)"
+            :data-testid="'trust-request-' + r.id"
+            class="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-lg px-5 py-4 flex items-center gap-4 transition-colors"
+          >
+            <div class="flex-1 min-w-0">
+              <div class="text-sm font-medium text-slate-200 truncate">{{ [r.visitor.email, r.visitor.company].filter(Boolean).join(' \u00b7 ') }}</div>
+              <div class="text-xs text-slate-500 mt-0.5 truncate">{{ t('inbox.trust_requests.asking', { items: pendingTitles(r) }) }}</div>
+            </div>
+            <span class="inline-block px-2 py-0.5 rounded text-xs font-medium bg-slate-800 text-slate-400 flex-shrink-0">{{ trustReasonLabel(r.reason) }}</span>
+            <span class="text-xs text-slate-500 flex-shrink-0 w-32 truncate text-right">{{ formatDate(r.created_at) }}</span>
+            <span class="text-xs text-blue-400 flex-shrink-0">{{ t('inbox.trust_requests.review') }} →</span>
+          </router-link>
+        </div>
+      </template>
+
       <!-- ===================== CHANGES TAB ===================== -->
       <template v-if="activeTab === 'changes'">
         <!-- View all + create change button -->
@@ -781,6 +805,7 @@ async function reload() {
       loadIncidents(),
       loadCAs(),
       loadSuggestions(),
+      loadTrustRequests(),
     ])
   } catch (e) {
     error.value = renderApiError(e)
@@ -794,7 +819,7 @@ const reviews = ref([])
 const tasks = ref([])
 const changes = ref([])
 
-const validTabs = ['comments', 'reviews', 'tasks', 'changes', 'suggestions', 'incidents', 'corrective_actions']
+const validTabs = ['comments', 'reviews', 'tasks', 'changes', 'suggestions', 'incidents', 'corrective_actions', 'trust_requests']
 const initialTab = validTabs.includes(route.params.tab) ? route.params.tab : 'comments'
 const activeTab = ref(initialTab)
 // Follow the URL too: a notification links to /inbox/tasks, and clicking it
@@ -813,6 +838,12 @@ const reviewActioning = ref(false)
 // Forward
 const currentUserRole = ref('')
 const currentUserEmail = ref('')
+
+// The trust requests tab is for managers and admins; once the role is known
+// anyone else on its URL lands on the first tab.
+watch(() => currentUserRole.value, (role) => {
+  if (role && !['admin', 'manager'].includes(role) && activeTab.value === 'trust_requests') activeTab.value = 'comments'
+})
 const allUsers = ref([])
 const forwardingReviewId = ref(null)
 const forwardTo = ref([])
@@ -971,6 +1002,7 @@ const tabs = computed(() => [
   { key: 'changes', label: t('inbox.tab.changes'), count: changes.value.length },
   { key: 'corrective_actions', label: t('inbox.tab.corrective_actions'), count: correctiveActions.value.length },
   { key: 'suggestions', label: t('inbox.tab.suggestions'), count: openSuggestions.value.length },
+  ...(isManagerOrAdmin.value ? [{ key: 'trust_requests', label: t('inbox.tab.trust_requests'), count: trustRequests.value.length }] : []),
 ])
 
 // ---------- Catalogue-backed labels ----------
@@ -1288,6 +1320,26 @@ async function loadChanges() {
   }
 }
 
+// Open access requests for the trust center, for managers and admins only (the
+// endpoint is theirs; nobody else asks for it).
+const trustRequests = ref([])
+const TRUST_REASONS = ['existing_customer', 'prospective_customer', 'auditor', 'other']
+const trustReasonLabel = (r) => (TRUST_REASONS.includes(r) ? t('trust_manager.requests.reason.' + r) : r)
+const pendingTitles = (r) => r.items.filter((it) => it.status === 'pending').map((it) => it.title).join(', ')
+const trustRequestLink = (r) => orgPath(`/trust-center?tab=requests&visitor_id=${r.visitor.id}`)
+async function loadTrustRequests() {
+  if (!isManagerOrAdmin.value) {
+    trustRequests.value = []
+    return
+  }
+  try {
+    const page = await api.listTrustRequests({ status: 'open', limit: 200 })
+    trustRequests.value = page.requests || []
+  } catch {
+    trustRequests.value = []
+  }
+}
+
 async function loadIncidents() {
   try {
     const list = await api.getIncidents('', '', currentUserEmail.value)
@@ -1424,6 +1476,7 @@ onMounted(async () => {
       loadIncidents(),
       loadCAs(),
       loadSuggestions(),
+      loadTrustRequests(),
     ])
   } catch (e) {
     error.value = renderApiError(e)

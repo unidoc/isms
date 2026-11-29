@@ -5,7 +5,8 @@
     "content": "Konten",
     "settings": "Pengaturan",
     "visitors": "Pengunjung",
-    "access": "Log akses"
+    "access": "Log akses",
+    "requests": "Permintaan"
   },
   "not_allowed": "Hanya admin dan manajer yang dapat mengelola pusat kepercayaan.",
   "load_error": "Tidak dapat memuat pusat kepercayaan: {message}",
@@ -152,7 +153,9 @@
     "erase": "Hapus",
     "erase_title": "Menghapus data orang ini. Entri log aksesnya tetap disimpan tanpa alamat IP.",
     "erase_confirm": "Hapus {email}? Nama, perusahaan, tautan masuk, sesi, dan persetujuan NDA mereka akan dihapus. Entri log akses mereka tetap disimpan tanpa alamat IP. Tindakan ini tidak dapat dibatalkan.",
-    "erase_blocked_note": "Mereka diblokir: menghapus juga menghapus pemblokiran, sehingga mereka dapat masuk lagi dengan alamat ini."
+    "erase_blocked_note": "Mereka diblokir: menghapus juga menghapus pemblokiran, sehingga mereka dapat masuk lagi dengan alamat ini.",
+    "access": "Akses",
+    "access_title": "Menampilkan permintaan akses dan pemberian akses orang ini."
   },
   "warnings": {
     "email_not_configured": "Email belum dikonfigurasi: pengunjung tidak dapat masuk. Dokumen dengan masuk menampilkan kontak keamanan.",
@@ -264,11 +267,63 @@
       "blocked": "Diblokir",
       "unblocked": "Blokir dibuka",
       "sessions_revoked": "Sesi dicabut",
-      "erased": "Dihapus"
+      "erased": "Dihapus",
+      "requested": "Meminta akses",
+      "approved": "Menyetujui akses",
+      "denied": "Menolak akses",
+      "revoked": "Mencabut akses",
+      "expired": "Akses kedaluwarsa"
     },
     "kind": {
       "document": "Dokumen",
       "certification": "Sertifikasi"
     }
+  },
+  "requests": {
+    "heading": "Permintaan akses",
+    "intro": "Di sini pengunjung meminta item terbatas. Putuskan setiap item sendiri-sendiri: setujui dengan tanggal berakhir atau tolak. Akses yang disetujui berakhir pada tanggal berakhir (UTC) atau saat Anda mencabutnya.",
+    "filter_label": "Tampilkan permintaan",
+    "filter_open": "Terbuka",
+    "filter_all": "Semua",
+    "visitor_chip": "Pengunjung: {who}",
+    "visitor_chip_id": "Pengunjung {id}",
+    "clear_visitor": "Tampilkan semua pengunjung",
+    "loading": "Memuat permintaan...",
+    "empty_open": "Tidak ada permintaan akses yang terbuka.",
+    "empty_all": "Belum ada permintaan akses.",
+    "empty_visitor": "Pengunjung ini tidak memiliki permintaan akses.",
+    "load_more": "Muat lebih banyak",
+    "reason": {
+      "existing_customer": "Pelanggan saat ini",
+      "prospective_customer": "Calon pelanggan",
+      "auditor": "Auditor",
+      "other": "Lainnya"
+    },
+    "decision_label": "Keputusan untuk {title}",
+    "approve": "Setujui",
+    "deny": "Tolak",
+    "undecided": "Belum diputuskan",
+    "end_date": "Hari terakhir akses",
+    "end_date_hint": "Akses berlaku hingga akhir hari ini (UTC).",
+    "no_end_date": "Tanpa tanggal berakhir",
+    "save": "Simpan keputusan",
+    "saving": "Menyimpan...",
+    "save_none": "Pilih Setujui atau Tolak untuk setidaknya satu item.",
+    "save_end_date": "Masukkan hari terakhir akses atau pilih Tanpa tanggal berakhir.",
+    "save_error": "Keputusan tidak dapat disimpan: {message}",
+    "unavailable_note": "Tidak lagi tersedia. Hanya dapat ditolak.",
+    "approved_until": "Disetujui hingga {date}",
+    "approved_no_end": "Disetujui, tanpa tanggal berakhir",
+    "decided_tip": "Diputuskan oleh {by} · {time}",
+    "status": {
+      "denied": "Ditolak",
+      "revoked": "Dicabut",
+      "expired": "Kedaluwarsa",
+      "unavailable": "Tidak lagi tersedia"
+    },
+    "revoked_tip": "Dicabut oleh {by} · {time}",
+    "revoke": "Cabut",
+    "revoke_confirm": "Cabut akses ke {title} untuk {email}? Akses langsung hilang.",
+    "revoke_error": "Akses tidak dapat dicabut: {message}"
   }
 }

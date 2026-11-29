@@ -9,7 +9,8 @@
     "incidents": "Incidents",
     "changes": "Changements",
     "corrective_actions": "AC",
-    "suggestions": "Suggestions"
+    "suggestions": "Suggestions",
+    "trust_requests": "Demandes d'accès"
   },
   "comments": {
     "empty": "Aucun commentaire ouvert ne requiert votre attention",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Appliquer quand même",
     "apply_stale_body": "L'entité a changé depuis la création de cette suggestion. Appliquer quand même ?"
   },
-  "needs_action": "Action requise"
+  "needs_action": "Action requise",
+  "trust_requests": {
+    "empty": "Aucune demande d'accès ouverte au centre de confiance.",
+    "asking": "Demande : {items}",
+    "review": "Examiner"
+  }
 }

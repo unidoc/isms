@@ -9,7 +9,8 @@
     "incidents": "Incidentes",
     "changes": "Mudanças",
     "corrective_actions": "ACs",
-    "suggestions": "Sugestões"
+    "suggestions": "Sugestões",
+    "trust_requests": "Solicitações de acesso"
   },
   "comments": {
     "empty": "Nenhum comentário aberto requer sua atenção",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Aplicar mesmo assim",
     "apply_stale_body": "A entidade foi alterada desde que esta sugestão foi criada. Aplicar mesmo assim?"
   },
-  "needs_action": "Requer ação"
+  "needs_action": "Requer ação",
+  "trust_requests": {
+    "empty": "Nenhuma solicitação de acesso à central de confiança em aberto.",
+    "asking": "Solicita: {items}",
+    "review": "Analisar"
+  }
 }

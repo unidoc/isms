@@ -497,7 +497,10 @@ END $$;
 
 -- The one definition of "older than the retention": the organization's
 -- access_log_retention_years (3 without a settings row). The append-only trigger
--- below and the purge both use it, so they can never disagree about a row.
+-- below and the purge both use it, so they share one definition of "old". (Each
+-- evaluation reads the setting with its own snapshot: a retention changed while
+-- a purge runs can make the trigger refuse a row the purge selected; the next run
+-- deletes it.)
 CREATE OR REPLACE FUNCTION trust_access_log_cutoff(p_org INTEGER) RETURNS timestamptz AS $$
     SELECT now() - make_interval(years => COALESCE(
         (SELECT access_log_retention_years FROM trust_center_settings WHERE organization_id = p_org), 3));
@@ -536,3 +539,16 @@ DROP TRIGGER IF EXISTS trust_access_log_append_only ON trust_access_log;
 CREATE TRIGGER trust_access_log_append_only
     BEFORE UPDATE OR DELETE ON trust_access_log
     FOR EACH ROW EXECUTE FUNCTION trust_access_log_append_only();
+
+-- TRUNCATE skips row triggers, so the log needs a statement trigger of its own.
+CREATE OR REPLACE FUNCTION trust_access_log_no_truncate() RETURNS trigger AS $$
+BEGIN
+    RAISE EXCEPTION 'trust_access_log is append-only: it cannot be truncated'
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trust_access_log_no_truncate ON trust_access_log;
+CREATE TRIGGER trust_access_log_no_truncate
+    BEFORE TRUNCATE ON trust_access_log
+    FOR EACH STATEMENT EXECUTE FUNCTION trust_access_log_no_truncate();

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -113,33 +114,75 @@ func (d *DB) RecordTrustAccess(ctx context.Context, orgID int, e *TrustAccessEnt
 }
 
 // PruneTrustAccessLog deletes every row older than its organization's
-// retention and returns how many it removed. The cutoff is the SQL function the
-// append-only trigger also uses, so a row selected here is always deletable.
+// retention and returns how many it removed. It works one organization at a
+// time, so a failure in one (reported in the returned error, which joins the
+// failures) does not stop the others. Each DELETE uses
+// trust_access_log_cutoff, the SQL function the append-only trigger also uses,
+// so the purge and the trigger share one definition of "old". The trigger reads
+// the retention setting with its own snapshot, so a retention raised while the
+// statement runs can still make it refuse a row; that row is deleted by the next
+// run, and the error says so.
 func (d *DB) PruneTrustAccessLog(ctx context.Context) (int64, error) {
-	tag, err := d.pool.Exec(ctx, `DELETE FROM trust_access_log WHERE created_at < trust_access_log_cutoff(organization_id)`)
+	rows, err := d.pool.Query(ctx, `SELECT DISTINCT organization_id FROM trust_access_log`)
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	var orgs []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		orgs = append(orgs, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var total int64
+	var errs []error
+	for _, id := range orgs {
+		tag, err := d.pool.Exec(ctx, `DELETE FROM trust_access_log WHERE organization_id = $1 AND created_at < trust_access_log_cutoff($1)`, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("organization %d: %w", id, err))
+			continue
+		}
+		total += tag.RowsAffected()
+	}
+	return total, errors.Join(errs...)
 }
 
 // EraseTrustVisitor removes a visitor and what identifies them, in one
 // transaction: the visitor row (sessions and NDA acceptances go with it by
 // cascade), their sign-in links (keyed by email, no foreign key), and the ip of
 // every access log row of their own (the rows a manager's action wrote carry
-// the manager's address, which is not the visitor's data and stays); the rows are otherwise kept. It writes one
-// `erased` row with the actor and no ip. The visitor is locked first, so a log
-// insert in flight for them finishes before the ip is blanked and a later one
-// finds the visitor gone. ErrTrustVisitorNotFound for an unknown id or another
-// organization's visitor.
+// the manager's address, which is not the visitor's data and stays); the rows
+// are otherwise kept. It writes one `erased` row with the actor and no ip.
+// ErrTrustVisitorNotFound for an unknown id or another organization's visitor.
+//
+// Lock order: a sign-in (RedeemTrustVisitorLink) takes the link row and then the
+// visitor, so this does the same: it reads the email without a lock, deletes the
+// links, and only then locks the visitor FOR UPDATE (and checks it is still
+// there). Taking the visitor first would deadlock with a sign-in using one of
+// the links. The lock also waits for any log insert in flight for the visitor
+// and blocks later ones, so no row with an ip appears after the erasure.
 func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, actor string) error {
 	return d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
 		var email string
-		err := tx.QueryRow(ctx, `
-			SELECT email FROM trust_visitors WHERE organization_id = $1 AND id = $2 FOR UPDATE
-		`, orgID, visitorID).Scan(&email)
+		err := tx.QueryRow(ctx, `SELECT email FROM trust_visitors WHERE organization_id = $1 AND id = $2`, orgID, visitorID).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTrustVisitorNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM trust_visitor_links WHERE organization_id = $1 AND email = $2`, orgID, email); err != nil {
+			return err
+		}
+		err = tx.QueryRow(ctx, `SELECT email FROM trust_visitors WHERE organization_id = $1 AND id = $2 FOR UPDATE`, orgID, visitorID).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTrustVisitorNotFound // erased by someone else meanwhile
 		}
 		if err != nil {
 			return err
@@ -152,11 +195,6 @@ func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, 
 		}
 		if err = insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{
 			VisitorID: visitorID, Action: TrustLogErased, Actor: actor}); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `
-			DELETE FROM trust_visitor_links WHERE organization_id = $1 AND email = $2
-		`, orgID, email); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `DELETE FROM trust_visitors WHERE organization_id = $1 AND id = $2`, orgID, visitorID)

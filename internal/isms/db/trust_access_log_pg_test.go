@@ -14,6 +14,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -425,4 +426,55 @@ func TestEraseTrustVisitor(t *testing.T) {
 	if ok, err := insertTrustAccess(ctx, tx, orgID, &TrustAccessEntry{VisitorID: v.ID, Action: TrustLogViewed, IP: "192.0.2.9"}); err != nil || ok {
 		t.Errorf("insert for the erased visitor: wrote %v, err %v", ok, err)
 	}
+}
+
+// Erasure takes its locks in the order a sign-in does (the link row, then the
+// visitor), so the two cannot deadlock. A sign-in holds the link row and waits
+// for the visitor; the erasure started meanwhile must not take the visitor first.
+func TestEraseTrustVisitorDoesNotDeadlockWithARedeem(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	orgID := trustTestOrg(t, d, "alog-dl")
+	v, _ := signIn(t, d, orgID, "dl@example.test")
+	token := visitorHash(t)
+	if err := d.CreateTrustVisitorLink(ctx, orgID, "dl@example.test", token, linkTTL); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	// What a redeem does first: consume the link row.
+	if _, err := tx.Exec(ctx, `UPDATE trust_visitor_links SET used_at = now() WHERE organization_id = $1 AND token_hash = $2`, orgID, token); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.EraseTrustVisitor(ctx, orgID, v.ID, "mgr@example.test") }()
+	time.Sleep(300 * time.Millisecond) // the erasure is now waiting on the link row
+	// What a redeem does next: lock the visitor. It must not wait for the erasure.
+	lockCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var id int64
+	if err := tx.QueryRow(lockCtx, `SELECT id FROM trust_visitors WHERE organization_id = $1 AND id = $2 FOR UPDATE`, orgID, v.ID).Scan(&id); err != nil {
+		t.Fatalf("locking the visitor while an erasure is waiting: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("erase: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the erasure never finished")
+	}
+}
+
+// The log cannot be emptied with TRUNCATE either.
+func TestTrustAccessLogRefusesTruncate(t *testing.T) {
+	d := testDB(t)
+	_, err := d.pool.Exec(context.Background(), `TRUNCATE trust_access_log`)
+	wantRefused(t, "TRUNCATE", err)
 }

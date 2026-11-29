@@ -293,7 +293,7 @@ func (s *Server) trustPublicOverview(c echo.Context, org *db.Organization, setti
 
 // trustPublicItems answers GET /api/v1/trust/:slug/items. Every visible item is
 // listed for everyone; a certification's file name, size and link are added only
-// when the viewer may read it (trustViewerMayRead). v is the signed-in visitor,
+// when the viewer may read it (trustViewerMayReadItem). v is the signed-in visitor,
 // or nil; the preview always passes nil, so it stays the anonymous view.
 func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trustViewer) error {
 	ctx := c.Request().Context()
@@ -364,7 +364,7 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 			if cert.ValidUntil != nil {
 				pi.ValidUntil = *cert.ValidUntil
 			}
-			if trustViewerMayRead(cert.Item.AccessLevel, v) {
+			if trustViewerMayReadItem(cert.Item.ID, cert.Item.AccessLevel, v) {
 				pi.URL, pi.FileName, pi.FileSize = cert.URL, cert.FileName, cert.FileSize
 			}
 		}
@@ -481,6 +481,22 @@ func trustViewerMayRead(level string, v *trustViewer) bool {
 	return false
 }
 
+// trustViewerMayReadItem is trustViewerMayRead for one published item: public and
+// gated follow the level alone, and a restricted item is readable by a
+// signed-in visitor who holds an active grant for that item and has met the NDA
+// step (the same step a gated item needs). A grant belongs to the published item
+// (itemID), so it ends with an unpublish and a republished document is a new
+// item. Every read path that has the item uses this one; the overview, which is a
+// public element, stays on trustViewerMayRead. Callers check v.Err() after asking.
+func trustViewerMayReadItem(itemID int64, level string, v *trustViewer) bool {
+	if level != db.TrustAccessRestricted {
+		return trustViewerMayRead(level, v)
+	}
+	// The grant is looked at first: a visitor with none never reaches the NDA
+	// step, so nothing is resolved or logged for a read that cannot succeed.
+	return v != nil && v.Visitor != nil && v.granted(itemID) && v.satisfied()
+}
+
 // recordTrustGatedRead appends the access log row for a gated read by a signed-in
 // visitor, and writes nothing for a public item or a nil viewer (the manager
 // preview). It runs after the access decision and before anything is sent: an
@@ -498,7 +514,7 @@ func (s *Server) recordTrustGatedRead(c echo.Context, org *db.Organization, leve
 // trustPublicDocument answers GET /api/v1/trust/:slug/documents/:id. Every case
 // that cannot be served is the same 404: unknown id, another organization's
 // id, a hidden item, a retired or deleted document, no approved version, and an
-// access level the viewer may not read (trustViewerMayRead). v is the signed-in
+// access level the viewer may not read (trustViewerMayReadItem). v is the signed-in
 // visitor, or nil; the preview always passes nil, so it stays the anonymous view.
 func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publicID string, v *trustViewer) error {
 	ctx := c.Request().Context()
@@ -516,7 +532,7 @@ func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publi
 			info = docs[it.Reference]
 		}
 	}
-	if info == nil || !trustViewerMayRead(info.Item.AccessLevel, v) {
+	if info == nil || !trustViewerMayReadItem(info.Item.ID, info.Item.AccessLevel, v) {
 		if err := v.Err(); err != nil {
 			return trustPublicError(c, err)
 		}

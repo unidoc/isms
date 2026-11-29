@@ -288,8 +288,15 @@ func (d *DB) SetTrustCenterItemAccessLevel(ctx context.Context, orgID int, itemI
 		return trustInvalid("access_level %q", level)
 	}
 	return d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		// An item that stops being restricted ends the grants for it. The
+		// visitors holding them are locked before the item row (see
+		// lockTrustGrantHolders), so the level is read once without a lock first.
+		held, err := lockGrantHoldersIfLeavingRestricted(ctx, tx, orgID, itemID, level)
+		if err != nil {
+			return err
+		}
 		var old string
-		err := tx.QueryRow(ctx, `
+		err = tx.QueryRow(ctx, `
 			SELECT access_level FROM trust_center_items
 			WHERE id = $1 AND organization_id = $2 FOR UPDATE
 		`, itemID, orgID).Scan(&old)
@@ -302,6 +309,11 @@ func (d *DB) SetTrustCenterItemAccessLevel(ctx context.Context, orgID int, itemI
 		if old == level {
 			return nil
 		}
+		if old == TrustAccessRestricted {
+			if err := endTrustItemGrants(ctx, tx, orgID, itemID, actor, held); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE trust_center_items SET access_level = $3, updated_at = now()
 			WHERE id = $1 AND organization_id = $2
@@ -313,6 +325,28 @@ func (d *DB) SetTrustCenterItemAccessLevel(ctx context.Context, orgID int, itemI
 			Field: "access_level", OldValue: &old, NewValue: &level, ChangedBy: actor,
 		})
 	})
+}
+
+// lockGrantHoldersIfLeavingRestricted reads the item's level without a lock and,
+// when the item is restricted and level is not, locks the visitors holding an
+// active grant for it. The returned set is empty otherwise; a level that has
+// changed by the time the item row is locked is handled by the caller.
+func lockGrantHoldersIfLeavingRestricted(ctx context.Context, tx pgx.Tx, orgID int, itemID int64, level string) (map[int64]bool, error) {
+	held := map[int64]bool{}
+	var cur string
+	err := tx.QueryRow(ctx, `SELECT access_level FROM trust_center_items WHERE id = $1 AND organization_id = $2`, itemID, orgID).Scan(&cur)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return held, nil // the caller answers not found
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cur == TrustAccessRestricted && level != TrustAccessRestricted {
+		if err := lockTrustGrantHolders(ctx, tx, orgID, itemID, held); err != nil {
+			return nil, err
+		}
+	}
+	return held, nil
 }
 
 // ListPublishedTrustCenterItems returns every item the organization has
@@ -447,8 +481,12 @@ func (d *DB) RepublishTrustCenterItem(ctx context.Context, orgID int, itemID int
 // republishTrustCenterItemTx is RepublishTrustCenterItem inside a caller's
 // transaction, for callers that must lock the thing being published first.
 func republishTrustCenterItemTx(ctx context.Context, tx pgx.Tx, orgID int, itemID int64, level, actor string) error {
+	held, err := lockGrantHoldersIfLeavingRestricted(ctx, tx, orgID, itemID, level)
+	if err != nil {
+		return err
+	}
 	var oldLevel, oldHidden string
-	err := tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT access_level, COALESCE(hidden_reason, '') FROM trust_center_items
 		WHERE id = $1 AND organization_id = $2 FOR UPDATE
 	`, itemID, orgID).Scan(&oldLevel, &oldHidden)
@@ -457,6 +495,11 @@ func republishTrustCenterItemTx(ctx context.Context, tx pgx.Tx, orgID int, itemI
 	}
 	if err != nil {
 		return err
+	}
+	if oldLevel == TrustAccessRestricted && level != TrustAccessRestricted {
+		if err := endTrustItemGrants(ctx, tx, orgID, itemID, actor, held); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE trust_center_items

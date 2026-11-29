@@ -1540,6 +1540,146 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /trust-center/requests:
+    get:
+      tags: [Trust Center]
+      summary: List access requests (manager)
+      description: >-
+        Admin or manager only. Requests for restricted items, newest first by id.
+        `status=open` (the default) keeps the requests with at least one pending
+        item that is still available; `all` keeps every request. `limit` is 1 to
+        200 (default 50); `before` is a request id and keeps only smaller ones, so
+        `next_before` (the last id returned, or null on the last page) is the next
+        page's `before`. A bad `status`, `limit`, `before` or `visitor_id` is a 400.
+        Each item's `status` is the effective one (an approved item past its end
+        date reads `expired`; a pending item that is no longer published, visible
+        and restricted reads `unavailable`); the request's `status` is derived from
+        its items. The visitor's free text (`message`, the titles) is data, never
+        HTML. Only requests whose visitor verified the address exist here.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, all], default: open }
+        - name: visitor_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: before
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: A page of requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests, next_before]
+                properties:
+                  requests: { type: array, items: { $ref: '#/components/schemas/TrustAccessRequestManager' } }
+                  next_before: { type: [integer, 'null'], format: int64 }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /trust-center/requests/{id}/decide:
+    post:
+      tags: [Trust Center]
+      summary: Approve or deny the items of an access request
+      description: >-
+        Admin or manager only, and never an agent identity (403). Decides items of
+        request `{id}` in one transaction, all or nothing. Every `item` must belong
+        to the request (400) and be pending (409 `trust_request_item_not_pending`);
+        approving an item that is no longer published, visible and restricted is a
+        409 `trust_request_item_unavailable` (denying it is fine). An approval needs
+        `expires_on`, always sent: a day `YYYY-MM-DD`, or null for no end date
+        (absent is a 400). The access is valid through that day in UTC: it is stored
+        as ending at 00:00 UTC of the next day. A day before today (UTC) is a 400.
+        `expires_on` is not allowed for a denial. Each decision is written to the
+        access log with the caller as actor, and the visitor is emailed once about
+        the items decided in this call (English, no manager address; a failure to
+        send is logged and does not fail the call; nothing is sent without mail
+        configured). Unknown, other-organization or non-numeric ids are 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+          description: Request id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decisions]
+              properties:
+                decisions:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [item, decision]
+                    properties:
+                      item: { type: integer, format: int64, description: "The request item id (`items[].id`)." }
+                      decision: { type: string, enum: [approve, deny] }
+                      expires_on: { type: [string, 'null'], format: date, description: "Required for approve (a day or null for no end date); not allowed for deny." }
+      responses:
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessRequestManager' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: An item was decided already (`trust_request_item_not_pending`) or is unavailable (`trust_request_item_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trust-center/requests/items/{id}/revoke:
+    post:
+      tags: [Trust Center]
+      summary: Revoke an access grant
+      description: >-
+        Admin or manager only, and never an agent identity (403). Ends an active
+        grant (an approved item not past its end date) at once and writes a
+        `revoked` access log row with the caller as actor. 409
+        `trust_grant_not_active` for anything else. Unknown, other-organization or
+        non-numeric ids are 404. The visitor is not emailed. A grant also ends,
+        with the same log row, when its item stops being restricted; it does not
+        come back if the item is made restricted again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+          description: Request item id (`items[].id` of a request).
+      responses:
+        '200':
+          description: The revoked item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessRequestItemManager' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Not an active grant (`trust_grant_not_active`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /documents/{docId}/trust-center:
     parameters:
       - name: docId
@@ -5595,6 +5735,44 @@ components:
               status: { type: string, enum: [pending, approved, denied, revoked, expired, unavailable], description: The effective status. }
               expires_at: { type: [integer, 'null'], format: int64, description: "Unix seconds; null for no end date or a decision not yet made." }
               decided_at: { type: [integer, 'null'], format: int64, description: Unix seconds. }
+    TrustAccessRequestItemManager:
+      type: object
+      required: [id, item_id, kind, title, status, expires_at, decided_by, decided_at, revoked_by, revoked_at]
+      properties:
+        id: { type: integer, format: int64, description: The request item id. }
+        item_id: { type: [string, 'null'], description: "Public id of the trust center item; null once it was unpublished." }
+        kind: { type: string, enum: [document, certification] }
+        title: { type: string, description: The title when the request was made. }
+        status: { type: string, enum: [pending, approved, denied, revoked, expired, unavailable], description: The effective status. }
+        expires_at: { type: [integer, 'null'], format: int64, description: "Unix seconds: the instant the access ends (00:00 UTC after the last day); null for no end date or a pending or denied item." }
+        decided_by: { type: [string, 'null'], description: The deciding member's email. }
+        decided_at: { type: [integer, 'null'], format: int64 }
+        revoked_by: { type: [string, 'null'] }
+        revoked_at: { type: [integer, 'null'], format: int64 }
+    TrustAccessRequestManager:
+      type: object
+      required: [id, created_at, reason, message, status, visitor, items]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { type: integer, format: int64, description: Unix seconds. }
+        reason: { type: string, enum: [existing_customer, prospective_customer, auditor, other] }
+        message: { type: string, description: The visitor's free text; data, never HTML. }
+        status:
+          type: string
+          enum: [pending, approved, partly_approved, denied, revoked, expired, unavailable]
+          description: Derived from the items' effective statuses; never stored.
+        visitor:
+          type: object
+          required: [id, email, name, company, blocked]
+          properties:
+            id: { type: integer, format: int64 }
+            email: { type: string }
+            name: { type: string }
+            company: { type: string }
+            blocked: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TrustAccessRequestItemManager' }
     TrustCenterItem:
       type: object
       required: [id, kind, section, sort_order, access_level]

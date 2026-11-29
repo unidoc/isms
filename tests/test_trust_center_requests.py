@@ -156,3 +156,59 @@ def test_requests_are_the_single_404_when_the_trust_center_is_off(api_url):
     for method in ("GET", "POST"):
         r = requests.request(method, f"{api_url}/trust/{slug}/requests", json={"reason": "other", "items": [str(uuid.uuid4())]})
         assert r.status_code == 404 and r.content == want
+
+
+# ---- manager side (#527) -------------------------------------------------------
+# CI has no signed-in visitors, so there are no requests to decide: what is checked
+# is the shape of the empty list, the argument errors, the 404 of unknown ids and
+# the roles. The decide, revoke, email and level-change rules are covered by
+# internal/isms/api/trust_requests_manager_pg_test.go.
+
+
+def _member(api_url, rq, role):
+    """A member of the fixture organization with the given role, as request headers."""
+    t = _tag()
+    email = f"tcr-{role}-{t}@isms-test.local"
+    r = requests.post(f"{api_url}/auth/signup", json={"email": email, "password": PASSWORD, "name": role})
+    assert r.status_code in (200, 201), r.text
+    r = requests.post(f"{api_url}/users", headers=rq["admin"], json={"email": email, "name": role, "role": role})
+    assert r.status_code in (200, 201), r.text
+    return _login(api_url, email, rq["slug"])
+
+
+def test_manager_list_is_empty_and_shaped(api_url, rq):
+    r = requests.get(f"{api_url}/trust-center/requests", headers=rq["admin"])
+    assert r.status_code == 200, r.text
+    assert r.json() == {"requests": [], "next_before": None}
+    r = requests.get(f"{api_url}/trust-center/requests?status=all&limit=200&before=5&visitor_id=1", headers=rq["admin"])
+    assert r.status_code == 200 and r.json() == {"requests": [], "next_before": None}
+
+
+def test_manager_list_rejects_bad_arguments(api_url, rq):
+    for q in ("status=bogus", "limit=0", "limit=201", "limit=x", "before=0", "before=x", "visitor_id=x", "visitor_id=0"):
+        r = requests.get(f"{api_url}/trust-center/requests?{q}", headers=rq["admin"])
+        assert r.status_code == 400, f"{q}: {r.status_code} {r.text}"
+
+
+def test_decide_and_revoke_on_unknown_ids_are_404(api_url, rq):
+    body = {"decisions": [{"item": 1, "decision": "deny"}]}
+    for rid in ("999999999", "0", "abc"):
+        r = requests.post(f"{api_url}/trust-center/requests/{rid}/decide", headers=rq["admin"], json=body)
+        assert r.status_code == 404, f"decide {rid}: {r.status_code} {r.text}"
+        r = requests.post(f"{api_url}/trust-center/requests/items/{rid}/revoke", headers=rq["admin"])
+        assert r.status_code == 404, f"revoke {rid}: {r.status_code} {r.text}"
+
+
+@pytest.mark.parametrize("role", ["reader", "contributor"])
+def test_request_routes_are_for_managers(api_url, rq, role):
+    h = _member(api_url, rq, role)
+    body = {"decisions": [{"item": 1, "decision": "deny"}]}
+    assert requests.get(f"{api_url}/trust-center/requests", headers=h).status_code == 403
+    assert requests.post(f"{api_url}/trust-center/requests/1/decide", headers=h, json=body).status_code == 403
+    assert requests.post(f"{api_url}/trust-center/requests/items/1/revoke", headers=h).status_code == 403
+
+
+def test_request_routes_need_a_login(api_url):
+    assert requests.get(f"{api_url}/trust-center/requests").status_code == 401
+    assert requests.post(f"{api_url}/trust-center/requests/1/decide", json={}).status_code == 401
+    assert requests.post(f"{api_url}/trust-center/requests/items/1/revoke").status_code == 401

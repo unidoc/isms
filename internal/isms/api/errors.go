@@ -174,6 +174,13 @@ const (
 	// covers an unknown, hidden, unservable and not restricted one alike.
 	CodeTrustRequestLimit              = "trust_request_limit"
 	CodeTrustRequestItemNotRequestable = "trust_request_item_not_requestable"
+	// Deciding access requests (#527): the item was decided already; it is no
+	// longer a published, visible, restricted item (approving it is refused,
+	// denying it is fine); the grant to revoke is not active (never approved,
+	// revoked, or past its end date).
+	CodeTrustRequestItemNotPending  = "trust_request_item_not_pending"
+	CodeTrustRequestItemUnavailable = "trust_request_item_unavailable"
+	CodeTrustGrantNotActive         = "trust_grant_not_active"
 	// Subprocessors (#522): the supplier is terminated or has no data access
 	// (params.value says which); it is already on the list.
 	CodeTrustSubprocessorIneligible       = "trust_subprocessor_ineligible"
@@ -285,6 +292,9 @@ var errorMessages = map[string]string{
 
 	CodeTrustRequestLimit:              "you already have {count} open access requests — wait for a decision before asking for more",
 	CodeTrustRequestItemNotRequestable: "one of the items cannot be requested",
+	CodeTrustRequestItemNotPending:     "this item was already decided — reload the request",
+	CodeTrustRequestItemUnavailable:    "this item is no longer published as restricted, so it cannot be approved — deny it instead",
+	CodeTrustGrantNotActive:            "this access is not active: it was never approved, or it was revoked or has ended",
 
 	CodeTrustSubprocessorIneligible:       "this supplier cannot be published as a subprocessor ({value})",
 	CodeTrustSubprocessorAlreadyPublished: "this supplier is already published as a subprocessor",

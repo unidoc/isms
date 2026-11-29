@@ -121,6 +121,7 @@ type TrustAccessRequest struct {
 	VisitorEmail   string
 	VisitorName    string
 	VisitorCompany string
+	VisitorBlocked bool
 	Reason         string
 	Message        string
 	CreatedAt      time.Time
@@ -156,12 +157,14 @@ type TrustRequestDecision struct {
 	ExpiresAt *time.Time
 }
 
-// TrustAccessRequestFilter selects requests, newest first. OpenOnly keeps the
+// TrustAccessRequestFilter selects requests, newest first (by id). OpenOnly keeps the
 // requests with a pending item that is still available.
 type TrustAccessRequestFilter struct {
 	VisitorID int64
 	OpenOnly  bool
-	Limit     int
+	// BeforeID keeps only the requests with a smaller id (a page cursor).
+	BeforeID int64
+	Limit    int
 }
 
 // trustRequestItemSelect reads request items with their effective status and the
@@ -206,11 +209,11 @@ func loadTrustRequestItems(ctx context.Context, q trustQueryer, where string, ar
 func loadTrustRequests(ctx context.Context, q trustQueryer, orgID int, where string, limit int, args ...any) ([]TrustAccessRequest, error) {
 	args = append([]any{orgID}, args...)
 	sql := `
-		SELECT r.id, r.visitor_id, v.email, v.name, v.company, r.reason, r.message, r.created_at
+		SELECT r.id, r.visitor_id, v.email, v.name, v.company, v.blocked, r.reason, r.message, r.created_at
 		FROM trust_access_requests r
 		JOIN trust_visitors v ON v.organization_id = r.organization_id AND v.id = r.visitor_id
 		WHERE r.organization_id = $1 ` + where + `
-		ORDER BY r.created_at DESC, r.id DESC`
+		ORDER BY r.id DESC`
 	if limit > 0 {
 		sql += fmt.Sprintf(" LIMIT %d", limit)
 	}
@@ -222,7 +225,7 @@ func loadTrustRequests(ctx context.Context, q trustQueryer, orgID int, where str
 	var ids []int64
 	for rows.Next() {
 		var r TrustAccessRequest
-		if err := rows.Scan(&r.ID, &r.VisitorID, &r.VisitorEmail, &r.VisitorName, &r.VisitorCompany, &r.Reason, &r.Message, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.VisitorID, &r.VisitorEmail, &r.VisitorName, &r.VisitorCompany, &r.VisitorBlocked, &r.Reason, &r.Message, &r.CreatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -787,6 +790,10 @@ func (d *DB) ListTrustAccessRequests(ctx context.Context, orgID int, f TrustAcce
 		args = append(args, f.VisitorID)
 		where += fmt.Sprintf(" AND r.visitor_id = $%d", len(args)+1)
 	}
+	if f.BeforeID > 0 {
+		args = append(args, f.BeforeID)
+		where += fmt.Sprintf(" AND r.id < $%d", len(args)+1)
+	}
 	if f.OpenOnly {
 		where += ` AND EXISTS (
 			SELECT 1 FROM trust_access_request_items ri
@@ -910,4 +917,96 @@ func convertTrustDraftLocked(ctx context.Context, tx pgx.Tx, orgID int, visitorI
 		return nil, err
 	}
 	return out, nil
+}
+
+// GetTrustAccessRequest returns one request of the organization with its items,
+// or ErrTrustRequestNotFound (also for another organization's request).
+func (d *DB) GetTrustAccessRequest(ctx context.Context, orgID int, id int64) (*TrustAccessRequest, error) {
+	got, err := loadTrustRequests(ctx, d.pool, orgID, ` AND r.id = $2`, 0, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(got) != 1 {
+		return nil, ErrTrustRequestNotFound
+	}
+	return &got[0], nil
+}
+
+// lockTrustGrantHolders locks FOR UPDATE, in ascending id, the visitors that hold
+// an active grant for the item, recording them in held. It runs before the
+// item's own row is locked: a request being made holds its visitor and then
+// takes a share lock on the item, so the other order could deadlock.
+func lockTrustGrantHolders(ctx context.Context, tx pgx.Tx, orgID int, itemID int64, held map[int64]bool) error {
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT visitor_id FROM trust_access_request_items
+		WHERE organization_id = $1 AND item_id = $2 AND status = 'approved' AND (expires_at IS NULL OR expires_at > now())
+		ORDER BY visitor_id`, orgID, itemID)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if held[id] {
+			continue
+		}
+		if err := lockTrustVisitor(ctx, tx, orgID, id); err != nil && !errors.Is(err, ErrTrustVisitorNotFound) {
+			return err
+		}
+		held[id] = true
+	}
+	return nil
+}
+
+// endTrustItemGrants revokes every active grant for the item, by actor, and
+// writes one `revoked` log row each. Called when an item stops being restricted:
+// a grant is for a restricted item, and switching the level back later must not
+// revive it. The caller has locked the grant holders (lockTrustGrantHolders) and
+// the item row; a holder that appeared since is locked here, out of order, which
+// can only happen to a decision racing the level change. Pending requests need
+// no write: they already read as unavailable.
+func endTrustItemGrants(ctx context.Context, tx pgx.Tx, orgID int, itemID int64, actor string, held map[int64]bool) error {
+	if err := lockTrustGrantHolders(ctx, tx, orgID, itemID, held); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `
+		UPDATE trust_access_request_items ri SET status = 'revoked', revoked_by = $3, revoked_at = now()
+		WHERE ri.organization_id = $1 AND ri.item_id = $2 AND ri.status = 'approved'
+		  AND (ri.expires_at IS NULL OR ri.expires_at > now())
+		RETURNING ri.visitor_id, ri.item_kind, ri.item_ref, ri.item_title,
+		          COALESCE((SELECT i.public_id::text FROM trust_center_items i WHERE i.id = ri.item_id), '')`,
+		orgID, itemID, actor)
+	if err != nil {
+		return err
+	}
+	var entries []TrustAccessEntry
+	for rows.Next() {
+		e := TrustAccessEntry{Action: TrustLogRevoked, Actor: actor}
+		if err := rows.Scan(&e.VisitorID, &e.ItemKind, &e.ItemRef, &e.ItemTitle, &e.ItemPublicID); err != nil {
+			rows.Close()
+			return err
+		}
+		entries = append(entries, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range entries {
+		if err := insertTrustAccessOrFail(ctx, tx, orgID, &entries[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

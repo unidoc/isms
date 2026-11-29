@@ -169,8 +169,15 @@ func trustVisitorDecode(c echo.Context, limit int64) (trustVisitorBody, error) {
 // using; its bytes (port included) never reach the link, so a forged Host
 // cannot send the token to another site.
 func trustSignInLink(baseURL string, org *db.Organization, subdomainRouting bool, requestHost, token string) string {
+	return trustPageLink(baseURL, org, subdomainRouting, requestHost, "/sign-in#visitor_token="+token)
+}
+
+// trustPageLink is a link to a page of the organization's trust center from
+// server-known values only (see trustSignInLink); rest is the page below the
+// trust center root ("" for the root itself).
+func trustPageLink(baseURL string, org *db.Organization, subdomainRouting bool, requestHost, rest string) string {
 	base := strings.TrimRight(baseURL, "/")
-	pathForm := base + "/" + org.Slug + "/trust/sign-in#visitor_token=" + token
+	pathForm := base + "/" + org.Slug + "/trust" + rest
 
 	scheme, host, port, canSubdomain := resolveSubdomainHost(base, subdomainRouting)
 	if scheme == "" {
@@ -184,7 +191,7 @@ func trustSignInLink(baseURL string, org *db.Organization, subdomainRouting bool
 	if org.TrustDomain != nil && *org.TrustDomain != "" && reqHost == strings.ToLower(*org.TrustDomain) {
 		// On the trust host the page lives at the root, and the base URL's port
 		// is not appended (like a custom domain).
-		return scheme + "://" + strings.ToLower(*org.TrustDomain) + "/sign-in#visitor_token=" + token
+		return scheme + "://" + strings.ToLower(*org.TrustDomain) + "/" + strings.TrimPrefix(rest, "/")
 	}
 	if org.Domain != nil && *org.Domain != "" {
 		// Like orgURLs: a scheme stored with the domain is kept, else the base
@@ -195,13 +202,13 @@ func trustSignInLink(baseURL string, org *db.Organization, subdomainRouting bool
 			domScheme, d = d[:i], d[i+3:]
 		}
 		if d != "" && reqHost == d {
-			return domScheme + "://" + d + "/trust/sign-in#visitor_token=" + token
+			return domScheme + "://" + d + "/trust" + rest
 		}
 	}
 	if canSubdomain {
 		sub := strings.ToLower(org.Slug) + "." + strings.TrimPrefix(host, "www.")
 		if reqHost == sub {
-			return scheme + "://" + sub + port + "/trust/sign-in#visitor_token=" + token
+			return scheme + "://" + sub + port + "/trust" + rest
 		}
 	}
 	return pathForm

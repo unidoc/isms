@@ -820,11 +820,13 @@ const tasks = ref([])
 const changes = ref([])
 
 const validTabs = ['comments', 'reviews', 'tasks', 'changes', 'suggestions', 'incidents', 'corrective_actions', 'trust_requests']
-const initialTab = validTabs.includes(route.params.tab) ? route.params.tab : 'comments'
+// The tab comes from /inbox/<tab> or from ?tab=<tab>.
+const requestedTab = () => route.params.tab || route.query.tab
+const initialTab = validTabs.includes(requestedTab()) ? requestedTab() : 'comments'
 const activeTab = ref(initialTab)
 // Follow the URL too: a notification links to /inbox/tasks, and clicking it
 // while already on the Inbox changes the param without re-running setup.
-watch(() => route.params.tab, (tab) => {
+watch(requestedTab, (tab) => {
   if (validTabs.includes(tab)) activeTab.value = tab
 })
 const highlightSuggestionId = ref(route.query.id ? parseInt(route.query.id) : null)
@@ -987,7 +989,7 @@ const needsActionCount = (list) => list.filter((x) => x.needs_action).length
 const totalActionItems = computed(() => {
   return needsActionCount(reviews.value) + needsActionCount(tasks.value) + needsActionCount(changes.value) +
     needsActionCount(openComments.value) + needsActionCount(activeSuggestions.value) +
-    incidents.value.length + correctiveActions.value.length
+    incidents.value.length + correctiveActions.value.length + (isManagerOrAdmin.value ? trustRequests.value.length : 0)
 })
 
 // The whole bar stays in inbox.* rather than common.tab.*, including the two

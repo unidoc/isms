@@ -129,3 +129,17 @@ test('on the tab URL: a reader falls back to Comments, a manager stays on Trust 
   assert.ok((await mountAt('/inbox/trust_requests', 'reader', active)).startsWith('Comments'))
   assert.ok((await mountAt('/inbox/trust_requests', 'manager', active)).startsWith('Trust requests'))
 })
+
+test('the tab can also be asked for as ?tab=: a manager ends on it once the role resolves, a contributor falls back to Comments', async () => {
+  const active = host => host.querySelector('[data-testid="active-tab"]').textContent.trim()
+  assert.ok((await mountAt('/inbox?tab=trust_requests', 'admin', active)).startsWith('Trust requests'))
+  assert.ok((await mountAt('/inbox?tab=trust_requests', 'manager', active)).startsWith('Trust requests'))
+  assert.ok((await mountAt('/inbox?tab=trust_requests', 'contributor', active)).startsWith('Comments'))
+})
+
+test('the subtitle counts the open trust requests for a manager and not for anyone else', async () => {
+  const sub = host => host.querySelector('p.text-sm.text-slate-500').textContent.trim()
+  assert.equal(await mountAt('/inbox', 'manager', sub), '2 action items requiring attention')
+  assert.equal(await mountAt('/inbox', 'admin', sub), '2 action items requiring attention')
+  assert.equal(await mountAt('/inbox', 'reader', sub), '0 action items requiring attention')
+})

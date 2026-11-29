@@ -828,3 +828,31 @@ func TestTrustRequestDraftSurvivesARefusedRedeem(t *testing.T) {
 		t.Errorf("requests = %d", n)
 	}
 }
+
+// The sweep the manager cron runs per organization marks only that
+// organization's grants.
+func TestTrustRequestExpireTrustGrantsIsPerOrganization(t *testing.T) {
+	a := newReqFx(t, "rq-expa", 1)
+	b := newReqFx(t, "rq-expb", 1)
+	for _, f := range []*reqFx{a, b} {
+		it := f.request(f.v.ID, 0).Request.Items[0]
+		if _, err := f.decide(true, nil, it.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.d.pool.Exec(f.ctx, `UPDATE trust_access_request_items SET expires_at = now() - interval '1 minute' WHERE id = $1`, it.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := a.d.ExpireTrustGrants(a.ctx, a.org); err != nil || n != 1 {
+		t.Fatalf("sweep of the first organization = %d %v", n, err)
+	}
+	if got := b.count(`SELECT count(*) FROM trust_access_request_items WHERE organization_id = $1 AND status = 'approved'`, b.org); got != 1 {
+		t.Errorf("the other organization's grant was marked: approved items = %d", got)
+	}
+	if len(b.logRows(TrustLogExpired)) != 0 || len(a.logRows(TrustLogExpired)) != 1 {
+		t.Errorf("expired rows: first %d, other %d", len(a.logRows(TrustLogExpired)), len(b.logRows(TrustLogExpired)))
+	}
+	if n, err := b.d.ExpireTrustGrants(b.ctx, b.org); err != nil || n != 1 {
+		t.Errorf("sweep of the other organization = %d %v", n, err)
+	}
+}

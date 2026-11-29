@@ -100,6 +100,14 @@ func runManager(quiet bool) error {
 		totalUnassigned += unassigned
 		totalFailed += failed
 
+		// Grants past their end date are marked expired and logged; access stopped
+		// at the end date without this. An error is printed even under --quiet.
+		if n, err := d.ExpireTrustGrants(ctx, orgID); err != nil {
+			fmt.Printf("[%s] trust grants expired: error: %v\n", org.Slug, err)
+		} else if n > 0 && !quiet {
+			fmt.Printf("[%s] trust grants expired: %d\n", org.Slug, n)
+		}
+
 		if !quiet && (created > 0 || backfilled > 0 || notified > 0 || unassigned > 0 || failed > 0) {
 			fmt.Printf("[%s] created %d tasks (%d unassigned, %d failed), backfilled %d review dates, sent %d notifications\n",
 				org.Slug, created, unassigned, failed, backfilled, notified)

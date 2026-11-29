@@ -706,6 +706,25 @@ journalctl -u isms -f
 
 Structured log lines include HTTP method, path, status code, and latency for every request.
 
+#### Finding the cause of a server error
+
+When a request fails inside the server, the user sees only a request id, for example
+`internal server error (request id 0f8fad5bd9cb469fa16570867728950e)`. The web app shows the same id as
+its reference. The cause (a database error, a repository that does not open, a panic) never goes to the
+user; it is logged under that id. Search the log for it:
+
+```bash
+journalctl -u isms | grep 0f8fad5bd9cb469fa16570867728950e
+```
+
+Two lines match: `internal server error: request_id=<id> <method> <path>: <cause>`, and the request's access-log
+line, whose `id` field is the same id.
+
+Every response carries the id in its `X-Request-ID` header. If your reverse proxy sends an `X-Request-ID` of
+8 to 64 letters, digits, `.`, `_` or `-`, the server uses it, so the proxy's log and the server's log share
+the id. With nginx, add `proxy_set_header X-Request-ID $request_id;`. Any other value is replaced with a
+generated id.
+
 ### What to watch
 
 - **Health endpoint** — `/healthz` returning 200

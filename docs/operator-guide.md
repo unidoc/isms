@@ -141,7 +141,7 @@ Build the image, then run it with the same server env file the systemd unit uses
 
 ```bash
 docker build -t isms .
-docker run -d --name isms -p 8080:8080 \
+docker run -d --name isms -p 127.0.0.1:8080:8080 \
   --env-file /etc/isms/server.env \
   -e ISMS_DATA_DIR=/data \
   -e ISMS_TEMPLATE_PATH=/templates \
@@ -151,9 +151,10 @@ docker run -d --name isms -p 8080:8080 \
   isms
 ```
 
-Three things differ from running the binary directly:
+Four things differ from running the binary directly:
 
 - The `-e` flags win over any host paths in the env file. Two of them point the data and template directories at the container's mounts. The third blanks `ISMS_WEB_DIR`, which `contrib/unidoc.env` sets to a host path. The UI is embedded in the binary, and a web directory that doesn't exist inside the container would replace it. The server treats an empty value as unset, so keep that flag even if your env file doesn't set the variable.
+- `-p 127.0.0.1:8080:8080` publishes the port on the host's loopback only, for a reverse proxy on the same host. Drop the `127.0.0.1:` to publish it on all interfaces.
 - Docker reads `--env-file` literally: one `KEY=value` per line, no `export`, no quotes. `DATABASE_URL` has to name a host the container can reach, not `localhost`.
 - The container needs `git` installed, because the server uses go-git, which may shell out for wire protocol operations.
 
@@ -199,8 +200,12 @@ Caddy handles TLS automatically via Let's Encrypt.
 2. the nearest `X-Forwarded-For` entry that is not a trusted proxy, read from the right;
 3. `X-Real-IP`, only when there is no `X-Forwarded-For`.
 
+If none applies, the address is the proxy's own connection address.
+
 - The nginx and Caddy examples above work as they are when the proxy runs on the same host or a private network.
+- The proxy must set or append `X-Forwarded-For`, as the nginx example does with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. A proxy that only sets `X-Real-IP` and passes the client's own `X-Forwarded-For` through lets the client choose its address.
 - If the server is also reachable directly on a private or VPN network, set `ISMS_TRUSTED_PROXIES` to just the proxy's address (for example `127.0.0.1`). Otherwise a client on that network can still choose its address.
+- In a container, requests from a proxy on the host arrive from the Docker bridge gateway (for example `172.17.0.1`), not from `127.0.0.1`. Use the gateway address there.
 - Behind Cloudflare and nginx, without `ISMS_TRUST_CLOUDFLARE` every user appears as a Cloudflare edge address, so the per-IP limits are shared. Either set `ISMS_TRUST_CLOUDFLARE=1` (only under the condition given for that variable), or add Cloudflare's published ranges to `ISMS_TRUSTED_PROXIES` together with the proxy's own address, since the value replaces the default.
 
 Set `ISMS_BASE_URL=https://isms.company.com` so the server generates correct links for emails, passkeys, and CORS.

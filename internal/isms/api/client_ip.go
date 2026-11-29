@@ -30,16 +30,17 @@ func parseTrustedProxies(list string) ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(entries))
 	for _, e := range entries {
 		e = strings.TrimSpace(e)
-		if p, err := netip.ParsePrefix(e); err == nil {
-			prefixes = append(prefixes, netip.PrefixFrom(p.Addr().Unmap(), unmapBits(p)).Masked())
-			continue
+		var p netip.Prefix
+		if parsed, err := netip.ParsePrefix(e); err == nil {
+			p = netip.PrefixFrom(parsed.Addr().Unmap(), unmapBits(parsed)).Masked()
+		} else if a, err := netip.ParseAddr(e); err == nil {
+			a = a.Unmap()
+			p = netip.PrefixFrom(a, a.BitLen())
 		}
-		a, err := netip.ParseAddr(e)
-		if err != nil {
+		if !p.IsValid() {
 			return nil, fmt.Errorf("ISMS_TRUSTED_PROXIES: invalid entry %q: want an IP or a CIDR", e)
 		}
-		a = a.Unmap()
-		prefixes = append(prefixes, netip.PrefixFrom(a, a.BitLen()))
+		prefixes = append(prefixes, p)
 	}
 	return prefixes, nil
 }

@@ -111,7 +111,7 @@ func TestParseTrustedProxies(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"10.0.0.0/33", "nope", "1.2.3", "10.0.0.1,,", "10.0.0.1, nope"} {
+	for _, bad := range []string{"10.0.0.0/33", "nope", "1.2.3", "10.0.0.1,,", "10.0.0.1, nope", "::ffff:0:0/95"} {
 		_, err := parseTrustedProxies(bad)
 		if err == nil {
 			t.Errorf("%q: want an error", bad)

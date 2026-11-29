@@ -1618,7 +1618,7 @@ paths:
       summary: Erase a visitor
       description: >-
         Admin or manager only. Removes the visitor, their sign-in links, sessions
-        and NDA acceptances. Their access log rows are kept with the ip removed,
+        and NDA acceptances. Their own access log rows are kept with the ip removed (rows a manager action wrote keep the manager's ip),
         and an `erased` row with the manager as actor is written. A blocked
         visitor can be erased; signing in again then creates a new visitor. 404
         for an unknown id, another organization's visitor or a non-numeric id.
@@ -5576,7 +5576,7 @@ components:
         created_at: { $ref: '#/components/schemas/EpochSeconds' }
         action: { type: string, enum: [signed_in, nda_accepted, nda_skipped, viewed, downloaded, blocked, unblocked, sessions_revoked, erased, requested, approved, denied, expired, revoked] }
         actor: { type: [string, 'null'], description: Email of the manager for a manager action; null otherwise. }
-        ip: { type: string, description: The visitor's address; empty after the visitor was erased and for the erased row itself. }
+        ip: { type: string, description: "The address of whoever acted: the visitor, or the manager for a manager action (block, unblock, end sessions). Removed from a visitor's own rows when the visitor is erased; manager rows keep the manager's address. The erased row has none." }
         visitor:
           type: [object, 'null']
           description: Null when the row has no visitor.

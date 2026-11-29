@@ -386,6 +386,12 @@ func TestTrustAccessLogEraseVisitor(t *testing.T) {
 	if r := del("admin", fmt.Sprint(oldID)); r.code != http.StatusNoContent {
 		t.Fatalf("erasing a blocked visitor = %d %s", r.code, r.body)
 	}
+	// The manager's own rows keep the manager's address; the erased row has none.
+	for _, row := range logRows(t, g.o.id, db.TrustLogBlocked, "") {
+		if row.VisitorID != nil && *row.VisitorID == oldID && row.IP == "" {
+			t.Errorf("the block row lost the manager's ip: %+v", row)
+		}
+	}
 	g.e.signIn(t, blockedEmail)
 	newID := visitorIDOf(t, g.o.id, blockedEmail)
 	if newID == oldID {

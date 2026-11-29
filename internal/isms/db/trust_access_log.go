@@ -126,7 +126,8 @@ func (d *DB) PruneTrustAccessLog(ctx context.Context) (int64, error) {
 // EraseTrustVisitor removes a visitor and what identifies them, in one
 // transaction: the visitor row (sessions and NDA acceptances go with it by
 // cascade), their sign-in links (keyed by email, no foreign key), and the ip of
-// every access log row they have, which are otherwise kept. It writes one
+// every access log row of their own (the rows a manager's action wrote carry
+// the manager's address, which is not the visitor's data and stays); the rows are otherwise kept. It writes one
 // `erased` row with the actor and no ip. The visitor is locked first, so a log
 // insert in flight for them finishes before the ip is blanked and a later one
 // finds the visitor gone. ErrTrustVisitorNotFound for an unknown id or another
@@ -145,7 +146,7 @@ func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, 
 		}
 		if _, err = tx.Exec(ctx, `
 			UPDATE trust_access_log SET ip = ''
-			WHERE organization_id = $1 AND visitor_id = $2 AND ip <> ''
+			WHERE organization_id = $1 AND visitor_id = $2 AND actor IS NULL AND ip <> ''
 		`, orgID, visitorID); err != nil {
 			return err
 		}

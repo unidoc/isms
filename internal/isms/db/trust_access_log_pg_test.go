@@ -344,6 +344,11 @@ func TestEraseTrustVisitor(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A manager's action on the visitor carries the manager's address, which is not
+	// the visitor's data and stays.
+	if err := d.RecordTrustAccess(ctx, orgID, &TrustAccessEntry{VisitorID: v.ID, Action: TrustLogBlocked, Actor: "mgr@example.test", IP: "198.51.100.1"}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.CreateTrustVisitorLink(ctx, orgID, "erase@example.test", visitorHash(t), linkTTL); err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +385,7 @@ func TestEraseTrustVisitor(t *testing.T) {
 		"visitor":    `SELECT count(*) FROM trust_visitors WHERE organization_id = $1 AND id = $2`,
 		"sessions":   `SELECT count(*) FROM trust_visitor_sessions WHERE organization_id = $1 AND visitor_id = $2`,
 		"acceptance": `SELECT count(*) FROM trust_nda_acceptances WHERE organization_id = $1 AND visitor_id = $2`,
-		"log ip":     `SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2 AND ip <> ''`,
+		"log ip":     `SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2 AND actor IS NULL AND ip <> ''`,
 	} {
 		if n := count(q, orgID, v.ID); n != 0 {
 			t.Errorf("%s left after erasure: %d", what, n)
@@ -392,15 +397,18 @@ func TestEraseTrustVisitor(t *testing.T) {
 	if n := count(`SELECT count(*) FROM trust_visitor_links WHERE organization_id = $1 AND email = 'erase@example.test'`, otherOrg); n != 1 {
 		t.Errorf("the other organization's link = %d, want 1", n)
 	}
-	// The visitor's rows are kept: sign-in, two views, the NDA acceptance, and the erasure.
-	if n := count(`SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2`, orgID, v.ID); n != 5 {
-		t.Errorf("log rows of the erased visitor = %d, want 5", n)
+	// The visitor's rows are kept: sign-in, two views, the NDA acceptance, the manager's block, and the erasure.
+	if n := count(`SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2`, orgID, v.ID); n != 6 {
+		t.Errorf("log rows of the erased visitor = %d, want 6", n)
 	}
 	var actor, ip string
 	var vid int64
 	if err := d.pool.QueryRow(ctx, `SELECT actor, ip, visitor_id FROM trust_access_log WHERE organization_id = $1 AND action = 'erased'`, orgID).Scan(&actor, &ip, &vid); err != nil ||
 		actor != "mgr@example.test" || ip != "" || vid != v.ID {
 		t.Errorf("erased row = %q %q %d (%v)", actor, ip, vid, err)
+	}
+	if n := count(`SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2 AND action = 'blocked' AND ip = '198.51.100.1'`, orgID, v.ID); n != 1 {
+		t.Errorf("the manager's address on the block row = %d rows, want it kept", n)
 	}
 	if n := count(`SELECT count(*) FROM trust_access_log WHERE organization_id = $1 AND visitor_id = $2 AND ip = '192.0.2.77'`, orgID, other.ID); n != 1 {
 		t.Errorf("another visitor's row lost its ip: %d", n)

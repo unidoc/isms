@@ -92,7 +92,9 @@ type TrustRequestItemInput struct {
 // TrustAccessRequestItem is one requested item. Status is what is stored;
 // EffectiveStatus is what every reader should act on, derived at read time:
 // an approved item past its end date reads "expired" before any sweep has
-// marked it, and a pending item whose trust item is gone, hidden or no longer
+// marked it, an approved item whose trust item was unpublished reads
+// "unavailable" (a hidden one is a temporary state and keeps reading approved),
+// and a pending item whose trust item is gone, hidden or no longer
 // restricted reads "unavailable".
 type TrustAccessRequestItem struct {
 	ID        int64
@@ -173,6 +175,7 @@ const trustRequestItemSelect = `
 	SELECT ri.id, ri.request_id, ri.visitor_id, ri.item_id, COALESCE(i.public_id::text, ''),
 	       ri.item_kind, ri.item_ref, ri.item_title, ri.status,
 	       CASE WHEN ri.status = 'approved' AND ri.expires_at IS NOT NULL AND ri.expires_at <= now() THEN 'expired'
+	            WHEN ri.status = 'approved' AND ri.item_id IS NULL THEN 'unavailable'
 	            WHEN ri.status = 'pending' AND (i.id IS NULL OR i.hidden_at IS NOT NULL OR i.access_level <> 'restricted') THEN 'unavailable'
 	            ELSE ri.status END,
 	       ri.expires_at, ri.decided_by, ri.decided_at, ri.revoked_by, ri.revoked_at, ri.expired_at
@@ -589,14 +592,13 @@ func (d *DB) DecideTrustAccessItems(ctx context.Context, orgID int, decisions []
 		}
 		type locked struct {
 			id                              int64
+			itemID                          *int64
 			status, kind, ref, title, pubID string
 			available                       bool
 		}
 		lrows, err := tx.Query(ctx, `
-			SELECT ri.id, ri.status, ri.item_kind, ri.item_ref, ri.item_title, COALESCE(i.public_id::text, ''),
-			       (i.id IS NOT NULL AND i.hidden_at IS NULL AND i.access_level = 'restricted')
+			SELECT ri.id, ri.item_id, ri.status, ri.item_kind, ri.item_ref, ri.item_title
 			FROM trust_access_request_items ri
-			LEFT JOIN trust_center_items i ON i.id = ri.item_id
 			WHERE ri.organization_id = $1 AND ri.id = ANY($2)
 			ORDER BY ri.id
 			FOR UPDATE OF ri`, orgID, ids)
@@ -604,11 +606,15 @@ func (d *DB) DecideTrustAccessItems(ctx context.Context, orgID int, decisions []
 			return err
 		}
 		var items []locked
+		var trustIDs []int64
 		for lrows.Next() {
 			var l locked
-			if err := lrows.Scan(&l.id, &l.status, &l.kind, &l.ref, &l.title, &l.pubID, &l.available); err != nil {
+			if err := lrows.Scan(&l.id, &l.itemID, &l.status, &l.kind, &l.ref, &l.title); err != nil {
 				lrows.Close()
 				return err
+			}
+			if l.itemID != nil {
+				trustIDs = append(trustIDs, *l.itemID)
 			}
 			items = append(items, l)
 		}
@@ -618,6 +624,43 @@ func (d *DB) DecideTrustAccessItems(ctx context.Context, orgID int, decisions []
 		}
 		if len(items) != len(ids) {
 			return ErrTrustRequestNotFound
+		}
+		// Availability is read with the trust items share-locked (visitor, then
+		// request items, then trust items: the order a request being made takes).
+		// A level change holds the item row FOR UPDATE until it commits, so this
+		// either waits for it and sees the new level, or commits first and the
+		// level change then finds and ends the approval. Reading the level
+		// without the lock could approve an item that is being made unrestricted
+		// and leave a grant that revives when it is made restricted again.
+		avail := map[int64]bool{}
+		pub := map[int64]string{}
+		if len(trustIDs) > 0 {
+			irows, err := tx.Query(ctx, `
+				SELECT id, public_id::text, hidden_at IS NULL AND access_level = 'restricted'
+				FROM trust_center_items WHERE organization_id = $1 AND id = ANY($2)
+				ORDER BY id FOR SHARE`, orgID, trustIDs)
+			if err != nil {
+				return err
+			}
+			for irows.Next() {
+				var id int64
+				var p string
+				var ok bool
+				if err := irows.Scan(&id, &p, &ok); err != nil {
+					irows.Close()
+					return err
+				}
+				avail[id], pub[id] = ok, p
+			}
+			irows.Close()
+			if err := irows.Err(); err != nil {
+				return err
+			}
+		}
+		for i := range items {
+			if items[i].itemID != nil {
+				items[i].available, items[i].pubID = avail[*items[i].itemID], pub[*items[i].itemID]
+			}
 		}
 		for _, l := range items {
 			if l.status != TrustItemPending {
@@ -677,7 +720,7 @@ func (d *DB) RevokeTrustGrant(ctx context.Context, orgID int, requestItemID int6
 		var kind, ref, title, pubID string
 		err = tx.QueryRow(ctx, `
 			UPDATE trust_access_request_items ri SET status = 'revoked', revoked_by = $3, revoked_at = now()
-			WHERE ri.organization_id = $1 AND ri.id = $2 AND ri.status = 'approved'
+			WHERE ri.organization_id = $1 AND ri.id = $2 AND ri.status = 'approved' AND ri.item_id IS NOT NULL
 			  AND (ri.expires_at IS NULL OR ri.expires_at > now())
 			RETURNING ri.item_kind, ri.item_ref, ri.item_title,
 			          COALESCE((SELECT i.public_id::text FROM trust_center_items i WHERE i.id = ri.item_id), '')`,
@@ -829,6 +872,9 @@ func (dr *TrustAccessDraft) normalize() error {
 	dr.Name, dr.Company = strings.TrimSpace(strings.ToValidUTF8(dr.Name, "")), strings.TrimSpace(strings.ToValidUTF8(dr.Company, ""))
 	if dr.Name == "" || dr.Company == "" || utf8.RuneCountInString(dr.Name) > 200 || utf8.RuneCountInString(dr.Company) > 200 {
 		return trustInvalid("name and company are required, at most 200 characters each")
+	}
+	if HasControlCharacter(dr.Name) || HasControlCharacter(dr.Company) {
+		return trustInvalid("name and company must not contain control characters")
 	}
 	seen := map[string]bool{}
 	var ids []string
@@ -1009,4 +1055,15 @@ func endTrustItemGrants(ctx context.Context, tx pgx.Tx, orgID int, itemID int64,
 		}
 	}
 	return nil
+}
+
+// HasControlCharacter reports whether s holds a C0 control character or DEL
+// (NUL included, which the database refuses). A name or a company needs none.
+func HasControlCharacter(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }

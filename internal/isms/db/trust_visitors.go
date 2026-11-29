@@ -413,6 +413,9 @@ func (d *DB) RedeemTrustVisitorLinkWithDraft(ctx context.Context, orgID int, tok
 	if utf8.RuneCountInString(company) > 200 {
 		return nil, nil, trustInvalid("company is longer than 200 characters")
 	}
+	if HasControlCharacter(name) || HasControlCharacter(company) {
+		return nil, nil, trustInvalid("name and company must not contain control characters")
+	}
 	if sessionHash == "" {
 		return nil, nil, trustInvalid("session hash is empty")
 	}

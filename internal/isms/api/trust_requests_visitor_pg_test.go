@@ -272,6 +272,7 @@ func TestTrustRequestVisitorListShowsEffectiveStatus(t *testing.T) {
 // rules; a created link carries one draft and one mail.
 func TestTrustRequestVisitorAnonymousDraft(t *testing.T) {
 	g := newReqAPIFx(t, "rqv-anon")
+	g.s.trustLinkLimit = &trustLinkLimiter{} // many invalid requests below; the limit has its own test
 	good := func(email string) string {
 		return anonBody(email, "Neo Newbie", "Newbie Co", "prospective_customer", "hello there", g.restrDoc, g.restrCert)
 	}
@@ -530,9 +531,11 @@ func TestTrustRequestVisitorAnonymousIsPerIPLimited(t *testing.T) {
 	if g.s.trustLinkLimit.store == nil {
 		t.Skip("rate limiting is disabled")
 	}
+	// Invalid requests spend the budget too: the limit is checked before the items
+	// are looked up, so a flood of bad requests costs nothing but a 429.
 	got429 := false
 	for i := 0; i < trustLinkIPBudget+3; i++ {
-		r := g.post(anonBody(fmt.Sprintf("ip%d@auditco.test", i), "N", "C", "other", "", g.restrDoc))
+		r := g.post(anonBody(fmt.Sprintf("ip%d@auditco.test", i), "N", "C", "friend", "", g.restrDoc))
 		if r.code == http.StatusTooManyRequests {
 			got429 = true
 			break
@@ -540,6 +543,57 @@ func TestTrustRequestVisitorAnonymousIsPerIPLimited(t *testing.T) {
 	}
 	if !got429 {
 		t.Error("no 429 after the per-IP budget")
+	}
+	// A signed-in request does not spend it.
+	for i := 0; i < trustLinkIPBudget+3; i++ {
+		if r := g.postAs(g.cookie, reqBody("friend", "", g.restrDoc)); r.code == http.StatusTooManyRequests {
+			t.Fatalf("signed-in request %d was limited", i)
+		}
+	}
+}
+
+// A name or company with a control character is a 400 for every address, so a
+// fresh address cannot be told from a blocked one by a failing insert; the
+// sign-in refuses it as well.
+func TestTrustRequestVisitorControlCharactersAreRefusedUniformly(t *testing.T) {
+	g := newReqAPIFx(t, "rqv-ctl")
+	g.s.trustLinkLimit = &trustLinkLimiter{} // many requests below; the limit has its own test
+	ctx := context.Background()
+	g.e.signIn(t, "blocked@auditco.test")
+	blocked, err := g.s.db.GetTrustVisitorByEmail(ctx, g.o.id, "blocked@auditco.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.s.db.SetTrustVisitorBlocked(ctx, g.o.id, blocked.ID, true, "mgr@example.com", ""); err != nil {
+		t.Fatal(err)
+	}
+	sent := len(g.e.sink.messages())
+	for _, bad := range []string{"N\u0000x", "N\u0007x", "N\nx", "N\tx"} {
+		for _, email := range []string{"fresh@auditco.test", "blocked@auditco.test"} {
+			for name, body := range map[string]string{
+				"name":    anonBody(email, bad, "C", "other", "", g.restrDoc),
+				"company": anonBody(email, "N", bad, "other", "", g.restrDoc),
+			} {
+				r := g.post(body)
+				if r.code != http.StatusBadRequest || codeOfBody(r) != CodeInvalidRequest {
+					t.Errorf("%s %q for %s = %d %s, want 400 invalid_request", name, bad, email, r.code, r.body)
+				}
+			}
+		}
+	}
+	assertNoMail(t, g.e.sink, sent)
+	if g.draftRows(t) != 0 {
+		t.Error("a refused request stored a draft")
+	}
+	// The sign-in of a new visitor with such a name is a 400 too, and the link
+	// stays usable.
+	tok := g.e.requestLink(t, "newcomer@auditco.test")
+	r := vdo(g.s, http.MethodPost, g.e.path("/visitor/session"), `{"token":"`+tok+`","name":"N\u0000x","company":"C"}`)
+	if r.code != http.StatusBadRequest {
+		t.Errorf("session with a NUL name = %d %s", r.code, r.body)
+	}
+	if r := vdo(g.s, http.MethodPost, g.e.path("/visitor/session"), `{"token":"`+tok+`","name":"N","company":"C"}`); r.code != http.StatusOK {
+		t.Errorf("the link after a refused sign-in = %d %s", r.code, r.body)
 	}
 }
 

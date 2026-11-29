@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -153,7 +154,11 @@ func (s *Server) handleListTrustRequests(c echo.Context) error {
 
 // trustRefuseAgent is the 403 for an agent identity on a decision route.
 func (s *Server) trustRefuseAgent(c echo.Context) error {
-	if s.db.IsUserAgent(c.Request().Context(), getUserEmail(c)) {
+	isAgent, err := s.db.IsUserAgentErr(c.Request().Context(), getUserEmail(c))
+	if err != nil {
+		return trustInternalError(c, "checking the caller", err) // fail closed
+	}
+	if isAgent {
 		return echo.NewHTTPError(http.StatusForbidden, "insufficient permissions")
 	}
 	return nil
@@ -273,11 +278,7 @@ func (s *Server) sendTrustDecisionMail(c echo.Context, orgID int, to string, dec
 		log.Printf("trust center access request: reading organization %d for the decision mail: %v", orgID, err)
 		return
 	}
-	host := ""
-	if org.TrustDomain != nil {
-		host = *org.TrustDomain
-	}
-	d := mail.TrustRequestDecisionMail{Link: trustPageLink(os.Getenv("ISMS_BASE_URL"), org, s.subdomainRouting, host, "")}
+	d := mail.TrustRequestDecisionMail{Link: trustDecisionLink(os.Getenv("ISMS_BASE_URL"), org, s.subdomainRouting)}
 	for _, it := range decided {
 		d.Items = append(d.Items, mail.TrustRequestDecisionItem{Title: it.Title, Approved: it.Status == db.TrustItemApproved, EndDay: endDays[it.ID]})
 	}
@@ -320,4 +321,22 @@ func (s *Server) handleRevokeTrustGrant(c echo.Context) error {
 		return trustInternalError(c, "revoking access", err)
 	}
 	return c.JSON(http.StatusOK, trustMgrItemView(it))
+}
+
+// trustDecisionLink is the trust center page a visitor is sent back to by the
+// decision mail: where their session cookie is. The trust domain when the
+// organization has one, else its own app domain (the app host serves /trust),
+// else the base URL path.
+func trustDecisionLink(baseURL string, org *db.Organization, subdomainRouting bool) string {
+	host := ""
+	switch {
+	case org.TrustDomain != nil && *org.TrustDomain != "":
+		host = *org.TrustDomain
+	case org.Domain != nil && *org.Domain != "":
+		host = strings.TrimRight(*org.Domain, "/")
+		if i := strings.Index(host, "://"); i >= 0 {
+			host = host[i+3:]
+		}
+	}
+	return trustPageLink(baseURL, org, subdomainRouting, host, "")
 }

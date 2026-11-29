@@ -231,13 +231,21 @@ func (s *Server) trustRequestCreate(c echo.Context, org *db.Organization, v *db.
 	return c.JSON(http.StatusOK, map[string]any{"status": res.Status, "requests": existing})
 }
 
-// trustRequestDraft is the request of a visitor who is not signed in. After the
-// fields are validated it follows trustVisitorLink step for step: the per-IP
-// limit, no mail configured (503), the email (400), a blocked domain (400), and
+// trustRequestDraft is the request of a visitor who is not signed in. The
+// per-IP limit comes first, before anything is looked up, so invalid requests
+// spend it too. The fields are then validated (400, control characters in the
+// name and company included, which the database would refuse as a 500 only for
+// an address that gets that far) and the rest follows trustVisitorLink step for
+// step: no mail configured (503), the email (400), a blocked domain (400), and
 // from there the same 202 whether the address is blocked, throttled or unknown.
 // The draft is stored with the link, only when the link is created, and the mail
 // is the ordinary sign-in mail.
 func (s *Server) trustRequestDraft(c echo.Context, org *db.Organization, settings *db.TrustCenterSettings, body trustVisitorBody) error {
+	if !s.trustLinkLimit.allow(c.RealIP()) {
+		h := c.Response().Header()
+		h.Set("Retry-After", strconv.Itoa(int((trustLinkIPWindow/trustLinkIPBudget)/time.Second)))
+		return c.JSON(http.StatusTooManyRequests, map[string]string{"message": "too many requests"})
+	}
 	in, refusal, err := s.parseTrustRequest(c, org, body)
 	if err != nil {
 		return trustPublicError(c, err)
@@ -246,13 +254,9 @@ func (s *Server) trustRequestDraft(c echo.Context, org *db.Organization, setting
 		return trustVisitorReply(c, refusal)
 	}
 	name, company := strings.TrimSpace(body.Name), strings.TrimSpace(body.Company)
-	if name == "" || company == "" || utf8.RuneCountInString(name) > 200 || utf8.RuneCountInString(company) > 200 {
+	if name == "" || company == "" || utf8.RuneCountInString(name) > 200 || utf8.RuneCountInString(company) > 200 ||
+		db.HasControlCharacter(name) || db.HasControlCharacter(company) {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeInvalidRequest))
-	}
-	if !s.trustLinkLimit.allow(c.RealIP()) {
-		h := c.Response().Header()
-		h.Set("Retry-After", strconv.Itoa(int((trustLinkIPWindow/trustLinkIPBudget)/time.Second)))
-		return c.JSON(http.StatusTooManyRequests, map[string]string{"message": "too many requests"})
 	}
 	ids := make([]string, 0, len(in.items))
 	for _, it := range in.items {

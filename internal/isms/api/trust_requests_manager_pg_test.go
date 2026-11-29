@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/labstack/echo/v4"
 	"isms.sh/internal/isms/db"
 )
 
@@ -601,4 +602,45 @@ func TestTrustRequestManagerDecisionMail(t *testing.T) {
 		t.Errorf("decide without a mailer = %d %s", r.code, r.body)
 	}
 	assertNoMail(t, g.e.sink, before)
+}
+
+// An agent check that cannot be made refuses: it fails closed.
+func TestTrustRequestManagerAgentCheckFailsClosed(t *testing.T) {
+	g := newReqAPIFx(t, "rqm-fc")
+	email := "manager-" + g.o.slug + "@auditco.test"
+	g.jwt(t, "manager")
+	c, _ := reviewCtxForPath(g.o.id, http.MethodPost, "/x", "", "manager", email)
+	if err := g.s.trustRefuseAgent(c); err != nil {
+		t.Fatalf("a human manager = %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c.SetRequest(c.Request().WithContext(ctx))
+	err := g.s.trustRefuseAgent(c)
+	he, ok := err.(*echo.HTTPError)
+	if !ok || he.Code != http.StatusInternalServerError {
+		t.Errorf("a failed lookup = %v, want a 500", err)
+	}
+}
+
+// The decision mail links to where the visitor's cookie is: the trust domain,
+// else the organization's own app domain, else the base URL path.
+func TestTrustDecisionLink(t *testing.T) {
+	td, dom := "trust.acme.test", "app.acme.test"
+	cases := []struct {
+		name string
+		org  db.Organization
+		want string
+	}{
+		{"trust domain", db.Organization{Slug: "acme", TrustDomain: &td, Domain: &dom}, "https://trust.acme.test/"},
+		{"app domain", db.Organization{Slug: "acme", Domain: &dom}, "https://app.acme.test/trust"},
+		{"app domain with a scheme", db.Organization{Slug: "acme", Domain: func() *string { d := "https://app.acme.test/"; return &d }()}, "https://app.acme.test/trust"},
+		{"base url", db.Organization{Slug: "acme"}, "https://isms.example/acme/trust"},
+	}
+	for _, c := range cases {
+		org := c.org
+		if got := trustDecisionLink("https://isms.example", &org, false); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
 }

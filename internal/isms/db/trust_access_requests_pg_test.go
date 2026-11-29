@@ -769,15 +769,13 @@ func TestTrustRequestDraftFollowsItsLink(t *testing.T) {
 		t.Error("two drafts for one link")
 	}
 
-	// The prune removes a used or expired link past the cap window, and its draft.
-	if _, err := f.d.pool.Exec(f.ctx, `UPDATE trust_visitor_links SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE token_hash = $1`, h1); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.d.PruneTrustVisitorData(f.ctx); err != nil {
+	// The link goes (the prune deletes it by id like this; the cascade is under
+	// test, and the shared database's other rows are not touched).
+	if _, err := f.d.pool.Exec(f.ctx, `DELETE FROM trust_visitor_links WHERE token_hash = $1`, h1); err != nil {
 		t.Fatal(err)
 	}
 	if f.drafts("draft@example.test") != 0 {
-		t.Error("the link prune left its draft")
+		t.Error("deleting the link left its draft")
 	}
 
 	// Erasure deletes the visitor's links by address; their drafts go too.
@@ -854,5 +852,133 @@ func TestTrustRequestExpireTrustGrantsIsPerOrganization(t *testing.T) {
 	}
 	if n, err := b.d.ExpireTrustGrants(b.ctx, b.org); err != nil || n != 1 {
 		t.Errorf("sweep of the other organization = %d %v", n, err)
+	}
+}
+
+// A decision and a level change on one item, in either order, never leave an
+// approved grant on an item that is not restricted. The level change is held at
+// the point after it locked the item row (what SetTrustCenterItemAccessLevel
+// does), so the decision must wait for it and then see the new level.
+func TestTrustRequestDecideWaitsForALevelChange(t *testing.T) {
+	f := newReqFx(t, "rq-race2", 1)
+	it := f.request(f.v.ID, 0).Request.Items[0]
+	tx, err := f.d.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(f.ctx)
+	if _, err := tx.Exec(f.ctx, `SELECT 1 FROM trust_center_items WHERE id = $1 FOR UPDATE`, f.items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.decide(true, nil, it.ID)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("the decision did not wait for the level change that holds the item: %v", err)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if _, err := tx.Exec(f.ctx, `UPDATE trust_center_items SET access_level = 'gated' WHERE id = $1`, f.items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrTrustRequestItemUnavailable) {
+			t.Errorf("decision after the level change = %v, want ErrTrustRequestItemUnavailable", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the decision never finished")
+	}
+	if f.itemStatus(it.ID) != TrustItemPending || len(f.logRows(TrustLogApproved)) != 0 {
+		t.Error("a refused approval wrote something")
+	}
+
+	// The other order: the approval commits first, the level change then ends it.
+	g := newReqFx(t, "rq-race3", 1)
+	it2 := g.request(g.v.ID, 0).Request.Items[0]
+	if _, err := g.decide(true, nil, it2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.d.SetTrustCenterItemAccessLevel(g.ctx, g.org, g.items[0].ID, TrustAccessGated, "mgr@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if g.itemStatus(it2.ID) != TrustItemRevoked || len(g.logRows(TrustLogRevoked)) != 1 {
+		t.Errorf("the grant approved just before the level change: %s, %d revoked rows", g.itemStatus(it2.ID), len(g.logRows(TrustLogRevoked)))
+	}
+}
+
+// An approved item whose trust item was unpublished is no grant: it reads
+// unavailable and cannot be revoked. A hidden one is a temporary state and keeps
+// reading approved.
+func TestTrustRequestApprovedOrphanReadsUnavailable(t *testing.T) {
+	f := newReqFx(t, "rq-orph", 2)
+	res := f.request(f.v.ID, 0, 1)
+	a, b := res.Request.Items[0], res.Request.Items[1]
+	if _, err := f.decide(true, nil, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.UnpublishTrustCenterItem(f.ctx, f.org, f.items[0].ID, "mgr@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.HideTrustCenterItem(f.ctx, f.org, f.items[1].ID, TrustHiddenRetired, "mgr@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	reqs, err := f.d.ListVisitorTrustAccessRequests(f.ctx, f.org, f.v.ID)
+	if err != nil || len(reqs) != 1 {
+		t.Fatal(reqs, err)
+	}
+	if it := reqs[0].Items[0]; it.Status != TrustItemApproved || it.EffectiveStatus != TrustItemUnavailable {
+		t.Errorf("unpublished approved item = %s / %s", it.Status, it.EffectiveStatus)
+	}
+	if it := reqs[0].Items[1]; it.EffectiveStatus != TrustItemApproved {
+		t.Errorf("hidden approved item = %s, want approved", it.EffectiveStatus)
+	}
+	if reqs[0].Status != TrustRequestApproved && reqs[0].Status != TrustRequestPartlyApproved {
+		t.Errorf("request status = %s", reqs[0].Status)
+	}
+	if _, err := f.d.RevokeTrustGrant(f.ctx, f.org, a.ID, "mgr@example.test", ""); !errors.Is(err, ErrTrustGrantNotActive) {
+		t.Errorf("revoking an orphaned grant = %v, want ErrTrustGrantNotActive", err)
+	}
+	if _, err := f.d.RevokeTrustGrant(f.ctx, f.org, b.ID, "mgr@example.test", ""); err != nil {
+		t.Errorf("revoking a hidden item's grant: %v", err)
+	}
+}
+
+// A name or company with a control character is refused at the sign-in too, not
+// stored or turned into a 500.
+func TestTrustRequestRedeemRefusesControlCharacters(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	org := trustTestOrg(t, d, "rq-ctl")
+	for _, bad := range []string{"N\x00x", "N\x1fx", "N\tx", "N\nx"} {
+		h := visitorHash(t)
+		if err := d.CreateTrustVisitorLink(ctx, org, "ctl@example.test", h, linkTTL); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.RedeemTrustVisitorLink(ctx, org, h, bad, "Co", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustCenterInvalid) {
+			t.Errorf("name %q: err = %v, want ErrTrustCenterInvalid", bad, err)
+		}
+		if _, err := d.RedeemTrustVisitorLink(ctx, org, h, "Name", bad, visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustCenterInvalid) {
+			t.Errorf("company %q: err = %v, want ErrTrustCenterInvalid", bad, err)
+		}
+	}
+}
+
+// The context of a cancelled request cannot be told apart from "not an agent" by
+// a lookup that swallows errors; the error-returning one reports it.
+func TestIsUserAgentErrReportsFailures(t *testing.T) {
+	d := testDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := d.IsUserAgentErr(ctx, "nobody@example.test"); err == nil {
+		t.Error("a cancelled context was not an error")
+	}
+	if isAgent, err := d.IsUserAgentErr(context.Background(), "nobody-at-all@example.test"); err != nil || isAgent {
+		t.Errorf("unknown user = %v %v", isAgent, err)
 	}
 }

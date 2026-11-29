@@ -472,8 +472,9 @@ func trustOverviewWithheld(items []db.TrustCenterItem, docID string) bool {
 // level? Public is for everyone. Gated needs a signed-in visitor who has met
 // the NDA step: no NDA set, or the current version of the NDA accepted, or an
 // email domain on the NDA skip list; an NDA that is set but cannot be served
-// refuses every visitor. Restricted is for no visitor (an explicit grant comes
-// later) and an unknown level is refused. Every read path (documents,
+// refuses every visitor. Restricted is refused here for everyone: a restricted
+// item is read through trustViewerMayReadItem, which needs the item's id for the
+// visitor's grant. An unknown level is refused. Every read path (documents,
 // certification files and links, and the overview through
 // trustOverviewWithheld) goes through here, so the rule lives in one place.
 // Resolving the NDA can fail; callers check v.Err() after asking and answer 500.

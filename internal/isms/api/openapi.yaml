@@ -1552,6 +1552,26 @@ paths:
                 items: { $ref: '#/components/schemas/TrustCenterVisitor' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /trust-center/visitors/{id}:
+    delete:
+      tags: [Trust Center]
+      summary: Erase a visitor
+      description: >-
+        Admin or manager only. Removes the visitor, their sign-in links, sessions
+        and NDA acceptances. Their access log rows are kept with the ip removed,
+        and an `erased` row with the manager as actor is written. A blocked
+        visitor can be erased; signing in again then creates a new visitor. 404
+        for an unknown id, another organization's visitor or a non-numeric id.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '204': { description: Erased }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /trust-center/visitors/{id}/revoke-sessions:
     post:
       tags: [Trust Center]
@@ -5427,7 +5447,7 @@ components:
         cannot_publish_reason: { type: string, enum: ['', no_approved_version, retired] }
     TrustCenterSettings:
       type: object
-      required: [enabled, title, overview_document_id, security_contact, default_access_level, updated_at, updated_by, blocked_email_domains, blocked_email_domains_default, default_blocked_email_domains, privacy_notice_url, sign_in_paused_until, overview_withheld, email_configured, trust_domain, nda_document_id, nda_skip_domains, nda_status]
+      required: [enabled, title, overview_document_id, security_contact, default_access_level, updated_at, updated_by, blocked_email_domains, blocked_email_domains_default, default_blocked_email_domains, privacy_notice_url, sign_in_paused_until, overview_withheld, email_configured, trust_domain, nda_document_id, nda_skip_domains, access_log_retention_years, nda_status]
       properties:
         enabled: { type: boolean, description: "False until the organization switches the trust center on; a disabled trust center answers 404 to visitors." }
         title: { type: string, maxLength: 200, description: The page title; empty when unset. }
@@ -5470,6 +5490,7 @@ components:
             that is empty, has `@`, whitespace, `/` or a `*` anywhere but the leading
             `*.`, has no dot after the optional `*.` (so `*.com` is refused) or is longer
             than 253 characters is a 400, as is a list of more than 500.
+        access_log_retention_years: { type: integer, minimum: 1, maximum: 10, description: "How many years access log rows are kept before the daily cleanup removes them; 3 until set. On update, absent or null leaves it alone; a value outside 1 to 10, or one that is not an integer, is a 400." }
         nda_status: { type: string, enum: [none, approved, unavailable], readOnly: true, description: "none: no NDA set. approved: it has an approved version visitors accept. unavailable: set but nothing can be served (see nda_unavailable_reason); gated items are locked for everyone." }
         nda_version: { type: string, readOnly: true, description: "The served NDA version's label; only when nda_status is approved." }
         nda_approved_at: { $ref: '#/components/schemas/EpochSeconds', readOnly: true, description: "When the served NDA version was recorded; only when nda_status is approved." }

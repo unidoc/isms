@@ -219,7 +219,35 @@ def test_visitor_list_is_empty_for_a_fresh_org(api_url, tv_org):
 def test_visitor_routes_need_manager_or_admin(api_url, test_setup, reader_headers, contributor_headers):
     for headers in (reader_headers, contributor_headers):
         for method, path, body in [("GET", "/visitors", None), ("POST", "/visitors/1/revoke-sessions", None),
-                                   ("PUT", "/visitors/1/blocked", {"blocked": True})]:
+                                   ("PUT", "/visitors/1/blocked", {"blocked": True}),
+                                   ("DELETE", "/visitors/999999999", None)]:
             r = requests.request(method, f"{api_url}/trust-center{path}", headers=headers, json=body)
             assert r.status_code == 403, f"{method} {path}: {r.status_code} {r.text}"
     assert requests.get(f"{api_url}/trust-center/visitors").status_code == 401
+
+
+def test_erase_visitor_unknown_id_is_404(api_url, tv_org):
+    # No real visitor exists on a server without mail, so only the refusals are reachable here.
+    for vid in ("999999999", "abc", "0"):
+        r = requests.delete(f"{api_url}/trust-center/visitors/{vid}", headers=tv_org["admin"])
+        assert r.status_code == 404, f"{vid}: {r.status_code} {r.text}"
+
+
+def test_access_log_retention_setting(api_url, tv_org):
+    h = tv_org["admin"]
+    url = f"{api_url}/trust-center/settings"
+    assert requests.get(url, headers=h).json()["access_log_retention_years"] == 3
+    for bad in (0, 11, -1, "3", 2.5, True):
+        r = requests.put(url, headers=h, json={"access_log_retention_years": bad})
+        assert r.status_code == 400, f"{bad!r}: {r.status_code} {r.text}"
+    assert requests.get(url, headers=h).json()["access_log_retention_years"] == 3
+    try:
+        r = requests.put(url, headers=h, json={"access_log_retention_years": 7})
+        assert r.status_code == 200, r.text
+        assert r.json()["access_log_retention_years"] == 7
+        assert requests.get(url, headers=h).json()["access_log_retention_years"] == 7
+        # absent and null leave it alone
+        assert requests.put(url, headers=h, json={"title": "Visitors"}).json()["access_log_retention_years"] == 7
+        assert requests.put(url, headers=h, json={"access_log_retention_years": None}).json()["access_log_retention_years"] == 7
+    finally:
+        requests.put(url, headers=h, json={"access_log_retention_years": 3})

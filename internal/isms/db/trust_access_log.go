@@ -108,3 +108,54 @@ func (d *DB) RecordTrustAccess(ctx context.Context, orgID int, e *TrustAccessEnt
 		return insertTrustAccessOrFail(ctx, tx, orgID, e)
 	})
 }
+
+// PruneTrustAccessLog deletes every row older than its organization's
+// retention and returns how many it removed. The cutoff is the SQL function the
+// append-only trigger also uses, so a row selected here is always deletable.
+func (d *DB) PruneTrustAccessLog(ctx context.Context) (int64, error) {
+	tag, err := d.pool.Exec(ctx, `DELETE FROM trust_access_log WHERE created_at < trust_access_log_cutoff(organization_id)`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
+// EraseTrustVisitor removes a visitor and what identifies them, in one
+// transaction: the visitor row (sessions and NDA acceptances go with it by
+// cascade), their sign-in links (keyed by email, no foreign key), and the ip of
+// every access log row they have, which are otherwise kept. It writes one
+// `erased` row with the actor and no ip. The visitor is locked first, so a log
+// insert in flight for them finishes before the ip is blanked and a later one
+// finds the visitor gone. ErrTrustVisitorNotFound for an unknown id or another
+// organization's visitor.
+func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, actor string) error {
+	return d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		var email string
+		err := tx.QueryRow(ctx, `
+			SELECT email FROM trust_visitors WHERE organization_id = $1 AND id = $2 FOR UPDATE
+		`, orgID, visitorID).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrTrustVisitorNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `
+			UPDATE trust_access_log SET ip = ''
+			WHERE organization_id = $1 AND visitor_id = $2 AND ip <> ''
+		`, orgID, visitorID); err != nil {
+			return err
+		}
+		if err = insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{
+			VisitorID: visitorID, Action: TrustLogErased, Actor: actor}); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `
+			DELETE FROM trust_visitor_links WHERE organization_id = $1 AND email = $2
+		`, orgID, email); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM trust_visitors WHERE organization_id = $1 AND id = $2`, orgID, visitorID)
+		return err
+	})
+}

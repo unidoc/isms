@@ -10,12 +10,14 @@ package api
 // organization's cascade does, and every query is scoped to it.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -276,5 +278,171 @@ func TestTrustAccessLogGatedReadFailsClosedWithoutTheVisitor(t *testing.T) {
 	}
 	if n := totalLogRows(t, g.o.id, db.TrustLogViewed); n != 0 {
 		t.Errorf("viewed rows = %d, want 0", n)
+	}
+}
+
+func visitorIDOf(t *testing.T, orgID int, email string) int64 {
+	t.Helper()
+	var id int64
+	rawQuery(t, `SELECT id FROM trust_visitors WHERE organization_id = $1 AND email = $2`, []any{orgID, email}, &id)
+	return id
+}
+
+func visitorCount(t *testing.T, orgID int, email string) int {
+	t.Helper()
+	var n int
+	rawQuery(t, `SELECT count(*) FROM trust_visitors WHERE organization_id = $1 AND email = $2`, []any{orgID, email}, &n)
+	return n
+}
+
+// DELETE /trust-center/visitors/:id erases a visitor and keeps their log rows
+// without the ip.
+func TestTrustAccessLogEraseVisitor(t *testing.T) {
+	g := newNDAFx(t, "alog-erase")
+	jwts := map[string]string{}
+	for _, role := range []string{"admin", "manager", "contributor", "reader"} {
+		u := contractTestUser(t, g.s, g.o.id, role+"@alog-erase.test", role)
+		tok, err := g.s.createSessionJWT(u, g.o.id, role, g.o.slug, "Org")
+		if err != nil {
+			t.Fatal(err)
+		}
+		jwts[role] = tok
+	}
+	del := func(role, id string) trustResp {
+		return vdo(g.s, http.MethodDelete, tcAPI+"/visitors/"+id, "", withBearer(jwts[role]))
+	}
+	email := "reader@auditco.test"
+	id := visitorIDOf(t, g.o.id, email)
+	ids := fmt.Sprint(id)
+	if r := g.doc(g.gatedDoc, g.cookie); r.code != http.StatusOK {
+		t.Fatalf("gated read = %d", r.code)
+	}
+	if rows := wantLogCount(t, g.o.id, db.TrustLogViewed, email, 1, "before erasing"); rows[0].IP == "" {
+		t.Fatalf("the view row has no ip to erase: %+v", rows[0])
+	}
+
+	// Refused: roles that may not, an unknown id, a non-number, another org's visitor.
+	for _, role := range []string{"contributor", "reader"} {
+		if r := del(role, ids); r.code != http.StatusForbidden {
+			t.Errorf("%s DELETE = %d, want 403", role, r.code)
+		}
+	}
+	orgB := trustNewOrg(t, g.s, "alogerb", true)
+	visitorEnv{s: g.s, sink: g.e.sink, org: orgB}.signIn(t, "reader@auditco.test")
+	foreign := fmt.Sprint(visitorIDOf(t, orgB.id, "reader@auditco.test"))
+	for _, bad := range []string{"999999999", "abc", foreign} {
+		if r := del("manager", bad); r.code != http.StatusNotFound {
+			t.Errorf("DELETE %s = %d, want 404", bad, r.code)
+		}
+	}
+	if visitorCount(t, g.o.id, email) != 1 || visitorCount(t, orgB.id, "reader@auditco.test") != 1 {
+		t.Fatal("a refused erasure removed a visitor")
+	}
+	if r := vdo(g.s, http.MethodDelete, tcAPI+"/visitors/"+ids, ""); r.code != http.StatusUnauthorized {
+		t.Errorf("anonymous DELETE = %d, want 401", r.code)
+	}
+
+	if r := del("manager", ids); r.code != http.StatusNoContent || r.body != "" {
+		t.Fatalf("manager DELETE = %d %q, want 204", r.code, r.body)
+	}
+	if visitorCount(t, g.o.id, email) != 0 {
+		t.Error("the visitor is still there")
+	}
+	list := vdo(g.s, http.MethodGet, tcAPI+"/visitors", "", withBearer(jwts["manager"]))
+	if list.code != http.StatusOK || strings.Contains(list.body, email) {
+		t.Errorf("visitor list after erasure = %d %s", list.code, list.body)
+	}
+	if r := g.doc(g.gatedDoc, g.cookie); r.code != http.StatusNotFound {
+		t.Errorf("gated read with the old cookie = %d, want 404", r.code)
+	}
+	if r := del("manager", ids); r.code != http.StatusNotFound {
+		t.Errorf("second DELETE = %d, want 404", r.code)
+	}
+	for _, a := range []string{db.TrustLogViewed, db.TrustLogSignedIn} {
+		for _, row := range logRows(t, g.o.id, a, "") {
+			if row.VisitorID != nil && *row.VisitorID == id && row.IP != "" {
+				t.Errorf("%s row keeps ip %q", a, row.IP)
+			}
+		}
+	}
+	wantLogCount(t, g.o.id, db.TrustLogViewed, "", 1, "the views stay")
+	er := wantLogCount(t, g.o.id, db.TrustLogErased, "", 1, "after erasing")
+	if er[0].Actor != "manager@alog-erase.test" || er[0].IP != "" || er[0].VisitorID == nil || *er[0].VisitorID != id {
+		t.Errorf("erased row = %+v", er[0])
+	}
+
+	// D1: a blocked visitor can be erased, and signs in again as a new visitor.
+	blockedEmail := uniqueEmail("auditco.test")
+	g.e.signIn(t, blockedEmail)
+	oldID := visitorIDOf(t, g.o.id, blockedEmail)
+	if r := vdo(g.s, http.MethodPut, tcAPI+"/visitors/"+fmt.Sprint(oldID)+"/blocked", `{"blocked":true}`, withBearer(jwts["admin"])); r.code != http.StatusOK {
+		t.Fatalf("block = %d %s", r.code, r.body)
+	}
+	if r := del("admin", fmt.Sprint(oldID)); r.code != http.StatusNoContent {
+		t.Fatalf("erasing a blocked visitor = %d %s", r.code, r.body)
+	}
+	g.e.signIn(t, blockedEmail)
+	newID := visitorIDOf(t, g.o.id, blockedEmail)
+	if newID == oldID {
+		t.Errorf("the returning visitor has the old id %d", oldID)
+	}
+	rows := wantLogCount(t, g.o.id, db.TrustLogSignedIn, blockedEmail, 1, "new visitor")
+	if rows[0].VisitorID == nil || *rows[0].VisitorID != newID {
+		t.Errorf("signed_in row = %+v, want visitor %d", rows[0], newID)
+	}
+}
+
+// B1: the retention setting.
+func TestTrustAccessLogRetentionSetting(t *testing.T) {
+	m := mgrSetup(t)
+	get := func() map[string]any {
+		r := m.do("manager", http.MethodGet, "/settings", "")
+		var o map[string]any
+		if err := json.Unmarshal([]byte(r.body), &o); err != nil || r.code != http.StatusOK {
+			t.Fatalf("GET settings = %d %s", r.code, r.body)
+		}
+		return o
+	}
+	if v := get()["access_log_retention_years"]; v != float64(3) {
+		t.Fatalf("default retention = %v, want 3", v)
+	}
+	for _, bad := range []string{`0`, `11`, `-1`, `"3"`, `2.5`, `true`} {
+		if r := m.do("manager", http.MethodPut, "/settings", `{"access_log_retention_years":`+bad+`}`); r.code != http.StatusBadRequest {
+			t.Errorf("PUT %s = %d %s, want 400", bad, r.code, r.body)
+		}
+	}
+	if v := get()["access_log_retention_years"]; v != float64(3) {
+		t.Errorf("retention after refused updates = %v", v)
+	}
+	if r := m.do("manager", http.MethodPut, "/settings", `{"access_log_retention_years":7}`); r.code != http.StatusOK ||
+		!strings.Contains(r.body, `"access_log_retention_years":7`) {
+		t.Fatalf("PUT 7 = %d %s", r.code, r.body)
+	}
+	// Absent and null leave it alone.
+	m.do("manager", http.MethodPut, "/settings", `{"title":"T"}`)
+	m.do("manager", http.MethodPut, "/settings", `{"access_log_retention_years":null}`)
+	if v := get()["access_log_retention_years"]; v != float64(7) {
+		t.Errorf("retention after absent/null = %v, want 7", v)
+	}
+	// One changelog row for the change, none for a repeat.
+	m.do("manager", http.MethodPut, "/settings", `{"access_log_retention_years":7}`)
+	cl, err := m.s.db.ListEntityChangelog(context.Background(), m.org.id, "trust_center_settings", int64(m.org.id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range cl {
+		if e.Field == "access_log_retention_years" {
+			n++
+			if e.OldValue == nil || *e.OldValue != "3" || e.NewValue == nil || *e.NewValue != "7" {
+				t.Errorf("changelog row = %v -> %v", e.OldValue, e.NewValue)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("changelog rows for the retention = %d, want 1", n)
+	}
+	if r := m.do("reader", http.MethodPut, "/settings", `{"access_log_retention_years":5}`); r.code != http.StatusForbidden {
+		t.Errorf("reader PUT = %d", r.code)
 	}
 }

@@ -100,7 +100,12 @@ func parseTrustAccessCursor(s string) (time.Time, int64, bool) {
 	if err1 != nil || err2 != nil || id <= 0 {
 		return time.Time{}, 0, false
 	}
-	return time.UnixMicro(micros).UTC(), id, true
+	// Within what Postgres stores and a real log can hold; anything else is bogus.
+	t := time.UnixMicro(micros).UTC()
+	if micros < 0 || t.Year() > 9999 {
+		return time.Time{}, 0, false
+	}
+	return t, id, true
 }
 
 // parseTrustAccessFilter reads the query; every invalid value is a 400.
@@ -231,7 +236,21 @@ var trustAccessCSVHeader = []string{"time", "action", "visitor_id", "visitor_ema
 	"commit_hash", "file_path", "file_name", "file_sha256", "ip"}
 
 // trustAccessLogCSV streams every row matching f as CSV, written as it is read.
+// The query is started and its first row fetched before the 200 and the header
+// go out, so a failure to start answers the normal 500 instead of a header-only
+// file that reads as "no activity". A failure after that cannot change the
+// status: the connection is aborted, so the download fails instead of ending
+// short and looking complete.
 func (s *Server) trustAccessLogCSV(c echo.Context, f db.TrustAccessFilter) error {
+	rows, err := s.db.OpenTrustAccess(c.Request().Context(), getOrgID(c), f)
+	if err != nil {
+		return trustInternalError(c, "exporting the access log", err)
+	}
+	defer rows.Close()
+	more := rows.Next()
+	if !more && rows.Err() != nil {
+		return trustInternalError(c, "exporting the access log", rows.Err())
+	}
 	res := c.Response()
 	h := res.Header()
 	h.Set(echo.HeaderContentType, "text/csv; charset=utf-8")
@@ -243,8 +262,8 @@ func (s *Server) trustAccessLogCSV(c echo.Context, f db.TrustAccessFilter) error
 	if err := w.Write(trustAccessCSVHeader); err != nil {
 		return nil
 	}
-	n := 0
-	err := s.db.EachTrustAccess(c.Request().Context(), getOrgID(c), f, func(r *db.TrustAccessRow) error {
+	for n := 1; more; n++ {
+		r := rows.Row()
 		vid, actor, pub := "", "", ""
 		if r.VisitorID != nil {
 			vid = strconv.FormatInt(*r.VisitorID, 10)
@@ -264,18 +283,18 @@ func (s *Server) trustAccessLogCSV(c echo.Context, f db.TrustAccessFilter) error
 			rec[i] = trustCSVCell(rec[i])
 		}
 		if err := w.Write(rec); err != nil {
-			return err
+			return nil // the client went away
 		}
-		if n++; n%500 == 0 {
+		if n%500 == 0 {
 			w.Flush()
 			res.Flush()
 		}
-		return nil
-	})
-	w.Flush()
-	if err != nil {
-		// The status is sent already; the truncated file is all that is left to say.
-		log.Printf("trust center: access log export for org %d: %v", getOrgID(c), err)
+		more = rows.Next()
 	}
+	if err := rows.Err(); err != nil {
+		log.Printf("trust center: access log export for org %d: %v", getOrgID(c), err)
+		panic(http.ErrAbortHandler) // net/http drops the connection; Recover re-panics this one
+	}
+	w.Flush()
 	return nil
 }

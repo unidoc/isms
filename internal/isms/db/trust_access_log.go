@@ -204,10 +204,48 @@ type TrustAccessRow struct {
 	FileSHA256   string
 }
 
-// EachTrustAccess calls each for the organization's matching rows, newest
-// first (created_at, then id, descending), streaming from the database. A
-// non-nil error from each stops the walk and is returned.
-func (d *DB) EachTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter, each func(*TrustAccessRow) error) error {
+// TrustAccessRows iterates the rows OpenTrustAccess selected. Close it when done.
+type TrustAccessRows struct {
+	rows pgx.Rows
+	row  TrustAccessRow
+	err  error
+}
+
+// Next advances to the next row; false at the end or on an error (see Err).
+func (r *TrustAccessRows) Next() bool {
+	if r.err != nil || !r.rows.Next() {
+		return false
+	}
+	x := &r.row
+	if err := r.rows.Scan(&x.ID, &x.CreatedAt, &x.Action, &x.Actor, &x.IP, &x.VisitorID, &x.VisitorFound,
+		&x.Email, &x.Name, &x.Company, &x.ItemKind, &x.ItemPublicID, &x.ItemRef, &x.ItemTitle, &x.VersionID,
+		&x.Version, &x.ContentHash, &x.CommitHash, &x.FilePath, &x.FileName, &x.FileSHA256); err != nil {
+		r.err = err
+		return false
+	}
+	return true
+}
+
+// Row is the current row, valid until the next call to Next.
+func (r *TrustAccessRows) Row() *TrustAccessRow { return &r.row }
+
+// Err is the error that ended the iteration, nil at a clean end.
+func (r *TrustAccessRows) Err() error {
+	if r.err != nil {
+		return r.err
+	}
+	return r.rows.Err()
+}
+
+// Close releases the connection.
+func (r *TrustAccessRows) Close() { r.rows.Close() }
+
+// OpenTrustAccess starts the query for the organization's matching rows, newest
+// first (created_at, then id, descending), and returns an iterator that
+// streams them. An error here means the query could not start, which a caller
+// that streams a response can still answer as an error; the first Next
+// reports a failure of the first fetch.
+func (d *DB) OpenTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter) (*TrustAccessRows, error) {
 	where := []string{"l.organization_id = $1"}
 	args := []any{orgID}
 	arg := func(v any) string {
@@ -246,17 +284,21 @@ func (d *DB) EachTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter
 	}
 	rows, err := d.pool.Query(ctx, q, args...)
 	if err != nil {
+		return nil, err
+	}
+	return &TrustAccessRows{rows: rows}, nil
+}
+
+// EachTrustAccess calls each for every matching row (see OpenTrustAccess); a
+// non-nil error from each stops the walk and is returned.
+func (d *DB) EachTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter, each func(*TrustAccessRow) error) error {
+	rows, err := d.OpenTrustAccess(ctx, orgID, f)
+	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var r TrustAccessRow
-		if err := rows.Scan(&r.ID, &r.CreatedAt, &r.Action, &r.Actor, &r.IP, &r.VisitorID, &r.VisitorFound,
-			&r.Email, &r.Name, &r.Company, &r.ItemKind, &r.ItemPublicID, &r.ItemRef, &r.ItemTitle, &r.VersionID,
-			&r.Version, &r.ContentHash, &r.CommitHash, &r.FilePath, &r.FileName, &r.FileSHA256); err != nil {
-			return err
-		}
-		if err := each(&r); err != nil {
+		if err := each(rows.Row()); err != nil {
 			return err
 		}
 	}

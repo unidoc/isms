@@ -16,6 +16,7 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -672,7 +673,8 @@ func TestTrustAccessLogBadRequestsAndRoles(t *testing.T) {
 		"?visitor_id=0", "?visitor_id=-1", "?visitor_id=abc", "?visitor_id=1.5", "?item=nope", "?item=6f1d3c52",
 		"?action=bogus", "?action=viewed,bogus", "?action=",
 		"?from=2026-13-01", "?from=2026-1-1", "?from=yesterday", "?to=2026-02-30", "?from=2026-01-12&to=2026-01-11",
-		"?limit=0", "?limit=501", "?limit=abc", "?limit=-5", "?cursor=!!", "?cursor=YWJj", "?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("x:y")),
+		"?limit=0", "?limit=501", "?limit=abc", "?limit=-5", "?cursor=!!",
+		"?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("253402300800000000:5")), "?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("-1:5")), "?cursor=YWJj", "?cursor=" + base64.RawURLEncoding.EncodeToString([]byte("x:y")),
 		"?format=xml", "?format=",
 	} {
 		r := f.get("manager", q)
@@ -798,4 +800,30 @@ func TestTrustAccessLogMissingBlobWritesNoRow(t *testing.T) {
 		}
 	}
 	wantLogCount(t, g.o.id, db.TrustLogDownloaded, "", 1, "after two 404s")
+}
+
+// A CSV export whose query cannot start answers an error, not a 200 with only
+// the header (which would read as "no activity").
+func TestTrustAccessLogCSVStartFailureIsAnError(t *testing.T) {
+	f := newAlogFx(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := httptest.NewRecorder()
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx), rec)
+	c.Set("org_id", f.org.id)
+	err := f.s.trustAccessLogCSV(c, db.TrustAccessFilter{})
+	var he *echo.HTTPError
+	if !errors.As(err, &he) || he.Code != http.StatusInternalServerError {
+		t.Errorf("err = %v, want a 500", err)
+	}
+	if rec.Body.Len() != 0 || rec.Header().Get("Content-Disposition") != "" {
+		t.Errorf("something was written before the failure: %q %v", rec.Body.String(), rec.Header())
+	}
+	// With a working context the same call is the full export.
+	rec = httptest.NewRecorder()
+	c = echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+	c.Set("org_id", f.org.id)
+	if err := f.s.trustAccessLogCSV(c, db.TrustAccessFilter{}); err != nil || rec.Code != http.StatusOK || strings.Count(rec.Body.String(), "\n") != 8 {
+		t.Errorf("export = %v %d %q", err, rec.Code, rec.Body.String())
+	}
 }

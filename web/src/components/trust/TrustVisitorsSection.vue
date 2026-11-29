@@ -13,7 +13,7 @@
 
     <!-- The table scrolls inside its box instead of squeezing its columns. -->
     <div v-if="rows.length" class="overflow-x-auto border border-slate-800 rounded-xl bg-slate-900/40">
-      <table class="w-full min-w-[54rem] text-sm text-left">
+      <table class="w-full min-w-[44rem] text-sm text-left">
         <thead class="text-xs uppercase tracking-wide text-slate-500 border-b border-slate-800">
           <tr>
             <th class="px-3 py-2 font-medium">{{ $t('trust_manager.visitors.col_email') }}</th>
@@ -23,13 +23,13 @@
             <th class="px-3 py-2 font-medium">{{ $t('trust_manager.visitors.col_sessions') }}</th>
             <th class="px-3 py-2 font-medium">{{ $t('trust_manager.visitors.col_status') }}</th>
             <th class="px-3 py-2 font-medium">{{ $t('trust_manager.visitors.col_nda') }}</th>
-            <th class="px-3 py-2 text-right" />
+            <th class="px-3 py-2 w-44" />
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800">
           <!-- Name and company are typed by the visitor: text only, never HTML. -->
           <tr v-for="v in rows" :key="v.id" :data-trust-visitor="v.email">
-            <td class="px-3 py-2 text-slate-200 whitespace-nowrap" data-trust="v-email">{{ v.email }}</td>
+            <td class="px-3 py-2 text-slate-200 break-all" data-trust="v-email">{{ v.email }}</td>
             <td class="px-3 py-2 text-slate-300 break-words" data-trust="v-name">{{ v.name }}</td>
             <td class="px-3 py-2 text-slate-300 break-words" data-trust="v-company">{{ v.company }}</td>
             <td class="px-3 py-2 text-slate-400 whitespace-nowrap" data-trust="v-last-seen" :title="firstSeenTitle(v)">{{ when(v.last_seen) }}</td>
@@ -38,9 +38,10 @@
               <span v-if="v.blocked" class="text-xs px-2 py-1 rounded-full bg-red-500/15 text-red-300 whitespace-nowrap" data-trust="v-blocked" :title="blockedTitle(v)">{{ $t('trust_manager.visitors.blocked') }}</span>
               <span v-else class="text-xs px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 whitespace-nowrap" data-trust="v-active">{{ $t('trust_manager.visitors.status_active') }}</span>
             </td>
-            <td class="px-3 py-2 text-slate-300 whitespace-nowrap" data-trust="v-nda" :data-trust-nda="ndaOf(v).status" :title="ndaTitle(v)">{{ ndaText(v) }}</td>
+            <td class="px-3 py-2 text-slate-300" data-trust="v-nda" :data-trust-nda="ndaOf(v).status" :title="ndaTitle(v)">{{ ndaText(v) }}</td>
             <td class="px-3 py-2">
-              <div class="flex items-center justify-end gap-4 text-xs whitespace-nowrap">
+              <!-- A fixed-width cell: the four actions wrap onto two lines instead of widening the table. -->
+              <div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-xs">
                 <button type="button" data-trust="revoke" :disabled="v.active_sessions === 0 || busyId === v.id"
                   :title="$t('trust_manager.visitors.revoke_title')" @click="revoke(v)"
                   class="text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed">{{ $t('trust_manager.visitors.revoke') }}</button>

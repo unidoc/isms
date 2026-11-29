@@ -39,6 +39,9 @@ type trustSettingsJSON struct {
 	// EmailConfigured is false when the server cannot send mail, in which case
 	// visitors cannot sign in.
 	EmailConfigured bool `json:"email_configured"`
+	// TrustDomain is the host the trust center is served on, set by the server
+	// operator (read-only here); null when unset.
+	TrustDomain *string `json:"trust_domain"`
 	// NDADocumentID is the click-through NDA document, or null (#525).
 	NDADocumentID *string `json:"nda_document_id"`
 	// NDASkipDomains never null: emails at these domains need not accept the
@@ -121,6 +124,11 @@ func (s *Server) trustSettingsResponse(ctx context.Context, st *db.TrustCenterSe
 			out.NDAStatus, out.NDAVersion, out.NDAApprovedAt = "approved", cur.Version, cur.ApprovedAt.Unix()
 		}
 	}
+	org, err := s.db.GetOrganization(ctx, st.OrganizationID)
+	if err != nil {
+		return out, err
+	}
+	out.TrustDomain = org.TrustDomain
 	until, err := s.db.TrustVisitorLinkPausedUntil(ctx, st.OrganizationID, trustSignInOrgHourly(), time.Hour)
 	if err != nil {
 		return out, err

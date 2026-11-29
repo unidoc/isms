@@ -412,7 +412,7 @@ func (s *Server) handleAddTemplate(c echo.Context) error {
 	ctx := c.Request().Context()
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	email := getUserEmail(c)
@@ -464,7 +464,7 @@ func (s *Server) handleRemoveTemplate(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	email := getUserEmail(c)

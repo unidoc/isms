@@ -975,6 +975,7 @@
   "common.error.export_version_invalid",
   "common.error.export_version_not_found",
   "common.error.field_empty",
+  "common.error.internal_error",
   "common.error.invalid_confirm_link",
   "common.error.invalid_credentials",
   "common.error.invalid_entity_id",

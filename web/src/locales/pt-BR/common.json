@@ -496,6 +496,7 @@
     "trust_overview_not_public": "este documento está publicado como «Com login» ou «Restrito», portanto não pode ser o documento de visão geral público",
     "ai_disabled": "os recursos de IA estão desativados para esta organização",
     "unsupported_locale": "idioma não suportado",
+    "internal_error": "erro interno do servidor (ID da solicitação {ref})",
     "trust_file_type": "somente arquivos PDF, PNG ou JPEG são aceitos",
     "trust_file_required": "escolha um arquivo para enviar",
     "trust_certification_source": "informe um link ou um arquivo, não os dois",

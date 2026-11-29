@@ -496,6 +496,7 @@
     "trust_overview_not_public": "dieses Dokument ist als „Mit Anmeldung“ oder „Eingeschränkt“ veröffentlicht und kann daher nicht das öffentliche Übersichtsdokument sein",
     "ai_disabled": "KI-Funktionen sind für diese Organisation deaktiviert",
     "unsupported_locale": "nicht unterstützte Sprache",
+    "internal_error": "interner Serverfehler (Anfrage-ID {ref})",
     "trust_file_type": "Es werden nur PDF-, PNG- oder JPEG-Dateien akzeptiert",
     "trust_file_required": "Wählen Sie eine Datei zum Hochladen aus",
     "trust_certification_source": "Geben Sie entweder einen Link oder eine Datei an, nicht beides",

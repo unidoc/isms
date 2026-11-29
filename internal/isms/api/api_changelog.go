@@ -65,7 +65,7 @@ func (s *Server) handleEntityChangelog(c echo.Context) error {
 func (s *Server) handleDocumentHistory(c echo.Context, orgID int) error {
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return storeForOrgError(err)
 	}
 	path := st.FindDocumentByID(c.Param("id"))
 	if path == "" {

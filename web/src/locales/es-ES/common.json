@@ -496,6 +496,7 @@
     "trust_overview_not_public": "este documento está publicado como «Con acceso» o «Restringido», por lo que no puede ser el documento de presentación público",
     "ai_disabled": "las funciones de IA están desactivadas para esta organización",
     "unsupported_locale": "idioma no admitido",
+    "internal_error": "error interno del servidor (ID de solicitud {ref})",
     "trust_file_type": "solo se aceptan archivos PDF, PNG o JPEG",
     "trust_file_required": "elige un archivo para subir",
     "trust_certification_source": "indica un enlace o un archivo, no ambos",

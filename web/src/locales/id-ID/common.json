@@ -496,6 +496,7 @@
     "trust_overview_not_public": "dokumen ini dipublikasikan sebagai «Dengan masuk» atau «Terbatas», sehingga tidak dapat menjadi dokumen ikhtisar publik",
     "ai_disabled": "fitur AI dinonaktifkan untuk organisasi ini",
     "unsupported_locale": "locale tidak didukung",
+    "internal_error": "kesalahan internal server (ID permintaan {ref})",
     "trust_file_type": "hanya file PDF, PNG, atau JPEG yang diterima",
     "trust_file_required": "pilih file untuk diunggah",
     "trust_certification_source": "berikan tautan atau file, bukan keduanya",

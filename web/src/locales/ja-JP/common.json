@@ -483,6 +483,7 @@
     "trust_overview_not_public": "この文書は「ログイン必須」または「制限付き」で公開されているため、公開の概要文書にはできません",
     "ai_disabled": "この組織ではAI機能が無効です",
     "unsupported_locale": "サポートされていないロケール",
+    "internal_error": "サーバー内部エラー（リクエスト ID {ref}）",
     "trust_file_type": "PDF、PNG、JPEG ファイルのみ受け付けます",
     "trust_file_required": "アップロードするファイルを選択してください",
     "trust_certification_source": "リンクまたはファイルのどちらか一方を指定してください",

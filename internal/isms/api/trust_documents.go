@@ -237,7 +237,7 @@ type trustDocumentState struct {
 }
 
 func trustInternalError(c echo.Context, what string, err error) error {
-	log.Printf("trust center: %s %s: %v", c.Request().Method, c.Request().URL.Path, fmt.Errorf("%s: %w", what, err))
+	log.Printf("trust center: request_id=%s %s %s: %v", requestIDOf(c), c.Request().Method, c.Request().URL.Path, fmt.Errorf("%s: %w", what, err))
 	return echo.NewHTTPError(http.StatusInternalServerError, "internal server error")
 }
 

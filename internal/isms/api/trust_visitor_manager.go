@@ -153,7 +153,7 @@ func (s *Server) handleRevokeTrustVisitorSessions(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	n, err := s.db.RevokeTrustVisitorSessions(c.Request().Context(), getOrgID(c), v.ID)
+	n, err := s.db.RevokeTrustVisitorSessions(c.Request().Context(), getOrgID(c), v.ID, getUserEmail(c), c.RealIP())
 	if err != nil {
 		return trustInternalError(c, "revoking visitor sessions", err)
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleBlockTrustVisitor(c echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.Blocked == nil {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
-	out, err := s.db.SetTrustVisitorBlocked(c.Request().Context(), getOrgID(c), v.ID, *req.Blocked, getUserEmail(c))
+	out, err := s.db.SetTrustVisitorBlocked(c.Request().Context(), getOrgID(c), v.ID, *req.Blocked, getUserEmail(c), c.RealIP())
 	if errors.Is(err, db.ErrTrustVisitorNotFound) {
 		return errNotFound("visitor")
 	}

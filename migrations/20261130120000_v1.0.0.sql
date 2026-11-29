@@ -441,3 +441,98 @@ DO $$ BEGIN
             WITH CHECK (organization_id = current_setting('app.current_org_id', true)::INTEGER);
     END IF;
 END $$;
+
+-- #526: access log of the trust center. One append-only row per sign-in, NDA
+-- acceptance, gated view or download, and per manager action on a visitor.
+-- visitor_id has no foreign key: the row outlives the visitor (erasing a
+-- visitor blanks the ip and keeps the rest). The item and the version served are
+-- snapshots, so the row stays true after an unpublish or a delete; commit_hash
+-- and file_path locate the served bytes in git, which stay provable if the
+-- document_versions row is overwritten later under the same label. There is
+-- deliberately no user_agent column. The last five actions are written by the
+-- access request flow (#527); they are listed now so the CHECK never widens.
+ALTER TABLE trust_center_settings ADD COLUMN IF NOT EXISTS access_log_retention_years INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE trust_center_settings DROP CONSTRAINT IF EXISTS trust_center_settings_access_log_retention_years_check;
+ALTER TABLE trust_center_settings ADD CONSTRAINT trust_center_settings_access_log_retention_years_check
+    CHECK (access_log_retention_years BETWEEN 1 AND 10);
+
+CREATE TABLE IF NOT EXISTS trust_access_log (
+    id              BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    visitor_id      BIGINT,
+    action          TEXT NOT NULL,
+    actor           TEXT,
+    item_kind       TEXT NOT NULL DEFAULT '',
+    item_public_id  UUID,
+    item_ref        TEXT NOT NULL DEFAULT '',
+    item_title      TEXT NOT NULL DEFAULT '',
+    version_id      BIGINT,
+    version         TEXT NOT NULL DEFAULT '',
+    content_hash    TEXT NOT NULL DEFAULT '',
+    commit_hash     TEXT NOT NULL DEFAULT '',
+    file_path       TEXT NOT NULL DEFAULT '',
+    file_name       TEXT NOT NULL DEFAULT '',
+    file_sha256     TEXT NOT NULL DEFAULT '',
+    ip              TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE trust_access_log DROP CONSTRAINT IF EXISTS trust_access_log_action_check;
+ALTER TABLE trust_access_log ADD CONSTRAINT trust_access_log_action_check
+    CHECK (action IN ('signed_in','nda_accepted','nda_skipped','viewed','downloaded','blocked','unblocked',
+                      'sessions_revoked','erased','requested','approved','denied','expired','revoked'));
+CREATE INDEX IF NOT EXISTS idx_trust_access_log_org_time
+    ON trust_access_log(organization_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_trust_access_log_visitor
+    ON trust_access_log(organization_id, visitor_id);
+
+ALTER TABLE trust_access_log ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies
+                    WHERE tablename = 'trust_access_log' AND policyname = 'tenant_isolation') THEN
+        CREATE POLICY tenant_isolation ON trust_access_log
+            USING (organization_id = current_setting('app.current_org_id', true)::INTEGER)
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true)::INTEGER);
+    END IF;
+END $$;
+
+-- The one definition of "older than the retention": the organization's
+-- access_log_retention_years (3 without a settings row). The append-only trigger
+-- below and the purge both use it, so they can never disagree about a row.
+CREATE OR REPLACE FUNCTION trust_access_log_cutoff(p_org INTEGER) RETURNS timestamptz AS $$
+    SELECT now() - make_interval(years => COALESCE(
+        (SELECT access_log_retention_years FROM trust_center_settings WHERE organization_id = p_org), 3));
+$$ LANGUAGE sql STABLE;
+
+-- Append-only. An UPDATE may only blank the ip (erasing a visitor); every other
+-- column must stay as it is. A DELETE is allowed for a row past the retention,
+-- and when the organization row is gone (ON DELETE CASCADE from an organization
+-- delete); anything else is refused. Raises insufficient_privilege (42501).
+CREATE OR REPLACE FUNCTION trust_access_log_append_only() RETURNS trigger AS $$
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.ip = '' AND
+           (NEW.id, NEW.organization_id, NEW.visitor_id, NEW.action, NEW.actor, NEW.item_kind,
+            NEW.item_public_id, NEW.item_ref, NEW.item_title, NEW.version_id, NEW.version,
+            NEW.content_hash, NEW.commit_hash, NEW.file_path, NEW.file_name, NEW.file_sha256, NEW.created_at)
+           IS NOT DISTINCT FROM
+           (OLD.id, OLD.organization_id, OLD.visitor_id, OLD.action, OLD.actor, OLD.item_kind,
+            OLD.item_public_id, OLD.item_ref, OLD.item_title, OLD.version_id, OLD.version,
+            OLD.content_hash, OLD.commit_hash, OLD.file_path, OLD.file_name, OLD.file_sha256, OLD.created_at) THEN
+            RETURN NEW;
+        END IF;
+        RAISE EXCEPTION 'trust_access_log is append-only: only ip may be blanked'
+            USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF OLD.created_at < trust_access_log_cutoff(OLD.organization_id)
+       OR NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.organization_id) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'trust_access_log is append-only: rows are deleted only after the retention'
+        USING ERRCODE = 'insufficient_privilege';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trust_access_log_append_only ON trust_access_log;
+CREATE TRIGGER trust_access_log_append_only
+    BEFORE UPDATE OR DELETE ON trust_access_log
+    FOR EACH ROW EXECUTE FUNCTION trust_access_log_append_only();

@@ -43,7 +43,7 @@ func signIn(t *testing.T, d *DB, orgID int, email string) (*TrustVisitor, string
 	if err := d.CreateTrustVisitorLink(ctx, orgID, email, link, linkTTL); err != nil {
 		t.Fatalf("create link: %v", err)
 	}
-	v, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada Auditor", "Audit Co", sess, sessionTTL)
+	v, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada Auditor", "Audit Co", sess, sessionTTL, "")
 	if err != nil {
 		t.Fatalf("redeem: %v", err)
 	}
@@ -59,14 +59,14 @@ func TestTrustVisitorLinkRedeemOnce(t *testing.T) {
 	if err := d.CreateTrustVisitorLink(ctx, orgID, "  Ada@Example.COM ", link, linkTTL); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	v, err := d.RedeemTrustVisitorLink(ctx, orgID, link, " Ada ", " Audit Co ", visitorHash(t), sessionTTL)
+	v, err := d.RedeemTrustVisitorLink(ctx, orgID, link, " Ada ", " Audit Co ", visitorHash(t), sessionTTL, "")
 	if err != nil {
 		t.Fatalf("first redeem: %v", err)
 	}
 	if v.Email != "ada@example.com" || v.Name != "Ada" || v.Company != "Audit Co" || v.VerifiedAt == nil || v.Blocked {
 		t.Errorf("visitor = %+v", v)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Audit Co", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustLinkInvalid) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Audit Co", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustLinkInvalid) {
 		t.Errorf("second redeem err = %v, want ErrTrustLinkInvalid", err)
 	}
 	var sessions int
@@ -81,7 +81,7 @@ func TestTrustVisitorLinkUnknownExpiredAndOtherOrg(t *testing.T) {
 	orgA := trustTestOrg(t, d, "vlA")
 	orgB := trustTestOrg(t, d, "vlB")
 
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, visitorHash(t), "A", "B", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustLinkInvalid) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, visitorHash(t), "A", "B", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustLinkInvalid) {
 		t.Errorf("unknown link err = %v", err)
 	}
 
@@ -89,7 +89,7 @@ func TestTrustVisitorLinkUnknownExpiredAndOtherOrg(t *testing.T) {
 	if err := d.CreateTrustVisitorLink(ctx, orgA, "e@example.com", expired, -time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, expired, "A", "B", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustLinkInvalid) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, expired, "A", "B", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustLinkInvalid) {
 		t.Errorf("expired redeem err = %v", err)
 	}
 	if _, _, err := d.PeekTrustVisitorLink(ctx, orgA, expired); !errors.Is(err, ErrTrustLinkInvalid) {
@@ -100,14 +100,14 @@ func TestTrustVisitorLinkUnknownExpiredAndOtherOrg(t *testing.T) {
 	if err := d.CreateTrustVisitorLink(ctx, orgA, "x@example.com", link, linkTTL); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgB, link, "A", "B", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustLinkInvalid) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgB, link, "A", "B", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustLinkInvalid) {
 		t.Errorf("other org redeem err = %v", err)
 	}
 	if _, _, err := d.PeekTrustVisitorLink(ctx, orgB, link); !errors.Is(err, ErrTrustLinkInvalid) {
 		t.Errorf("other org peek err = %v", err)
 	}
 	// The failed attempt in org B must not have consumed it.
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, link, "A", "B", visitorHash(t), sessionTTL); err != nil {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, link, "A", "B", visitorHash(t), sessionTTL, ""); err != nil {
 		t.Errorf("redeem in own org after foreign attempt: %v", err)
 	}
 }
@@ -126,7 +126,7 @@ func TestTrustVisitorProfileRequiredLeavesLinkUsable(t *testing.T) {
 		t.Fatalf("peek = %q, %v, %v; want email, nil visitor", email, v, err)
 	}
 	for _, c := range [][2]string{{"", ""}, {"Ada", ""}, {"", "Co"}, {"  ", "Co"}} {
-		if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, c[0], c[1], visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustVisitorProfileRequired) {
+		if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, c[0], c[1], visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustVisitorProfileRequired) {
 			t.Errorf("redeem(%q,%q) err = %v, want ErrTrustVisitorProfileRequired", c[0], c[1], err)
 		}
 	}
@@ -135,7 +135,7 @@ func TestTrustVisitorProfileRequiredLeavesLinkUsable(t *testing.T) {
 	if n != 0 {
 		t.Errorf("profile-required left %d visitor rows, want 0", n)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Co", visitorHash(t), sessionTTL); err != nil {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Co", visitorHash(t), sessionTTL, ""); err != nil {
 		t.Errorf("redeem with profile after refusal: %v", err)
 	}
 	// Over-long profile fields are refused and leave the link usable.
@@ -145,10 +145,10 @@ func TestTrustVisitorProfileRequiredLeavesLinkUsable(t *testing.T) {
 	for i := range long {
 		long[i] = 'a'
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, string(long), "Co", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustCenterInvalid) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, string(long), "Co", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustCenterInvalid) {
 		t.Errorf("long name err = %v, want ErrTrustCenterInvalid", err)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, "Ok", "Co", visitorHash(t), sessionTTL); err != nil {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, "Ok", "Co", visitorHash(t), sessionTTL, ""); err != nil {
 		t.Errorf("redeem after long-name refusal: %v", err)
 	}
 }
@@ -173,7 +173,7 @@ func TestTrustVisitorConcurrentDoubleRedeem(t *testing.T) {
 			go func(i int) {
 				defer wg.Done()
 				<-start
-				_, errs[i] = d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Co", visitorHash(t), sessionTTL)
+				_, errs[i] = d.RedeemTrustVisitorLink(ctx, orgID, link, "Ada", "Co", visitorHash(t), sessionTTL, "")
 			}(i)
 		}
 		close(start)
@@ -208,12 +208,12 @@ func TestTrustVisitorBlockedRedeemKeepsLink(t *testing.T) {
 	orgID := trustTestOrg(t, d, "vlblock")
 
 	v, _ := signIn(t, d, orgID, "b@example.com")
-	if _, err := d.SetTrustVisitorBlocked(ctx, orgID, v.ID, true, "mgr@example.com"); err != nil {
+	if _, err := d.SetTrustVisitorBlocked(ctx, orgID, v.ID, true, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	link := visitorHash(t)
 	_ = d.CreateTrustVisitorLink(ctx, orgID, "b@example.com", link, linkTTL)
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "", "", visitorHash(t), sessionTTL); !errors.Is(err, ErrTrustVisitorBlocked) {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "", "", visitorHash(t), sessionTTL, ""); !errors.Is(err, ErrTrustVisitorBlocked) {
 		t.Fatalf("blocked redeem err = %v, want ErrTrustVisitorBlocked", err)
 	}
 	var used *time.Time
@@ -221,10 +221,10 @@ func TestTrustVisitorBlockedRedeemKeepsLink(t *testing.T) {
 		t.Errorf("link used_at = %v, %v; want nil", used, err)
 	}
 	// Unblocked, the same link works.
-	if _, err := d.SetTrustVisitorBlocked(ctx, orgID, v.ID, false, "mgr@example.com"); err != nil {
+	if _, err := d.SetTrustVisitorBlocked(ctx, orgID, v.ID, false, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "", "", visitorHash(t), sessionTTL); err != nil {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "", "", visitorHash(t), sessionTTL, ""); err != nil {
 		t.Errorf("redeem after unblock: %v", err)
 	}
 }
@@ -313,18 +313,18 @@ func TestTrustVisitorBlockRevokesAndUnblockDoesNotResurrect(t *testing.T) {
 	// a second session for the same visitor
 	link, s2 := visitorHash(t), visitorHash(t)
 	_ = d.CreateTrustVisitorLink(ctx, orgA, "blk@example.com", link, linkTTL)
-	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, link, "", "", s2, sessionTTL); err != nil {
+	if _, err := d.RedeemTrustVisitorLink(ctx, orgA, link, "", "", s2, sessionTTL, ""); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := d.SetTrustVisitorBlocked(ctx, orgB, v.ID, true, "mgr"); !errors.Is(err, ErrTrustVisitorNotFound) {
+	if _, err := d.SetTrustVisitorBlocked(ctx, orgB, v.ID, true, "mgr", ""); !errors.Is(err, ErrTrustVisitorNotFound) {
 		t.Errorf("block via other org err = %v, want ErrTrustVisitorNotFound", err)
 	}
-	if _, err := d.SetTrustVisitorBlocked(ctx, orgA, v.ID+999999, true, "mgr"); !errors.Is(err, ErrTrustVisitorNotFound) {
+	if _, err := d.SetTrustVisitorBlocked(ctx, orgA, v.ID+999999, true, "mgr", ""); !errors.Is(err, ErrTrustVisitorNotFound) {
 		t.Errorf("block unknown err = %v", err)
 	}
 
-	got, err := d.SetTrustVisitorBlocked(ctx, orgA, v.ID, true, "mgr@example.com")
+	got, err := d.SetTrustVisitorBlocked(ctx, orgA, v.ID, true, "mgr@example.com", "")
 	if err != nil || !got.Blocked || got.BlockedAt == nil || got.BlockedBy == nil || *got.BlockedBy != "mgr@example.com" {
 		t.Fatalf("block = %+v, %v", got, err)
 	}
@@ -339,7 +339,7 @@ func TestTrustVisitorBlockRevokesAndUnblockDoesNotResurrect(t *testing.T) {
 		t.Errorf("revoked rows = %d, want 2", revoked)
 	}
 
-	got, err = d.SetTrustVisitorBlocked(ctx, orgA, v.ID, false, "mgr@example.com")
+	got, err = d.SetTrustVisitorBlocked(ctx, orgA, v.ID, false, "mgr@example.com", "")
 	if err != nil || got.Blocked || got.BlockedAt != nil || got.BlockedBy != nil {
 		t.Fatalf("unblock = %+v, %v", got, err)
 	}
@@ -375,13 +375,13 @@ func TestTrustVisitorRevokeSessionsAndList(t *testing.T) {
 		t.Errorf("org B list leaks or is wrong: %+v", orgBList)
 	}
 
-	if n, err := d.RevokeTrustVisitorSessions(ctx, orgB, v1.ID); err != nil || n != 0 {
+	if n, err := d.RevokeTrustVisitorSessions(ctx, orgB, v1.ID, "mgr", ""); err != nil || n != 0 {
 		t.Errorf("revoke via other org = %d, %v; want 0", n, err)
 	}
-	if n, err := d.RevokeTrustVisitorSessions(ctx, orgA, v1.ID); err != nil || n != 1 {
+	if n, err := d.RevokeTrustVisitorSessions(ctx, orgA, v1.ID, "mgr", ""); err != nil || n != 1 {
 		t.Errorf("revoke = %d, %v; want 1", n, err)
 	}
-	if n, _ := d.RevokeTrustVisitorSessions(ctx, orgA, v1.ID); n != 0 {
+	if n, _ := d.RevokeTrustVisitorSessions(ctx, orgA, v1.ID, "mgr", ""); n != 0 {
 		t.Errorf("second revoke = %d, want 0", n)
 	}
 	if _, err := d.GetTrustVisitorSession(ctx, orgA, s1); !errors.Is(err, ErrTrustVisitorNotFound) {
@@ -411,13 +411,13 @@ func TestTrustVisitorProfileAskedOnce(t *testing.T) {
 		t.Fatalf("peek = %q, %+v, %v", email, peek, err)
 	}
 	// a later sign-in with a different name/company, or none, changes nothing
-	got, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Mallory", "Evil Inc", visitorHash(t), sessionTTL)
+	got, err := d.RedeemTrustVisitorLink(ctx, orgID, link, "Mallory", "Evil Inc", visitorHash(t), sessionTTL, "")
 	if err != nil || got.Name != "Ada Auditor" || got.Company != "Audit Co" || got.ID != v.ID {
 		t.Fatalf("second sign-in = %+v, %v", got, err)
 	}
 	link2 := visitorHash(t)
 	_ = d.CreateTrustVisitorLink(ctx, orgID, "once@example.com", link2, linkTTL)
-	if got, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, "", "", visitorHash(t), sessionTTL); err != nil || got.Name != "Ada Auditor" {
+	if got, err := d.RedeemTrustVisitorLink(ctx, orgID, link2, "", "", visitorHash(t), sessionTTL, ""); err != nil || got.Name != "Ada Auditor" {
 		t.Errorf("sign-in without profile = %+v, %v", got, err)
 	}
 

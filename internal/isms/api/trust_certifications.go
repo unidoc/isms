@@ -497,6 +497,12 @@ func (s *Server) trustPublicCertificationFile(c echo.Context, org *db.Organizati
 		}
 		return trustPublicNotFound(c)
 	}
+	if err := s.recordTrustGatedRead(c, org, cert.Item.AccessLevel, v, db.TrustAccessEntry{
+		Action: db.TrustLogDownloaded, ItemKind: "certification", ItemPublicID: cert.Item.PublicID, ItemRef: strconv.FormatInt(cert.ID, 10),
+		ItemTitle: cert.Label, FileName: cert.FileName, FileSHA256: cert.FileSHA256,
+	}); err != nil {
+		return trustPublicError(c, err)
+	}
 	if err := s.serveTrustCertFile(c, org, cert); err != nil {
 		if errors.Is(err, errTrustFileGone) {
 			log.Printf("trust center: org %d certification %d: %v", org.ID, cert.ID, err)

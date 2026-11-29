@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -158,5 +159,56 @@ func TestClientIPWiring(t *testing.T) {
 	t.Setenv("ISMS_TRUSTED_PROXIES", "nope")
 	if err := setClientIPExtractor(echo.New()); err == nil {
 		t.Error("a bad ISMS_TRUSTED_PROXIES must be a startup error")
+	}
+}
+
+// With the Cloudflare switch off, a Cf-Connecting-Ip from a trusted proxy is
+// ignored; the operator is told once, with the peer only (the header value is
+// client-controlled and must not reach the log).
+func TestClientIPCloudflareHeaderWarning(t *testing.T) {
+	var warned []string
+	old := cloudflareHeaderWarn
+	cloudflareHeaderWarn = func(peer netip.Addr) { warned = append(warned, peer.String()) }
+	t.Cleanup(func() { cloudflareHeaderWarn = old })
+
+	trusted, err := parseTrustedProxies("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(cf bool, remote string, hdr ...string) string {
+		warned = nil
+		x := clientIPExtractor(trusted, cf)
+		var got string
+		for i := 0; i < 3; i++ {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.RemoteAddr = remote
+			for j := 0; j < len(hdr); j += 2 {
+				req.Header.Add(hdr[j], hdr[j+1])
+			}
+			got = x(req)
+		}
+		return got
+	}
+
+	if got := run(false, "127.0.0.1:1000", "Cf-Connecting-Ip", "203.0.113.7", "X-Forwarded-For", "198.51.100.9"); got != "198.51.100.9" {
+		t.Errorf("client IP = %q, want 198.51.100.9", got)
+	}
+	if len(warned) != 1 || warned[0] != "127.0.0.1" {
+		t.Errorf("switch off, trusted peer, header present: warnings = %v, want exactly one for 127.0.0.1", warned)
+	}
+
+	for name, c := range map[string]struct {
+		cf     bool
+		remote string
+		hdr    []string
+	}{
+		"switch on":      {true, "127.0.0.1:1000", []string{"Cf-Connecting-Ip", "203.0.113.7"}},
+		"untrusted peer": {false, "198.51.100.4:1000", []string{"Cf-Connecting-Ip", "203.0.113.7"}},
+		"no header":      {false, "127.0.0.1:1000", []string{"X-Forwarded-For", "198.51.100.9"}},
+	} {
+		run(c.cf, c.remote, c.hdr...)
+		if len(warned) != 0 {
+			t.Errorf("%s: warnings = %v, want none", name, warned)
+		}
 	}
 }

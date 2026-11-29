@@ -2,11 +2,13 @@ package api
 
 import (
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/labstack/echo/v4"
 )
@@ -67,6 +69,15 @@ func setClientIPExtractor(e *echo.Echo) error {
 	return nil
 }
 
+// cloudflareHeaderWarn tells the operator that a trusted proxy sent
+// Cf-Connecting-Ip while ISMS_TRUST_CLOUDFLARE is off. It takes the peer only:
+// the header value is client-controlled and must not reach the log.
+var cloudflareHeaderWarn = func(peer netip.Addr) {
+	log.Printf("client IP: CF-Connecting-IP received from trusted proxy %s but ISMS_TRUST_CLOUDFLARE is not set; "+
+		"client addresses come from X-Forwarded-For or the proxy address. "+
+		"If the server is reachable only through Cloudflare (Tunnel or Authenticated Origin Pulls), set ISMS_TRUST_CLOUDFLARE=1", peer)
+}
+
 // clientIPExtractor returns the address the server can stand behind. A peer
 // that is not a trusted proxy is the client and every header is ignored. Behind
 // a trusted proxy the client is, in order: Cf-Connecting-Ip (when the
@@ -81,6 +92,7 @@ func clientIPExtractor(trusted []netip.Prefix, cloudflare bool) echo.IPExtractor
 		}
 		return false
 	}
+	var warnOnce sync.Once
 	return func(req *http.Request) string {
 		host := req.RemoteAddr
 		if h, _, err := net.SplitHostPort(host); err == nil {
@@ -97,6 +109,8 @@ func clientIPExtractor(trusted []netip.Prefix, cloudflare bool) echo.IPExtractor
 			if a, ok := parseHeaderIP(req.Header.Get("Cf-Connecting-Ip")); ok {
 				return a.String()
 			}
+		} else if req.Header.Get("Cf-Connecting-Ip") != "" {
+			warnOnce.Do(func() { cloudflareHeaderWarn(peer) })
 		}
 		if xffs := req.Header.Values("X-Forwarded-For"); len(xffs) > 0 {
 			entries := strings.Split(strings.Join(xffs, ","), ",")

@@ -69,9 +69,9 @@ const (
 
 // trustLinkLimiter is the in-memory per-IP limit on link requests. It is off
 // when ISMS_RATE_LIMIT=0, like the other limiters. The per-IP key is
-// c.RealIP(), which the server's IPExtractor takes from client-sent headers,
-// so it is spoofable when the server is exposed directly; the per-organization
-// send cap in the handler is what bounds mail volume then.
+// c.RealIP(), the connecting peer or the client a trusted proxy reports; the
+// per-organization send cap in the handler is what bounds mail volume
+// whatever the addresses are.
 type trustLinkLimiter struct {
 	store middleware.RateLimiterStore // nil = disabled
 }

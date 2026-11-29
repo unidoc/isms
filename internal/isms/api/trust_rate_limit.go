@@ -59,8 +59,8 @@ func trustRateLimiter() echo.MiddlewareFunc {
 			Burst:     burst,
 			ExpiresIn: trustRateLimitExpiry,
 		}),
-		// c.RealIP honors the server's IPExtractor (CF-Connecting-IP, X-Real-IP,
-		// X-Forwarded-For). A request with no usable IP is still limited, under
+		// c.RealIP is the connecting peer, or the client a trusted proxy reports
+		// (see client_ip.go). A request with no usable IP is still limited, under
 		// its connection address, and never refused for that reason alone.
 		IdentifierExtractor: func(c echo.Context) (string, error) {
 			if ip := c.RealIP(); ip != "" {

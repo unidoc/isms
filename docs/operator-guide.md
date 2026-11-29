@@ -193,6 +193,16 @@ isms.company.com {
 
 Caddy handles TLS automatically via Let's Encrypt.
 
+**Client IP address.** The per-IP sign-in and trust center limits and the recorded login attempts use the client's IP address. The server uses the connection address unless the request comes from a trusted proxy (`ISMS_TRUSTED_PROXIES`). For a request from a trusted proxy it takes, in order:
+
+1. `CF-Connecting-IP`, only with `ISMS_TRUST_CLOUDFLARE`;
+2. the nearest `X-Forwarded-For` entry that is not a trusted proxy, read from the right;
+3. `X-Real-IP`, only when there is no `X-Forwarded-For`.
+
+- The nginx and Caddy examples above work as they are when the proxy runs on the same host or a private network.
+- If the server is also reachable directly on a private or VPN network, set `ISMS_TRUSTED_PROXIES` to just the proxy's address (for example `127.0.0.1`). Otherwise a client on that network can still choose its address.
+- Behind Cloudflare and nginx, without `ISMS_TRUST_CLOUDFLARE` every user appears as a Cloudflare edge address, so the per-IP limits are shared. Either set `ISMS_TRUST_CLOUDFLARE=1` (only under the condition given for that variable), or add Cloudflare's published ranges to `ISMS_TRUSTED_PROXIES` together with the proxy's own address, since the value replaces the default.
+
 Set `ISMS_BASE_URL=https://isms.company.com` so the server generates correct links for emails, passkeys, and CORS.
 
 ### Custom domains
@@ -255,7 +265,9 @@ All configuration is via environment variables. See `contrib/unidoc.env` for the
 | `ISMS_CORS_ORIGIN` | Override CORS allowed origins (comma-separated). Defaults to `ISMS_BASE_URL`. Falls back to `http://localhost:*` if neither is set. |
 | `ISMS_DOMAIN` | Base domain for subdomain-based org resolution (e.g. `isms.sh` makes `acme.isms.sh` resolve to the `acme` org). Only needed for multi-tenant SaaS deployment. |
 | `ISMS_RATE_LIMIT` | Auth rate limiting. Unset: failed logins are capped at 5 per email and 20 per IP address in a 15-minute window. A positive number replaces the per-IP cap. `0` disables both limits, the trust center limit and the trust center sign-in link limit below; for testing only. See [Rate limiting in development/testing](#rate-limiting-in-developmenttesting). |
-| `ISMS_TRUST_RATE_LIMIT` | Requests per minute per IP address on the public trust center API (`/api/v1/trust/...`, no sign-in). Default 120, with a short burst allowance for loading a page. A positive number replaces it; unset or invalid keeps the default. `ISMS_RATE_LIMIT=0` turns it off. Over the limit a request gets `429` with a `Retry-After` header. The limit is in memory per server process; the address comes from `CF-Connecting-IP`, `X-Real-IP` or `X-Forwarded-For`, so run the server behind a proxy that sets them. |
+| `ISMS_TRUST_RATE_LIMIT` | Requests per minute per IP address on the public trust center API (`/api/v1/trust/...`, no sign-in). Default 120, with a short burst allowance for loading a page. A positive number replaces it; unset or invalid keeps the default. `ISMS_RATE_LIMIT=0` turns it off. Over the limit a request gets `429` with a `Retry-After` header. The limit is in memory per server process; the address is the client IP described under Reverse proxy. |
+| `ISMS_TRUSTED_PROXIES` | Comma-separated IP addresses and CIDR ranges of the reverse proxies whose forwarding headers are believed (see Client IP address under Reverse proxy). Unset: loopback, private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`) and link-local addresses. A value replaces that default. An invalid entry stops the server at startup. A request from any other address is identified by its connection address and its headers are ignored. |
+| `ISMS_TRUST_CLOUDFLARE` | `1` or `true` believes `CF-Connecting-IP` from a trusted proxy. Set it only when the server can be reached only through Cloudflare (Cloudflare Tunnel, or a firewall that admits only Cloudflare's ranges). Otherwise a client that reaches the origin directly could choose its address. |
 | `ISMS_TRUST_SIGNIN_ORG_HOURLY` | Most trust center sign-in emails one organization can send per hour. A backstop against abuse, far above real use. Default 500; a positive number replaces it, unset or invalid keeps the default. When it is reached, further requests still get the normal answer but no email is sent, and managers see a "sign-in emails are paused" warning on the trust center screen with the time they resume. See [Trust center visitor sign-in](#trust-center-visitor-sign-in). |
 | `ISMS_JWT_LIFETIME` | JWT session duration. Default: `24h`. Go duration format (e.g. `720h` for 30 days). |
 
@@ -682,6 +694,10 @@ On a server that ran west of UTC (a host `TZ` such as `America/New_York`), a dat
 
 Organizations whose PostgreSQL `TimeZone` was not UTC will also see overdue boundaries move: items now become overdue at 00:00 UTC after the due day instead of at midnight in the database's zone.
 
+### Upgrading: client IP behind proxies
+
+Forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) are now believed only from trusted proxies. The default covers a proxy on the same host or a private network. Cloudflare deployments set `ISMS_TRUST_CLOUDFLARE=1` or list Cloudflare's ranges in `ISMS_TRUSTED_PROXIES`. A proxy on a public address must be listed in `ISMS_TRUSTED_PROXIES`, or every user appears as the proxy's address and shares its per-IP limits. Login attempts and other addresses recorded before the upgrade are kept as they were and may hold client-chosen values.
+
 ## Monitoring
 
 ### Health endpoint
@@ -914,7 +930,7 @@ Trust center visitor sign-in has limits of its own, because anyone on the intern
 - **Per email address:** at most 3 links per address per 15 minutes within one organization, and at most 10 per address per hour across all organizations, so one inbox cannot be flooded. Over either limit the request is answered as usual but no email is sent.
 - **Per organization:** at most `ISMS_TRUST_SIGNIN_ORG_HOURLY` emails per hour (default 500), a backstop. When it is reached, no more are sent until a slot frees up, and managers see a "sign-in emails are paused" warning with the time they resume.
 
-The address and organization limits are counted in the database, so they hold across server processes and restarts. The per-IP limit is in memory per server process, and the address comes from `CF-Connecting-IP`, `X-Real-IP` or `X-Forwarded-For`, as for `ISMS_TRUST_RATE_LIMIT`: run the server behind a proxy that sets them, or a client can spoof them. The per-address and per-organization limits do not depend on the IP address.
+The address and organization limits are counted in the database, so they hold across server processes and restarts. The per-IP limit is in memory per server process, and the address is the client IP described under Reverse proxy, as for `ISMS_TRUST_RATE_LIMIT`. The per-address and per-organization limits do not depend on the IP address.
 
 ### CF Access warning: "ISMS_CF_AUDIENCE not set"
 

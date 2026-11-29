@@ -495,6 +495,8 @@
     "trust_visitor_profile_required": "geben Sie Ihren Namen und Ihr Unternehmen ein, um fortzufahren",
     "trust_overview_not_public": "dieses Dokument ist als „Mit Anmeldung“ oder „Eingeschränkt“ veröffentlicht und kann daher nicht das öffentliche Übersichtsdokument sein",
     "trust_nda_outdated": "das NDA hat sich geändert, seit Sie es geöffnet haben. Lesen Sie die aktuelle Version und stimmen Sie erneut zu",
+    "trust_request_limit": "Sie haben bereits {count} offene Zugriffsanfragen. Warten Sie auf eine Entscheidung, bevor Sie weitere stellen",
+    "trust_request_item_not_requestable": "eines der Elemente kann nicht angefragt werden",
     "ai_disabled": "KI-Funktionen sind für diese Organisation deaktiviert",
     "unsupported_locale": "nicht unterstützte Sprache",
     "internal_error": "interner Serverfehler (Anfrage-ID {ref})",

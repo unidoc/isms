@@ -130,6 +130,11 @@ type trustVisitorBody struct {
 	Company string `json:"company"`
 	// ContentHash is the NDA version being accepted (POST /nda/accept).
 	ContentHash string `json:"content_hash"`
+	// Reason, Message and Items are an access request (POST /requests); Items
+	// are public item ids.
+	Reason  string   `json:"reason"`
+	Message string   `json:"message"`
+	Items   []string `json:"items"`
 }
 
 // trustVisitorJSON reports whether the request declares a JSON body. It is the
@@ -141,9 +146,9 @@ func trustVisitorJSON(c echo.Context) bool {
 
 // trustVisitorDecode reads the optional JSON body. An empty body is an empty
 // struct (sign-out has none); malformed JSON is an error.
-func trustVisitorDecode(c echo.Context) (trustVisitorBody, error) {
+func trustVisitorDecode(c echo.Context, limit int64) (trustVisitorBody, error) {
 	var b trustVisitorBody
-	raw, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, trustVisitorBodyLimit))
+	raw, err := io.ReadAll(http.MaxBytesReader(c.Response(), c.Request().Body, limit))
 	if err != nil {
 		return b, err
 	}
@@ -244,20 +249,33 @@ type trustVisitorInfo struct {
 	Company string `json:"company"`
 }
 
-// trustVisitorSession is the response of the visitor routes.
+// trustVisitorSession is the response of the visitor routes. Request is set
+// only by a sign-in whose link carried an access request.
 type trustVisitorSession struct {
-	Visitor *trustVisitorInfo `json:"visitor"`
-	NDA     *trustVisitorNDA  `json:"nda"`
+	Visitor *trustVisitorInfo    `json:"visitor"`
+	NDA     *trustVisitorNDA     `json:"nda"`
+	Request *trustRequestOutcome `json:"request,omitempty"`
+}
+
+// trustRequestOutcome is what signing in did with the request sent with the
+// link: created, merged, already_granted, limit or not_requestable.
+type trustRequestOutcome struct {
+	Status  string            `json:"status"`
+	Request *trustRequestJSON `json:"request,omitempty"`
 }
 
 // trustVisitorResponse answers with the visitor and their NDA status; both are
 // null when nobody is signed in.
 func trustVisitorResponse(c echo.Context, v *db.TrustVisitor, nda *trustVisitorNDA) error {
+	return trustVisitorResponseWith(c, v, nda, nil)
+}
+
+func trustVisitorResponseWith(c echo.Context, v *db.TrustVisitor, nda *trustVisitorNDA, out *trustRequestOutcome) error {
 	var info *trustVisitorInfo
 	if v != nil {
 		info = &trustVisitorInfo{Email: v.Email, Name: v.Name, Company: v.Company}
 	}
-	return c.JSON(http.StatusOK, trustVisitorSession{Visitor: info, NDA: nda})
+	return c.JSON(http.StatusOK, trustVisitorSession{Visitor: info, NDA: nda, Request: out})
 }
 
 // trustVisitorWithNDA answers like trustVisitorResponse for a signed-in visitor,
@@ -266,9 +284,15 @@ func trustVisitorResponse(c echo.Context, v *db.TrustVisitor, nda *trustVisitorN
 // the NDA status is logged and answered as "unavailable" (200), not as a 500;
 // gated reads fail closed on their own.
 func (s *Server) trustVisitorWithNDA(c echo.Context, org *db.Organization, settings *db.TrustCenterSettings, v *db.TrustVisitor) error {
+	return s.trustVisitorWithNDAOutcome(c, org, settings, v, nil)
+}
+
+// trustVisitorWithNDAOutcome is trustVisitorWithNDA carrying the outcome of the
+// access request the sign-in link came with, when it had one.
+func (s *Server) trustVisitorWithNDAOutcome(c echo.Context, org *db.Organization, settings *db.TrustCenterSettings, v *db.TrustVisitor, out *trustRequestOutcome) error {
 	nda, err := s.newTrustViewer(c, org, settings, v).info()
 	nda = trustNDAOrUnavailable(nda, &trustVisitorNDA{Status: trustNDAUnavailable}, err, fmt.Sprintf("org %d visitor %d", org.ID, v.ID))
-	return trustVisitorResponse(c, v, nda)
+	return trustVisitorResponseWith(c, v, nda, out)
 }
 
 // trustPublicVisitor answers GET /api/v1/trust/:slug/visitor.
@@ -289,7 +313,11 @@ func (s *Server) trustVisitorPost(c echo.Context, org *db.Organization, settings
 	if !trustVisitorJSON(c) {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeInvalidRequest))
 	}
-	body, err := trustVisitorDecode(c)
+	limit := int64(trustVisitorBodyLimit)
+	if route == "requests" {
+		limit = trustRequestBodyLimit
+	}
+	body, err := trustVisitorDecode(c, limit)
 	if err != nil {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeInvalidRequest))
 	}
@@ -302,16 +330,27 @@ func (s *Server) trustVisitorPost(c echo.Context, org *db.Organization, settings
 		return s.trustVisitorSession(c, org, settings, body)
 	case "nda/accept":
 		return s.trustNDAAccept(c, org, settings, body)
+	case "requests":
+		return s.trustRequestPost(c, org, settings, body)
 	}
 	return s.trustVisitorSignOut(c, org)
 }
 
 // trustVisitorLink answers POST /visitor/link.
 func (s *Server) trustVisitorLink(c echo.Context, org *db.Organization, settings *db.TrustCenterSettings, body trustVisitorBody) error {
+	return s.trustSendLink(c, org, settings, body.Email, nil)
+}
+
+// trustSendLink is the whole of a link request: the sign-in link and its mail
+// for the address, with the draft of an access request when there is one (it is
+// stored with the link, in one transaction, only when the link is created).
+// No mail configured is a 503, a bad address a 400 and a blocked domain a 400;
+// every other refusal (a blocked visitor, a cap) is the same 202 with no mail.
+func (s *Server) trustSendLink(c echo.Context, org *db.Organization, settings *db.TrustCenterSettings, rawEmail string, draft *db.TrustAccessDraft) error {
 	if s.mailer == nil {
 		return trustVisitorReply(c, apiError(http.StatusServiceUnavailable, CodeTrustSignInUnavailable))
 	}
-	email, ok := parseVisitorEmail(body.Email)
+	email, ok := parseVisitorEmail(rawEmail)
 	if !ok {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeInvalidRequest))
 	}
@@ -333,11 +372,11 @@ func (s *Server) trustVisitorLink(c echo.Context, org *db.Organization, settings
 	// Count and insert in one database transaction, so parallel requests cannot
 	// all pass the caps before any of them inserts.
 	raw, hash := newHashedToken()
-	created, reason, err := s.db.CreateTrustVisitorLinkCapped(ctx, org.ID, email, hash, trustLinkTTL, db.TrustLinkCaps{
+	created, reason, err := s.db.CreateTrustVisitorLinkCappedWithDraft(ctx, org.ID, email, hash, trustLinkTTL, db.TrustLinkCaps{
 		PerEmail: trustLinkPerEmail, EmailWindow: trustLinkTTL,
 		PerOrg: trustSignInOrgHourly(), OrgWindow: time.Hour,
 		PerAddress: trustLinkPerAddress, AddressWindow: time.Hour,
-	})
+	}, draft)
 	if err != nil {
 		return trustPublicError(c, err)
 	}
@@ -409,9 +448,18 @@ func (s *Server) trustVisitorInspect(c echo.Context, org *db.Organization, setti
 	if settings.DomainBlocked(email) {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeTrustEmailDomainBlocked, Value(email[strings.LastIndex(email, "@")+1:])))
 	}
+	needsProfile := v == nil || v.Name == ""
+	if needsProfile {
+		// A link sent with an access request carries the profile from its form.
+		draft, err := s.db.PeekTrustVisitorLinkDraft(c.Request().Context(), org.ID, hashToken(body.Token))
+		if err != nil {
+			return trustPublicError(c, err)
+		}
+		needsProfile = draft == nil
+	}
 	return c.JSON(http.StatusOK, map[string]any{
 		"email":         email,
-		"needs_profile": v == nil || v.Name == "",
+		"needs_profile": needsProfile,
 	})
 }
 
@@ -424,9 +472,21 @@ func (s *Server) trustVisitorSession(c echo.Context, org *db.Organization, setti
 	if email, _, err := s.db.PeekTrustVisitorLink(c.Request().Context(), org.ID, hashToken(body.Token)); err == nil && settings.DomainBlocked(email) {
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeTrustEmailDomainBlocked, Value(email[strings.LastIndex(email, "@")+1:])))
 	}
+	// A link sent with an access request: work out which of its items can still
+	// be served before the link is consumed, so a failure here costs nothing.
+	var servable map[string]string
+	draft, err := s.db.PeekTrustVisitorLinkDraft(c.Request().Context(), org.ID, hashToken(body.Token))
+	if err != nil {
+		return trustPublicError(c, err)
+	}
+	if draft != nil {
+		if servable, err = s.trustRequestableItems(c, org); err != nil {
+			return trustPublicError(c, err)
+		}
+	}
 	raw, hash := newHashedToken()
-	v, err := s.db.RedeemTrustVisitorLink(c.Request().Context(), org.ID, hashToken(body.Token),
-		body.Name, body.Company, hash, trustSessionTTL, c.RealIP())
+	v, outcome, err := s.db.RedeemTrustVisitorLinkWithDraft(c.Request().Context(), org.ID, hashToken(body.Token),
+		body.Name, body.Company, hash, trustSessionTTL, c.RealIP(), servable)
 	switch {
 	case errors.Is(err, db.ErrTrustLinkInvalid):
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeTrustLinkInvalid))
@@ -440,7 +500,15 @@ func (s *Server) trustVisitorSession(c echo.Context, org *db.Organization, setti
 		return trustPublicError(c, err)
 	}
 	s.setTrustVisitorCookie(c, org, raw, int(trustSessionTTL/time.Second))
-	return s.trustVisitorWithNDA(c, org, settings, v)
+	var out *trustRequestOutcome
+	if outcome != nil {
+		out = &trustRequestOutcome{Status: outcome.Status}
+		if outcome.Request != nil {
+			rv := trustRequestView(outcome.Request)
+			out.Request = &rv
+		}
+	}
+	return s.trustVisitorWithNDAOutcome(c, org, settings, v, out)
 }
 
 // trustVisitorSignOut answers POST /visitor/sign-out.

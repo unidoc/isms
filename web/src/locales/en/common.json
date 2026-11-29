@@ -502,6 +502,8 @@
     "trust_visitor_profile_required": "enter your name and company to continue",
     "trust_overview_not_public": "this document is published as gated or restricted, so it cannot be the public overview",
     "trust_nda_outdated": "the NDA has changed since you opened it — read the current version and accept it again",
+    "trust_request_limit": "you already have {count} open access requests — wait for a decision before asking for more",
+    "trust_request_item_not_requestable": "one of the items cannot be requested",
     "ai_disabled": "AI features are disabled for this organization",
     "unsupported_locale": "unsupported locale",
     "internal_error": "internal server error (request id {ref})",

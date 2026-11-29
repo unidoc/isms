@@ -495,6 +495,8 @@
     "trust_visitor_profile_required": "informe seu nome e sua empresa para continuar",
     "trust_overview_not_public": "este documento está publicado como «Com login» ou «Restrito», portanto não pode ser o documento de visão geral público",
     "trust_nda_outdated": "o NDA mudou desde que você o abriu: leia a versão atual e aceite novamente",
+    "trust_request_limit": "você já tem {count} solicitações de acesso em aberto: aguarde uma decisão antes de pedir mais",
+    "trust_request_item_not_requestable": "um dos itens não pode ser solicitado",
     "ai_disabled": "os recursos de IA estão desativados para esta organização",
     "unsupported_locale": "idioma não suportado",
     "internal_error": "erro interno do servidor (ID da solicitação {ref})",

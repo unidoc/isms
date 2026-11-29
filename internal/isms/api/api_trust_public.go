@@ -153,7 +153,8 @@ func trustPublicError(c echo.Context, err error) error {
 
 // handleTrustPublic serves everything under /api/v1/trust. It is registered
 // for every method so that the only answers are the GET endpoints, the visitor
-// sign-in POST endpoints (#524) and the one 404.
+// sign-in POST endpoints (#524), the NDA acceptance (#525), the access request
+// endpoints (#527) and the one 404.
 func (s *Server) handleTrustPublic(c echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 
@@ -164,15 +165,16 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 	}
 	parts := strings.Split(strings.TrimPrefix(req.URL.Path, trustPublicPrefix+"/"), "/")
 	slug := parts[0]
-	var items, visitorGet, ndaGet bool
+	var items, visitorGet, ndaGet, requestsGet bool
 	var docID, certID, postRoute string
 	switch {
 	case slug == "":
 		return trustPublicNotFound(c)
 	case isPost:
-		// POST is answered for the four visitor routes and the NDA acceptance only.
+		// POST is answered for the four visitor routes, the NDA acceptance and the
+		// access request only.
 		switch r := strings.Join(parts[1:], "/"); r {
-		case "visitor/link", "visitor/link/inspect", "visitor/session", "visitor/sign-out", "nda/accept":
+		case "visitor/link", "visitor/link/inspect", "visitor/session", "visitor/sign-out", "nda/accept", "requests":
 			postRoute = r
 		default:
 			return trustPublicNotFound(c)
@@ -190,6 +192,8 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 		visitorGet = true
 	case len(parts) == 2 && parts[1] == "nda":
 		ndaGet = true
+	case len(parts) == 2 && parts[1] == "requests":
+		requestsGet = true
 	case len(parts) == 3 && parts[1] == "documents" && parts[2] != "":
 		docID = parts[2]
 	case len(parts) == 4 && parts[1] == "certifications" && parts[2] != "" && parts[3] == "file":
@@ -228,6 +232,8 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 		return s.trustPublicVisitor(c, org, settings)
 	case ndaGet:
 		return s.trustPublicNDAGet(c, org, settings)
+	case requestsGet:
+		return s.trustPublicRequests(c, org)
 	case certID == "" && docID == "" && !items:
 		return s.trustPublicOverview(c, org, settings)
 	}

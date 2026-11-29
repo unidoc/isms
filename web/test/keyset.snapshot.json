@@ -1018,6 +1018,8 @@
   "common.error.trust_no_approved_version",
   "common.error.trust_order_stale",
   "common.error.trust_overview_not_public",
+  "common.error.trust_request_item_not_requestable",
+  "common.error.trust_request_limit",
   "common.error.trust_sign_in_unavailable",
   "common.error.trust_subprocessor_already_published",
   "common.error.trust_subprocessor_ineligible",

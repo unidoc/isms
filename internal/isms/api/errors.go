@@ -169,6 +169,11 @@ const (
 	// CodeTrustNDAOutdated: the visitor accepted an NDA version that is no longer
 	// the current one; the response carries the current one (#525).
 	CodeTrustNDAOutdated = "trust_nda_outdated"
+	// Access requests (#527): the visitor has the most open requests allowed
+	// (params.count); an item is not a restricted item that can be requested, which
+	// covers an unknown, hidden, unservable and not restricted one alike.
+	CodeTrustRequestLimit              = "trust_request_limit"
+	CodeTrustRequestItemNotRequestable = "trust_request_item_not_requestable"
 	// Subprocessors (#522): the supplier is terminated or has no data access
 	// (params.value says which); it is already on the list.
 	CodeTrustSubprocessorIneligible       = "trust_subprocessor_ineligible"
@@ -277,6 +282,9 @@ var errorMessages = map[string]string{
 	CodeTrustVisitorProfileRequired: "enter your name and company to continue",
 	CodeTrustOverviewNotPublic:      "this document is published as gated or restricted, so it cannot be the public overview",
 	CodeTrustNDAOutdated:            "the NDA has changed since you opened it — read the current version and accept it again",
+
+	CodeTrustRequestLimit:              "you already have {count} open access requests — wait for a decision before asking for more",
+	CodeTrustRequestItemNotRequestable: "one of the items cannot be requested",
 
 	CodeTrustSubprocessorIneligible:       "this supplier cannot be published as a subprocessor ({value})",
 	CodeTrustSubprocessorAlreadyPublished: "this supplier is already published as a subprocessor",

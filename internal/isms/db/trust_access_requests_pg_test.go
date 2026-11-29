@@ -705,3 +705,126 @@ func TestTrustRequestTablesFollowTheOrganization(t *testing.T) {
 		}
 	}
 }
+
+func (f *reqFx) draft(items ...string) *TrustAccessDraft {
+	return &TrustAccessDraft{Name: "Neo", Company: "Newbie Co", Reason: TrustReasonAuditor, Message: "hi", ItemPublicIDs: items}
+}
+
+func (f *reqFx) drafts(email string) int {
+	return f.count(`SELECT count(*) FROM trust_access_request_drafts WHERE organization_id = $1 AND email = $2`, f.org, email)
+}
+
+// A draft lives exactly as long as its link: a refused link stores none, an
+// invalid draft stores no link, the link prune and an erasure (which deletes
+// links by address) take it along.
+func TestTrustRequestDraftFollowsItsLink(t *testing.T) {
+	f := newReqFx(t, "rq-draft", 1)
+	pid := f.items[0].PublicID
+	caps := TrustLinkCaps{PerEmail: 1, EmailWindow: time.Hour}
+
+	h1 := visitorHash(t)
+	created, _, err := f.d.CreateTrustVisitorLinkCappedWithDraft(f.ctx, f.org, "Draft@Example.test", h1, linkTTL, caps, f.draft(pid, strings.ToUpper(pid)))
+	if err != nil || !created {
+		t.Fatalf("create = %v %v", created, err)
+	}
+	if f.drafts("draft@example.test") != 1 {
+		t.Fatal("no draft stored with the link")
+	}
+	dr, err := f.d.PeekTrustVisitorLinkDraft(f.ctx, f.org, h1)
+	if err != nil || dr == nil || dr.Name != "Neo" || len(dr.ItemPublicIDs) != 1 || dr.ItemPublicIDs[0] != pid {
+		t.Fatalf("peek = %+v %v", dr, err)
+	}
+	if dr, _ := f.d.PeekTrustVisitorLinkDraft(f.ctx, f.org, visitorHash(t)); dr != nil {
+		t.Error("peek of an unknown link returned a draft")
+	}
+
+	// A cap refuses the second link: no draft.
+	created, reason, err := f.d.CreateTrustVisitorLinkCappedWithDraft(f.ctx, f.org, "draft@example.test", visitorHash(t), linkTTL, caps, f.draft(pid))
+	if err != nil || created || reason != TrustLinkCapEmail {
+		t.Fatalf("capped = %v %q %v", created, reason, err)
+	}
+	if f.drafts("draft@example.test") != 1 {
+		t.Error("a refused link stored a draft")
+	}
+	// An invalid draft stores neither.
+	for name, bad := range map[string]*TrustAccessDraft{
+		"reason":       {Name: "N", Company: "C", Reason: "friend", ItemPublicIDs: []string{pid}},
+		"no name":      {Company: "C", Reason: TrustReasonOther, ItemPublicIDs: []string{pid}},
+		"no items":     {Name: "N", Company: "C", Reason: TrustReasonOther},
+		"21 items":     {Name: "N", Company: "C", Reason: TrustReasonOther, ItemPublicIDs: manyUUIDs(21)},
+		"not a uuid":   {Name: "N", Company: "C", Reason: TrustReasonOther, ItemPublicIDs: []string{"x"}},
+		"long message": {Name: "N", Company: "C", Reason: TrustReasonOther, Message: strings.Repeat("m", 2001), ItemPublicIDs: []string{pid}},
+	} {
+		h := visitorHash(t)
+		if _, _, err := f.d.CreateTrustVisitorLinkCappedWithDraft(f.ctx, f.org, "bad@example.test", h, linkTTL, TrustLinkCaps{}, bad); !errors.Is(err, ErrTrustCenterInvalid) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if f.count(`SELECT count(*) FROM trust_visitor_links WHERE organization_id = $1 AND email = 'bad@example.test'`, f.org) != 0 {
+		t.Error("an invalid draft left a link")
+	}
+	// A draft cannot reference a link twice.
+	if _, err := f.d.pool.Exec(f.ctx, `INSERT INTO trust_access_request_drafts (organization_id, link_id, email, reason, item_public_ids)
+		SELECT organization_id, id, email, 'other', ARRAY[gen_random_uuid()] FROM trust_visitor_links WHERE token_hash = $1`, h1); err == nil {
+		t.Error("two drafts for one link")
+	}
+
+	// The prune removes a used or expired link past the cap window, and its draft.
+	if _, err := f.d.pool.Exec(f.ctx, `UPDATE trust_visitor_links SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour' WHERE token_hash = $1`, h1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.PruneTrustVisitorData(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.drafts("draft@example.test") != 0 {
+		t.Error("the link prune left its draft")
+	}
+
+	// Erasure deletes the visitor's links by address; their drafts go too.
+	v, _ := signIn(t, f.d, f.org, "draft-erase@example.test")
+	if created, _, err := f.d.CreateTrustVisitorLinkCappedWithDraft(f.ctx, f.org, "draft-erase@example.test", visitorHash(t), linkTTL, TrustLinkCaps{}, f.draft(pid)); err != nil || !created {
+		t.Fatalf("create = %v %v", created, err)
+	}
+	if f.drafts("draft-erase@example.test") != 1 {
+		t.Fatal("no draft")
+	}
+	if err := f.d.EraseTrustVisitor(f.ctx, f.org, v.ID, "mgr@example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if f.drafts("draft-erase@example.test") != 0 {
+		t.Error("an erasure left the draft of the visitor's link")
+	}
+}
+
+func manyUUIDs(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+	}
+	return out
+}
+
+// A redeem that is refused (blocked visitor) rolls the draft back with the link.
+func TestTrustRequestDraftSurvivesARefusedRedeem(t *testing.T) {
+	f := newReqFx(t, "rq-draft2", 1)
+	if _, err := f.d.SetTrustVisitorBlocked(f.ctx, f.org, f.v.ID, true, "mgr@example.test", ""); err != nil {
+		t.Fatal(err)
+	}
+	h := visitorHash(t)
+	if created, _, err := f.d.CreateTrustVisitorLinkCappedWithDraft(f.ctx, f.org, f.v.Email, h, linkTTL, TrustLinkCaps{}, f.draft(f.items[0].PublicID)); err != nil || !created {
+		t.Fatal(created, err)
+	}
+	servable := map[string]string{f.items[0].PublicID: "Policy 1"}
+	if _, _, err := f.d.RedeemTrustVisitorLinkWithDraft(f.ctx, f.org, h, "", "", visitorHash(t), sessionTTL, "10.0.0.1", servable); !errors.Is(err, ErrTrustVisitorBlocked) {
+		t.Fatalf("redeem = %v", err)
+	}
+	if f.drafts(f.v.Email) != 1 {
+		t.Error("a refused redeem removed the draft")
+	}
+	if dr, _ := f.d.PeekTrustVisitorLinkDraft(f.ctx, f.org, h); dr == nil {
+		t.Error("the link was consumed by a refused redeem")
+	}
+	if n := f.count(`SELECT count(*) FROM trust_access_requests WHERE organization_id = $1`, f.org); n != 0 {
+		t.Errorf("requests = %d", n)
+	}
+}

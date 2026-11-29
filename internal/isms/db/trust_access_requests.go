@@ -800,3 +800,114 @@ func (d *DB) ListTrustAccessRequests(ctx context.Context, orgID int, f TrustAcce
 func (d *DB) ListVisitorTrustAccessRequests(ctx context.Context, orgID int, visitorID int64) ([]TrustAccessRequest, error) {
 	return d.ListTrustAccessRequests(ctx, orgID, TrustAccessRequestFilter{VisitorID: visitorID})
 }
+
+// TrustAccessDraft is an access request made before the visitor's address was
+// verified. It is stored with the sign-in link it was sent with and becomes a
+// request only when that link is redeemed (RedeemTrustVisitorLinkWithDraft).
+// Name and company are the profile the visitor gave in the same form.
+type TrustAccessDraft struct {
+	Name, Company string
+	Reason        string
+	Message       string
+	ItemPublicIDs []string
+}
+
+// normalize checks and cleans a draft. Item ids are lower-cased and de-duplicated.
+func (dr *TrustAccessDraft) normalize() error {
+	reason, message, err := validateTrustRequest(dr.Reason, dr.Message, make([]TrustRequestItemInput, len(dr.ItemPublicIDs)))
+	if err != nil {
+		return err
+	}
+	dr.Reason, dr.Message = reason, message
+	dr.Name, dr.Company = strings.TrimSpace(strings.ToValidUTF8(dr.Name, "")), strings.TrimSpace(strings.ToValidUTF8(dr.Company, ""))
+	if dr.Name == "" || dr.Company == "" || utf8.RuneCountInString(dr.Name) > 200 || utf8.RuneCountInString(dr.Company) > 200 {
+		return trustInvalid("name and company are required, at most 200 characters each")
+	}
+	seen := map[string]bool{}
+	var ids []string
+	for _, id := range dr.ItemPublicIDs {
+		id = strings.ToLower(strings.TrimSpace(id))
+		if !trustUUID.MatchString(id) {
+			return trustInvalid("item id %q", id)
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	dr.ItemPublicIDs = ids
+	return nil
+}
+
+// What converting a draft did, besides the results of CreateTrustAccessRequest.
+const (
+	// TrustRequestLimit: the visitor already had TrustRequestOpenLimit open requests.
+	TrustRequestLimit = "limit"
+	// TrustRequestNotRequestable: none of the draft's items could still be requested.
+	TrustRequestNotRequestable = "not_requestable"
+)
+
+// TrustDraftOutcome is what redeeming a link with a draft did: Status is
+// created (Request is set), merged, already_granted, limit or not_requestable.
+type TrustDraftOutcome struct {
+	Status  string
+	Request *TrustAccessRequest
+}
+
+// convertTrustDraftLocked turns the draft of linkID into a request for the
+// visitor and deletes it, inside the redeem transaction. The caller holds the
+// visitor row FOR UPDATE. Items outside servable, or no longer published,
+// visible and restricted, are dropped; none left is not_requestable.
+func convertTrustDraftLocked(ctx context.Context, tx pgx.Tx, orgID int, visitorID, linkID int64, dr *TrustAccessDraft, servable map[string]string, ip string) (*TrustDraftOutcome, error) {
+	var ids []string
+	for _, id := range dr.ItemPublicIDs {
+		if _, ok := servable[id]; ok {
+			ids = append(ids, id)
+		}
+	}
+	live := map[string]bool{}
+	if len(ids) > 0 {
+		rows, err := tx.Query(ctx, `
+			SELECT public_id::text FROM trust_center_items
+			WHERE organization_id = $1 AND public_id = ANY($2::uuid[]) AND access_level = 'restricted'
+			  AND hidden_at IS NULL AND kind IN ('document', 'certification')`, orgID, ids)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			live[id] = true
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	var items []TrustRequestItemInput
+	for _, id := range ids {
+		if live[id] {
+			items = append(items, TrustRequestItemInput{PublicID: id, Title: servable[id]})
+		}
+	}
+	out := &TrustDraftOutcome{Status: TrustRequestNotRequestable}
+	if len(items) > 0 {
+		res, err := createTrustAccessRequestLocked(ctx, tx, orgID, visitorID, dr.Reason, dr.Message, items, ip)
+		switch {
+		case errors.Is(err, ErrTrustRequestLimit):
+			out.Status = TrustRequestLimit
+		case errors.Is(err, ErrTrustRequestItemNotRequestable):
+		case err != nil:
+			return nil, err
+		default:
+			out.Status, out.Request = res.Status, res.Request
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM trust_access_request_drafts WHERE organization_id = $1 AND link_id = $2`, orgID, linkID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

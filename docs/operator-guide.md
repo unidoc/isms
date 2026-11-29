@@ -205,7 +205,7 @@ If none applies, the address is the proxy's own connection address.
 - The nginx and Caddy examples above work as they are when the proxy runs on the same host or a private network.
 - The proxy must set or append `X-Forwarded-For`, as the nginx example does with `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. A proxy that only sets `X-Real-IP` and passes the client's own `X-Forwarded-For` through lets the client choose its address.
 - If the server is also reachable directly on a private or VPN network, set `ISMS_TRUSTED_PROXIES` to just the proxy's address (for example `127.0.0.1`). Otherwise a client on that network can still choose its address.
-- In a container, requests from a proxy on the host arrive from the Docker bridge gateway (for example `172.17.0.1`), not from `127.0.0.1`. Use the gateway address there.
+- In a container, requests from a proxy on the host usually arrive from the Docker network's gateway address (for example `172.17.0.1` on the default bridge), not from `127.0.0.1`. Use the gateway address there.
 - Behind Cloudflare and nginx, without `ISMS_TRUST_CLOUDFLARE` every user appears as a Cloudflare edge address, so the per-IP limits are shared. Either set `ISMS_TRUST_CLOUDFLARE=1` (only under the condition given for that variable), or add Cloudflare's published ranges to `ISMS_TRUSTED_PROXIES` together with the proxy's own address, since the value replaces the default.
 
 Set `ISMS_BASE_URL=https://isms.company.com` so the server generates correct links for emails, passkeys, and CORS.
@@ -701,7 +701,7 @@ Organizations whose PostgreSQL `TimeZone` was not UTC will also see overdue boun
 
 ### Upgrading: client IP behind proxies
 
-Forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) are now believed only from trusted proxies. The default covers a proxy on the same host or a private network. Cloudflare deployments set `ISMS_TRUST_CLOUDFLARE=1` or list Cloudflare's ranges in `ISMS_TRUSTED_PROXIES`. A proxy on a public address must be listed in `ISMS_TRUSTED_PROXIES`, or every user appears as the proxy's address and shares its per-IP limits. Login attempts and other addresses recorded before the upgrade are kept as they were and may hold client-chosen values.
+Forwarding headers (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) are now believed only from trusted proxies. The default covers a proxy on the same host or a private network. Cloudflare deployments set `ISMS_TRUST_CLOUDFLARE=1` or list Cloudflare's ranges in `ISMS_TRUSTED_PROXIES`. A proxy on a public address must be listed in `ISMS_TRUSTED_PROXIES`, or every user appears as the proxy's address and shares its per-IP limits. List them together with the proxy's own address (for example `127.0.0.1`), because the value replaces the default. Login attempts and other addresses recorded before the upgrade are kept as they were and may hold client-chosen values.
 
 ## Monitoring
 

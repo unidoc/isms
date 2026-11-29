@@ -432,6 +432,11 @@ var contractTable = []contractEntry{
 		shapes: []contractShape{shape(tReq(trustAccessPageJSON{}), "trust_access_log.go handleListTrustAccessLog: c.JSON(200, trustAccessPageJSON)")},
 	},
 	{
+		component: "TrustAccessLogItem",
+		//   trust_access_log.go handleListTrustAccessItems: c.JSON(200, items), items is []db.TrustAccessItem (never nil)
+		shapes: []contractShape{shape(tReq(db.TrustAccessItem{}), "trust_access_log.go handleListTrustAccessItems: element of the array, db.TrustAccessItem")},
+	},
+	{
 		component: "TrustAccessLogEntry",
 		//   trust_access_log.go handleListTrustAccessLog: element of page.entries, trustAccessEntryJSON
 		shapes: []contractShape{shape(tReq(trustAccessEntryJSON{}), "trust_access_log.go handleListTrustAccessLog: element of entries, trustAccessEntryJSON")},

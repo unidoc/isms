@@ -377,6 +377,7 @@ export const api = {
   listTrustVisitors: () => fetchJSON(`${API}/trust-center/visitors`),
   revokeTrustVisitorSessions: (id) => postJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/revoke-sessions`, {}),
   setTrustVisitorBlocked: (id, blocked) => putJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/blocked`, { blocked }),
+  listTrustAccessItems: () => fetchJSON(`${API}/trust-center/access-log/items`),
   eraseTrustVisitor: (id) => deleteNoContent(`${API}/trust-center/visitors/${encodeURIComponent(id)}`),
   listTrustAccessLog: (params) => fetchJSON(`${API}/trust-center/access-log${trustAccessQuery(params)}`),
   downloadTrustAccessLog: (params) => downloadTrustFile(`${API}/trust-center/access-log${trustAccessQuery({ ...params, limit: undefined, cursor: undefined, format: 'csv' })}`),

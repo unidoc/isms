@@ -165,9 +165,12 @@ func (d *DB) EraseTrustVisitor(ctx context.Context, orgID int, visitorID int64, 
 
 // TrustAccessFilter selects access log rows. Zero fields do not filter.
 type TrustAccessFilter struct {
-	VisitorID    int64
-	ItemPublicID string
-	Actions      []string
+	VisitorID int64
+	// ItemKind and ItemRef select one item by what the row snapshotted (not by
+	// its public id, which changes when the item is unpublished and published
+	// again); both or neither.
+	ItemKind, ItemRef string
+	Actions           []string
 	// From is the first instant included, Before the first one excluded (UTC
 	// day boundaries are the caller's business).
 	From, Before *time.Time
@@ -255,8 +258,8 @@ func (d *DB) OpenTrustAccess(ctx context.Context, orgID int, f TrustAccessFilter
 	if f.VisitorID > 0 {
 		where = append(where, "l.visitor_id = "+arg(f.VisitorID))
 	}
-	if f.ItemPublicID != "" {
-		where = append(where, "l.item_public_id = "+arg(f.ItemPublicID)+"::uuid")
+	if f.ItemKind != "" {
+		where = append(where, "l.item_kind = "+arg(f.ItemKind), "l.item_ref = "+arg(f.ItemRef))
 	}
 	if len(f.Actions) > 0 {
 		where = append(where, "l.action = ANY("+arg(f.Actions)+"::text[])")
@@ -310,4 +313,37 @@ func TrustAccessActions() []string {
 	return []string{TrustLogSignedIn, TrustLogNDAAccepted, TrustLogNDASkipped, TrustLogViewed, TrustLogDownloaded,
 		TrustLogBlocked, TrustLogUnblocked, TrustLogSessionsRevoked, TrustLogErased, TrustLogRequested,
 		TrustLogApproved, TrustLogDenied, TrustLogExpired, TrustLogRevoked}
+}
+
+// TrustAccessItem is an item the log has rows for, with the title of its latest row.
+type TrustAccessItem struct {
+	Kind  string `json:"kind"`
+	Ref   string `json:"ref"`
+	Title string `json:"title"`
+}
+
+// ListTrustAccessItems returns the distinct (kind, ref) items in the
+// organization's log, each with the latest title seen (by created_at), sorted
+// by title. Unpublished and deleted items are included: the log outlives them.
+func (d *DB) ListTrustAccessItems(ctx context.Context, orgID int) ([]TrustAccessItem, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT kind, ref, title FROM (
+			SELECT DISTINCT ON (item_kind, item_ref) item_kind AS kind, item_ref AS ref, item_title AS title
+			FROM trust_access_log WHERE organization_id = $1 AND item_kind <> ''
+			ORDER BY item_kind, item_ref, created_at DESC, id DESC
+		) latest ORDER BY title, kind, ref
+	`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TrustAccessItem{}
+	for rows.Next() {
+		var it TrustAccessItem
+		if err := rows.Scan(&it.Kind, &it.Ref, &it.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
 }

@@ -141,10 +141,16 @@ const visitorOptions = computed(() => {
   }
   return out
 })
-// Only documents and certifications are ever logged.
-const itemOptions = computed(() => items.value
-  .filter((it) => it.kind === 'document' || it.kind === 'certification')
-  .map((it) => ({ id: it.id, label: (it.kind === 'document' ? it.document?.title : it.certification?.label) || it.id })))
+// Every item the log has rows for (also unpublished ones), as `kind:ref`. Two
+// items with the same title are told apart by their kind.
+const itemOptions = computed(() => {
+  const count = {}
+  for (const it of items.value) count[it.title] = (count[it.title] || 0) + 1
+  return items.value.map((it) => {
+    const title = it.title || it.ref
+    return { id: `${it.kind}:${it.ref}`, label: count[it.title] > 1 ? `${title} (${t('trust_manager.access.kind.' + it.kind)})` : title }
+  })
+})
 
 const when = (sec) => formatDate(sec, 'datetime')
 const visitorTitle = (v) => [v.name, v.company].filter(Boolean).join(' · ')
@@ -193,7 +199,7 @@ function clearFilters() {
 
 async function loadOptions() {
   try { visitors.value = await api.listTrustVisitors() } catch { /* the filter then offers only the active id */ }
-  try { items.value = await api.getTrustItems() } catch { /* the filter then offers no items */ }
+  try { items.value = await api.listTrustAccessItems() } catch { /* the filter then offers no items */ }
 }
 
 async function downloadCsv() {
@@ -210,8 +216,10 @@ async function downloadCsv() {
   }
 }
 
-watch(visitorId, reload)
-// Coming back to the tab: the log and the visitor list have moved on.
+// The tab stays mounted while hidden, so nothing is requested until it is shown
+// (the first time, and again each time it is shown: the log and the visitor list
+// move on in between).
+watch(visitorId, () => { if (props.active) reload() })
 watch(() => props.active, (on, was) => { if (on && !was) { loadOptions(); reload() } })
-onMounted(() => { loadOptions(); load() })
+onMounted(() => { if (props.active) { loadOptions(); load() } })
 </script>

@@ -2870,6 +2870,8 @@
   "trust_manager.access.filter_to",
   "trust_manager.access.filter_visitor",
   "trust_manager.access.heading",
+  "trust_manager.access.kind.certification",
+  "trust_manager.access.kind.document",
   "trust_manager.access.load_more",
   "trust_manager.access.loading",
   "trust_manager.access.utc_hint",

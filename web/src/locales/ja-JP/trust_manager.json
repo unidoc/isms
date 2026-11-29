@@ -265,6 +265,10 @@
       "unblocked": "ブロック解除",
       "sessions_revoked": "セッションを取り消し",
       "erased": "消去"
+    },
+    "kind": {
+      "document": "文書",
+      "certification": "認証"
     }
   }
 }

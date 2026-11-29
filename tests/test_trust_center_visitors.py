@@ -221,7 +221,8 @@ def test_visitor_routes_need_manager_or_admin(api_url, test_setup, reader_header
         for method, path, body in [("GET", "/visitors", None), ("POST", "/visitors/1/revoke-sessions", None),
                                    ("PUT", "/visitors/1/blocked", {"blocked": True}),
                                    ("DELETE", "/visitors/999999999", None),
-                                   ("GET", "/access-log", None), ("GET", "/access-log?format=csv", None)]:
+                                   ("GET", "/access-log", None), ("GET", "/access-log?format=csv", None),
+                                   ("GET", "/access-log/items", None)]:
             r = requests.request(method, f"{api_url}/trust-center{path}", headers=headers, json=body)
             assert r.status_code == 403, f"{method} {path}: {r.status_code} {r.text}"
     assert requests.get(f"{api_url}/trust-center/visitors").status_code == 401
@@ -272,8 +273,17 @@ def test_access_log_shape_for_a_fresh_org(api_url, tv_org):
 
 @pytest.mark.parametrize("query", [
     "action=bogus", "from=2026-13-01", "to=nope", "from=2026-02-02&to=2026-02-01", "visitor_id=0", "item=nope",
+    "item=document", "item=subprocessor:1", "item=certification:abc", "item=6f1d3c52-0c0a-4a52-9d0e-5f1f6a2c9b11",
     "limit=0", "limit=501", "cursor=!!", "format=xml",
 ])
 def test_access_log_rejects_bad_filters(api_url, tv_org, query):
     r = requests.get(f"{api_url}/trust-center/access-log?{query}", headers=tv_org["admin"])
     assert r.status_code == 400, r.text
+
+
+def test_access_log_items_is_an_empty_list_for_a_fresh_org(api_url, tv_org):
+    r = requests.get(f"{api_url}/trust-center/access-log/items", headers=tv_org["admin"])
+    assert r.status_code == 200, r.text
+    assert r.json() == []
+    r = requests.get(f"{api_url}/trust-center/access-log?item=document:no-such-doc", headers=tv_org["admin"])
+    assert r.status_code == 200 and r.json() == {"entries": [], "next_cursor": None}

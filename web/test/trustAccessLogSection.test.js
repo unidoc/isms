@@ -22,21 +22,21 @@ const entry = (id, extra = {}) => ({
   version: '2', version_id: 5, content_hash: 'h', commit_hash: 'c', file_path: 'x.md', file_name: '', file_sha256: '', ...extra,
 })
 const visitors = [{ id: 7, email: 'ada@auditco.test' }, { id: 8, email: 'bob@auditco.test' }]
+// The items the log has rows for, whether or not they are still published.
 const items = [
-  { id: 'item-doc', kind: 'document', document: { title: 'Pen test' }, certification: null },
-  { id: 'item-cert', kind: 'certification', document: null, certification: { label: 'ISO cert' } },
-  { id: 'item-sub', kind: 'subprocessor', document: null, certification: null },
+  { kind: 'certification', ref: '4', title: 'ISO cert' },
+  { kind: 'document', ref: 'pen-test', title: 'Pen test' },
 ]
 
 // log(query) answers each request; every request is recorded.
 function stub({ log = () => ({ entries: [entry(1)], next_cursor: null }), csv = null } = {}) {
-  const st = { calls: [], saved: [] }
+  const st = { calls: [], saved: [], items: null }
   globalThis.fetch = async (url) => {
     const u = new URL(String(url), 'http://x')
     const path = u.pathname.replace(/^.*\/api\/v1/, '')
     st.calls.push({ path, q: Object.fromEntries(u.searchParams) })
     if (path === '/trust-center/visitors') return json(200, visitors)
-    if (path === '/trust-center/items') return json(200, items)
+    if (path === '/trust-center/access-log/items') return json(200, st.items || items)
     if (path === '/trust-center/access-log') {
       if (u.searchParams.get('format') === 'csv') {
         return csv || new Response('time,action\n', { status: 200, headers: { 'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="trust-access-log-2026-11-29.csv"' } })
@@ -71,13 +71,14 @@ test('the first request asks for 100 rows with no filters, and the table shows t
   assert.equal(row.querySelector('[data-trust=e-time]').textContent.trim(), fmt)
 })
 
-test('the filter selects list the visitors, the document and certification items, and the nine actions', async () => {
+test('the filter selects list the visitors, the items the log has (as kind:ref), and the nine actions', async () => {
   stub()
   const html = await mount()
   const doc = new window.DOMParser().parseFromString(html, 'text/html')
   const opts = sel => [...doc.querySelectorAll(`${sel} option`)].map(o => o.textContent.trim())
   assert.deepEqual(opts('[data-trust=filter-visitor]'), ['All visitors', 'ada@auditco.test', 'bob@auditco.test'])
-  assert.deepEqual(opts('[data-trust=filter-item]'), ['All items', 'Pen test', 'ISO cert'])
+  assert.deepEqual(opts('[data-trust=filter-item]'), ['All items', 'ISO cert', 'Pen test'])
+  assert.deepEqual([...doc.querySelectorAll('[data-trust=filter-item] option')].map(o => o.value), ['', 'certification:4', 'document:pen-test'])
   const actions = opts('[data-trust=filter-action]')
   assert.equal(actions.length, 10)
   assert.equal(actions[0], 'All actions')
@@ -90,7 +91,7 @@ test('each filter changes the request and starts again from the first page (no c
   await mount({ interact: async (host, settle) => {
     host.querySelector('[data-trust=access-more]').click()
     await settle(h => h.includes('data-trust-entry="2"'))
-    pick(host, '[data-trust=filter-item]', 'item-cert')
+    pick(host, '[data-trust=filter-item]', 'certification:4')
     await flush()
     pick(host, '[data-trust=filter-action]', 'downloaded')
     await flush()
@@ -101,10 +102,10 @@ test('each filter changes the request and starts again from the first page (no c
   } })
   const calls = logCalls(st).map(c => c.q)
   assert.deepEqual(calls[1], { limit: '100', cursor: 'CUR1' })
-  assert.deepEqual(calls[2], { limit: '100', item: 'item-cert' })
-  assert.deepEqual(calls[3], { limit: '100', item: 'item-cert', action: 'downloaded' })
-  assert.deepEqual(calls[4], { limit: '100', item: 'item-cert', action: 'downloaded', from: '2026-01-02' })
-  assert.deepEqual(calls[5], { limit: '100', item: 'item-cert', action: 'downloaded', from: '2026-01-02', to: '2026-01-09' })
+  assert.deepEqual(calls[2], { limit: '100', item: 'certification:4' })
+  assert.deepEqual(calls[3], { limit: '100', item: 'certification:4', action: 'downloaded' })
+  assert.deepEqual(calls[4], { limit: '100', item: 'certification:4', action: 'downloaded', from: '2026-01-02' })
+  assert.deepEqual(calls[5], { limit: '100', item: 'certification:4', action: 'downloaded', from: '2026-01-02', to: '2026-01-09' })
   assert.ok(calls.slice(2).every(q => !('cursor' in q)), 'a filter change drops the cursor')
 })
 
@@ -128,6 +129,37 @@ test('a visitor id that is not in the list is offered as "Deleted visitor #id"',
   const html = await mount({ query: { visitor_id: '99' } })
   const doc = new window.DOMParser().parseFromString(html, 'text/html')
   assert.ok([...doc.querySelectorAll('[data-trust=filter-visitor] option')].some(o => o.textContent.trim() === 'Deleted visitor #99' && o.value === '99'))
+})
+
+test('two items with one title are told apart by their kind', async () => {
+  const st = stub()
+  st.items = [{ kind: 'certification', ref: '4', title: 'SOC 2' }, { kind: 'document', ref: 'soc2', title: 'SOC 2' }]
+  const doc = new window.DOMParser().parseFromString(await mount(), 'text/html')
+  assert.deepEqual([...doc.querySelectorAll('[data-trust=filter-item] option')].map(o => o.textContent.trim()), ['All items', 'SOC 2 (Certification)', 'SOC 2 (Document)'])
+})
+
+test('a hidden tab requests nothing; the first time it is shown it loads, and each later time again', async () => {
+  const st = stub()
+  const { reactive } = await import('vue')
+  const props = reactive({ active: false })
+  const counts = []
+  const logs = () => logCalls(st).length
+  await mount({ props, ready: () => true, interact: async (host, settle) => {
+    await flush()
+    counts.push(st.calls.length)
+    props.active = true
+    await settle(h => h.includes('data-trust-entry='))
+    counts.push(logs())
+    props.active = false
+    await flush()
+    props.active = true
+    await flush()
+    counts.push(logs())
+  } })
+  assert.equal(counts[0], 0, 'nothing is requested while hidden')
+  assert.equal(counts[1], 1)
+  assert.equal(counts[2], 2)
+  assert.ok(st.calls.some(c => c.path === '/trust-center/visitors') && st.calls.some(c => c.path === '/trust-center/access-log/items'))
 })
 
 test('an invalid visitor_id in the route is ignored', async () => {

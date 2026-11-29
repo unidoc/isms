@@ -583,8 +583,11 @@ func TestTrustAccessLogListAndFilters(t *testing.T) {
 	f.want(t, "", f.order...)
 	f.want(t, fmt.Sprintf("?visitor_id=%d", f.v1), "r2", "r1")
 	f.want(t, fmt.Sprintf("?visitor_id=%d", f.v3), "r6")
-	f.want(t, "?item="+strings.ToUpper(f.item1), "r4", "r2")
-	f.want(t, "?item="+f.item2, "r3", "r6")
+	f.want(t, "?item=document:doc-1", "r4", "r2")
+	f.want(t, "?item=DOCUMENT:DOC-1", "r4", "r2")
+	f.want(t, "?item=certification:42", "r3")
+	f.want(t, "?item=document:doc-2", "r6")
+	f.want(t, "?item=document:42")
 	f.want(t, "?action=viewed&action=downloaded", "r4", "r3", "r2", "r6")
 	f.want(t, "?action=viewed,downloaded", "r4", "r3", "r2", "r6")
 	f.want(t, "?action=blocked", "r5")
@@ -670,7 +673,8 @@ func TestTrustAccessLogPaging(t *testing.T) {
 func TestTrustAccessLogBadRequestsAndRoles(t *testing.T) {
 	f := newAlogFx(t)
 	for _, q := range []string{
-		"?visitor_id=0", "?visitor_id=-1", "?visitor_id=abc", "?visitor_id=1.5", "?item=nope", "?item=6f1d3c52",
+		"?visitor_id=0", "?visitor_id=-1", "?visitor_id=abc", "?visitor_id=1.5", "?item=nope", "?item=6f1d3c52", "?item=" + "6f1d3c52-0c0a-4a52-9d0e-5f1f6a2c9b11", "?item=document", "?item=document:", "?item=:doc-1",
+		"?item=subprocessor:1", "?item=certification:abc", "?item=certification:0", "?item=document:a%20b", "?item=document:" + strings.Repeat("x", 201),
 		"?action=bogus", "?action=viewed,bogus", "?action=",
 		"?from=2026-13-01", "?from=2026-1-1", "?from=yesterday", "?to=2026-02-30", "?from=2026-01-12&to=2026-01-11",
 		"?limit=0", "?limit=501", "?limit=abc", "?limit=-5", "?cursor=!!",
@@ -825,5 +829,50 @@ func TestTrustAccessLogCSVStartFailureIsAnError(t *testing.T) {
 	c.Set("org_id", f.org.id)
 	if err := f.s.trustAccessLogCSV(c, db.TrustAccessFilter{}); err != nil || rec.Code != http.StatusOK || strings.Count(rec.Body.String(), "\n") != 8 {
 		t.Errorf("export = %v %d %q", err, rec.Code, rec.Body.String())
+	}
+}
+
+// The item filter is the item's kind and reference, so the rows of an item stay
+// together after it is unpublished and published again under a new public id.
+func TestTrustAccessLogItemFilterSurvivesRepublishing(t *testing.T) {
+	f := newAlogFx(t)
+	var extra int64
+	rawQuery(t, `INSERT INTO trust_access_log (organization_id, visitor_id, action, item_kind, item_public_id, item_ref, item_title, created_at)
+		VALUES ($1, $2, 'viewed', 'document', '9a9a9a9a-0c0a-4a52-9d0e-5f1f6a2c9b11', 'doc-1', 'Doc renamed', '2026-01-13T00:00:00Z') RETURNING id`,
+		[]any{f.org.id, f.v1}, &extra)
+	f.ids["r8"] = extra
+	f.want(t, "?item=document:doc-1", "r8", "r4", "r2")
+
+	// The item list holds every item the log has, by its latest title, even
+	// though none of them is published: sorted by title, other kinds of rows and
+	// other organizations left out.
+	r := f.get("manager", "/items")
+	if r.code != http.StatusOK {
+		t.Fatalf("items = %d %s", r.code, r.body)
+	}
+	var got []struct{ Kind, Ref, Title string }
+	if err := json.Unmarshal([]byte(r.body), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ Kind, Ref, Title string }{{"certification", "42", "Cert"}, {"document", "doc-1", "Doc renamed"}, {"document", "doc-2", "Old"}}
+	if len(got) != len(want) {
+		t.Fatalf("items = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("items[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if !strings.Contains(r.body, `"kind"`) || strings.Contains(r.body, "public_id") {
+		t.Errorf("item list shape: %s", r.body)
+	}
+	for _, role := range []string{"contributor", "reader"} {
+		if r := f.get(role, "/items"); r.code != http.StatusForbidden {
+			t.Errorf("%s GET items = %d", role, r.code)
+		}
+	}
+	// Another organization sees none of these.
+	if r := vdo(f.s, http.MethodGet, tcAPI+"/access-log/items", ""); r.code != http.StatusUnauthorized {
+		t.Errorf("anonymous items = %d", r.code)
 	}
 }

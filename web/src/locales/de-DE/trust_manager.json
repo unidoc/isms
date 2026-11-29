@@ -265,6 +265,10 @@
       "unblocked": "Entsperrt",
       "sessions_revoked": "Sitzungen beendet",
       "erased": "Gelöscht"
+    },
+    "kind": {
+      "document": "Dokument",
+      "certification": "Zertifizierung"
     }
   }
 }

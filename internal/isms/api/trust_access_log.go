@@ -26,7 +26,8 @@ const (
 	trustAccessMaxLimit     = 500
 )
 
-var trustUUIDRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+// A document id as stored: lower-case letters, digits, dots, hyphens and underscores.
+var trustRefRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 type trustAccessVisitorJSON struct {
 	ID      int64  `json:"id"`
@@ -120,10 +121,23 @@ func parseTrustAccessFilter(c echo.Context) (f db.TrustAccessFilter, csvOut bool
 		f.VisitorID = id
 	}
 	if v, ok := q["item"]; ok {
-		if !trustUUIDRe.MatchString(v[0]) {
+		kind, ref, ok := strings.Cut(v[0], ":")
+		kind, ref = strings.ToLower(kind), strings.ToLower(ref)
+		switch {
+		case !ok || len(ref) > 200:
+			return f, false, bad
+		case kind == "certification":
+			if n, e := strconv.ParseInt(ref, 10, 64); e != nil || n <= 0 || strconv.FormatInt(n, 10) != ref {
+				return f, false, bad
+			}
+		case kind == "document":
+			if !trustRefRe.MatchString(ref) {
+				return f, false, bad
+			}
+		default:
 			return f, false, bad
 		}
-		f.ItemPublicID = strings.ToLower(v[0])
+		f.ItemKind, f.ItemRef = kind, ref
 	}
 	known := db.TrustAccessActions()
 	for _, v := range q["action"] {
@@ -220,6 +234,19 @@ func (s *Server) handleListTrustAccessLog(c echo.Context) error {
 		return trustInternalError(c, "listing the access log", err)
 	}
 	return c.JSON(http.StatusOK, page)
+}
+
+// GET /api/v1/trust-center/access-log/items: every item the log has rows for
+// (published or not), for the item filter. Value of an entry is `kind:ref`.
+func (s *Server) handleListTrustAccessItems(c echo.Context) error {
+	if err := requireRole(c, "admin", "manager"); err != nil {
+		return err
+	}
+	items, err := s.db.ListTrustAccessItems(c.Request().Context(), getOrgID(c))
+	if err != nil {
+		return trustInternalError(c, "listing the access log items", err)
+	}
+	return c.JSON(http.StatusOK, items)
 }
 
 // trustCSVCell neutralises a value a spreadsheet would run as a formula: one

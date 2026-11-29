@@ -600,6 +600,7 @@ func (s *Server) routes() {
 	api.PUT("/trust-center/visitors/:id/blocked", s.handleBlockTrustVisitor)
 	api.DELETE("/trust-center/visitors/:id", s.handleEraseTrustVisitor)
 	api.GET("/trust-center/access-log", s.handleListTrustAccessLog)
+	api.GET("/trust-center/access-log/items", s.handleListTrustAccessItems)
 	api.GET("/trust-center/items", s.handleListTrustItems)
 	api.PUT("/trust-center/items/order", s.handleReorderTrustItems)
 	api.PATCH("/trust-center/items/:id", s.handlePatchTrustItem)

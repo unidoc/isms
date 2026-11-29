@@ -265,6 +265,10 @@
       "unblocked": "Opnað fyrir",
       "sessions_revoked": "Lotur afturkallaðar",
       "erased": "Eytt"
+    },
+    "kind": {
+      "document": "Skjal",
+      "certification": "Vottun"
     }
   }
 }

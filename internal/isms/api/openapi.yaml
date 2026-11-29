@@ -1567,7 +1567,7 @@ paths:
         with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`.
       parameters:
         - { name: visitor_id, in: query, schema: { type: integer, format: int64, minimum: 1 }, description: Rows of this visitor, also one that was erased. }
-        - { name: item, in: query, schema: { type: string, format: uuid }, description: "Rows about this item's public id (case-insensitive)." }
+        - { name: item, in: query, schema: { type: string, pattern: '^(document|certification):.+$' }, description: "Rows about one item, `document:<document id>` or `certification:<certification id>`: the kind and reference the row recorded, so it still matches after the item was unpublished and published again. Anything else is a 400." }
         - name: action
           in: query
           style: form
@@ -1591,6 +1591,25 @@ paths:
               schema: { type: string }
               example: "time,action,visitor_id,visitor_email,visitor_name,visitor_company,visitor_erased,actor,item_kind,item_title,item_ref,item_public_id,version,content_hash,commit_hash,file_path,file_name,file_sha256,ip\n"
         '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /trust-center/access-log/items:
+    get:
+      tags: [Trust Center]
+      summary: Items the access log has rows for
+      description: >-
+        Admin or manager only. The distinct items (kind and reference) in the
+        organization's access log with the latest title seen for each, sorted by
+        title, for the item filter: `item=<kind>:<ref>`. Unpublished and deleted
+        items are included, because the log outlives them.
+      responses:
+        '200':
+          description: Items
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TrustAccessLogItem' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
   /trust-center/visitors/{id}:
@@ -5542,6 +5561,13 @@ components:
       properties:
         entries: { type: array, items: { $ref: '#/components/schemas/TrustAccessLogEntry' } }
         next_cursor: { type: [string, 'null'], description: "Pass as `cursor` for the next page; null on the last page." }
+    TrustAccessLogItem:
+      type: object
+      required: [kind, ref, title]
+      properties:
+        kind: { type: string, enum: [document, certification] }
+        ref: { type: string, description: The document id, or the certification id as text. }
+        title: { type: string, description: The title of the item's latest log row. }
     TrustAccessLogEntry:
       type: object
       required: [id, created_at, action, actor, ip, visitor, item, version, version_id, content_hash, commit_hash, file_path, file_name, file_sha256]

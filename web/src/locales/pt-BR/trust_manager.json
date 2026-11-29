@@ -265,6 +265,10 @@
       "unblocked": "Desbloqueado",
       "sessions_revoked": "Sessões revogadas",
       "erased": "Apagado"
+    },
+    "kind": {
+      "document": "Documento",
+      "certification": "Certificação"
     }
   }
 }

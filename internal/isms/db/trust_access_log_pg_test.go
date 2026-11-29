@@ -153,7 +153,7 @@ func TestTrustAccessLogOrganizationDeleteCascades(t *testing.T) {
 	}
 }
 
-// P10: an insert for a visitor that is gone writes nothing and says so.
+// An insert for a visitor that is gone writes nothing and says so.
 func TestTrustAccessLogInsertNeedsTheVisitor(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
@@ -472,9 +472,22 @@ func TestEraseTrustVisitorDoesNotDeadlockWithARedeem(t *testing.T) {
 	}
 }
 
-// The log cannot be emptied with TRUNCATE either.
+// The log cannot be emptied with TRUNCATE either. The statement runs in a
+// transaction that is always rolled back, with a lock timeout: the database is
+// shared with other tests running in parallel, and TRUNCATE takes an exclusive
+// lock even when it is then refused. Were the trigger ever missing, the rows
+// would survive the rollback.
 func TestTrustAccessLogRefusesTruncate(t *testing.T) {
 	d := testDB(t)
-	_, err := d.pool.Exec(context.Background(), `TRUNCATE trust_access_log`)
+	ctx := context.Background()
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '2s'`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, `TRUNCATE trust_access_log`)
 	wantRefused(t, "TRUNCATE", err)
 }

@@ -376,7 +376,7 @@ func TestTrustAccessLogEraseVisitor(t *testing.T) {
 		t.Errorf("erased row = %+v", er[0])
 	}
 
-	// D1: a blocked visitor can be erased, and signs in again as a new visitor.
+	// A blocked visitor can be erased, and signs in again as a new visitor.
 	blockedEmail := uniqueEmail("auditco.test")
 	g.e.signIn(t, blockedEmail)
 	oldID := visitorIDOf(t, g.o.id, blockedEmail)

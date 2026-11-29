@@ -1,8 +1,8 @@
 package api
 
 // The trust center limiter is exercised without a database, through the real
-// routes. IPs are told apart by the X-Real-Ip header, which the server's
-// IPExtractor reads in production.
+// routes. The test installs its own IPExtractor that keys on X-Real-Ip, so it
+// can tell IPs apart.
 
 import (
 	"net/http"

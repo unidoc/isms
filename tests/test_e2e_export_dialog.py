@@ -181,6 +181,9 @@ class TestExportDialog:
         expect(dialog.get_by_role("radio", name="PDF")).to_be_checked()
         expect(dialog.get_by_role("radio", name="DOCX")).not_to_be_checked()
 
+        # The versions arrive after the dialog opens; evaluate_all does not
+        # wait, so wait for them before reading the options.
+        expect(dialog.locator("#export-version option")).to_have_count(3)
         opts = version_options(dialog)
         assert [o[0] for o in opts] == ["", "41", "42"], opts
         assert opts[0][1] == "Current version"

@@ -46,8 +46,8 @@ const maxAuthAttemptsPerIP = 20
 // verify-email, passkey login, OIDC initiate) — NOT on refresh, logout, or any
 // authenticated path, which are legitimate session traffic.
 //
-// IP is read via c.RealIP(), which honors the echo IPExtractor configured at
-// server startup (CF-Connecting-IP → X-Real-IP → X-Forwarded-For).
+// IP is read via c.RealIP(): the connecting peer, or the client a trusted proxy
+// reports (see client_ip.go).
 func AuthRateLimitMiddleware(database *db.DB) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {

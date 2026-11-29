@@ -10,7 +10,6 @@ import (
 	"html"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -320,34 +319,10 @@ func NewWithFS(addr, webDir string, database *db.DB, embeddedFS fs.FS) *Server {
 	srv.echo = echo.New()
 	srv.echo.HideBanner = true
 
-	// IP extractor — honor Cloudflare's CF-Connecting-IP first, then X-Real-IP
-	// (set by our nginx), then standard X-Forwarded-For. This makes c.RealIP()
-	// return the actual client IP through the CF → nginx → Go chain, which is
-	// what auth rate limiting and login_attempts tracking depend on.
-	srv.echo.IPExtractor = func(req *http.Request) string {
-		if ip := req.Header.Get("Cf-Connecting-Ip"); ip != "" {
-			return ip
-		}
-		if ip := req.Header.Get("X-Real-Ip"); ip != "" {
-			return ip
-		}
-		if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
-			// First entry is the original client; rest are proxies.
-			if i := strings.IndexByte(xff, ','); i >= 0 {
-				return strings.TrimSpace(xff[:i])
-			}
-			return strings.TrimSpace(xff)
-		}
-		if req.RemoteAddr != "" {
-			// Strip port. net.SplitHostPort handles bracketed IPv6
-			// ("[::1]:54321" → "::1") — a naive LastIndex(':') cut would
-			// return "[::1]", which downstream inet casts reject.
-			if host, _, err := net.SplitHostPort(req.RemoteAddr); err == nil {
-				return host
-			}
-			return req.RemoteAddr
-		}
-		return ""
+	// c.RealIP() feeds auth rate limiting and login_attempts, so it must not be
+	// client-chosen: forwarding headers count only from a trusted proxy.
+	if err := setClientIPExtractor(srv.echo); err != nil {
+		log.Fatal(err)
 	}
 
 	// Security headers — must be before other middleware

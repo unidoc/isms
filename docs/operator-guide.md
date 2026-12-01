@@ -410,11 +410,45 @@ offline key or the metered key, not both.
 
 Every key variable also has a `_FILE` variant (for example
 `ISMS_UNIDOC_LICENSE_KEY_FILE`) holding the path of a file that contains the key.
-Prefer it: a key is several lines long and awkward in an env file.
+Use it. A key is several lines long, and not every way of setting variables
+keeps the line breaks:
+
+- The server's own env file (`ISMS_SERVER_ENV`) and `docker run --env-file` read
+  one line per variable. A key written inline there is cut at its first line and
+  rejected (`footer not found`); a key joined onto one line is rejected too
+  (`malformed licence key`).
+- systemd's `EnvironmentFile=` and Docker Compose's `env_file:` can carry a
+  double-quoted value over several lines, but a `_FILE` works everywhere.
+
+The file must be readable by the user the server runs as. With the systemd unit
+above (`User=isms`, `ProtectHome=true`) it cannot live under `/home`; in a
+container, mount it and give the path inside the container. For example:
+
+```bash
+sudo install -d -o root -g isms -m 0750 /etc/isms/licence
+sudo install -o root -g isms -m 0640 unidoc.key /etc/isms/licence/unidoc.key
+```
+
+```bash
+# /etc/isms/server.env
+ISMS_UNIDOC_LICENSE_KEY_FILE=/etc/isms/licence/unidoc.key
+ISMS_UNIDOC_LICENSE_CUSTOMER_NAME=Acme Ltd
+```
+
+For Docker, add `-v /etc/isms/licence/unidoc.key:/run/secrets/unidoc.key:ro`
+and set `ISMS_UNIDOC_LICENSE_KEY_FILE=/run/secrets/unidoc.key`. The container's
+`isms` user does not share the host's user and group ids, so make sure the
+mounted file is readable by it; otherwise the log says `permission denied`.
 
 Rules:
 
 - A key needs a customer name. Without one the server does not try the key.
+- The customer name must match the name the key was issued to. Letter case does
+  not matter; any other difference does. `docker run --env-file` keeps quotes as
+  part of the value, so write the name there without quotes (the server's env
+  file, systemd and Compose remove surrounding quotes).
+- The licence is read once, at start. Restart the server after changing a key,
+  its file or a customer name.
 - A per-library key replaces the shared key for that library. If it is rejected,
   the library stays off; the shared key is not tried instead.
 - A variable and its `_FILE` variant together are a configuration error for that
@@ -424,8 +458,16 @@ Rules:
   `UNIOFFICE_LICENSE_PATH` with `UNIOFFICE_CUSTOMER_NAME`) still work on their own.
   A vendor variable that is set owns its library: if the library did not accept it,
   that format is off and any `ISMS_*` key for the same library is ignored.
+  The libraries read their variables when the process starts, before the server
+  reads its `ISMS_SERVER_ENV` file, so a vendor variable set only in that file is
+  never seen and is reported as not accepted. Put vendor variables in the process
+  environment (systemd `EnvironmentFile=`, `docker run -e` or `--env-file`,
+  Compose `environment:` or `env_file:`), or use the `ISMS_*` variables, which
+  work from either place.
 - An API key together with any of the above, even a wrong one, is refused: the
-  check is on the variable being set, not on the key being valid.
+  check is on the variable being set, not on the key being valid. This includes
+  the legacy `UNIDOC_API_KEY`, so remove a leftover one when moving to an offline
+  key.
 
 A key that is wrong never stops the server and never appears in the log. A
 rejected key turns off only its library, and `/config` then lists only the formats
@@ -434,12 +476,34 @@ that are licensed. Log lines (the first words are `export licence:`):
 - `UniPDF did not accept ISMS_UNIDOC_LICENSE_KEY: not a UniDoc licence key; PDF export is off`
   (other reasons: `malformed licence key`, `signature check failed`, or the
   library's own message).
+- `UniPDF did not accept ISMS_UNIDOC_LICENSE_KEY_FILE: customer name mismatch, expected '<name on the key>', but got '<name given>'; PDF export is off`
 - `ISMS_UNIDOC_LICENSE_KEY is set without a customer name for UniPDF; set ISMS_UNIPDF_LICENSE_CUSTOMER_NAME or ISMS_UNIDOC_LICENSE_CUSTOMER_NAME; PDF export is off`
 - `cannot read ISMS_UNIDOC_LICENSE_KEY_FILE (/path): no such file or directory; PDF export is off`
+  (or `permission denied`; an empty file logs `ISMS_UNIDOC_LICENSE_KEY_FILE (/path) is empty`)
 - `ISMS_UNIDOC_LICENSE_KEY and ISMS_UNIDOC_LICENSE_KEY_FILE are both set; set only one; PDF export is off`
 - `UNIPDF_LICENSE_PATH is set but UniPDF did not accept that licence (check the file and UNIPDF_CUSTOMER_NAME); PDF export is off`
-- `PDF export licensed from ISMS_UNIDOC_LICENSE_KEY (offline)` when it worked.
+- `PDF export licensed from ISMS_UNIDOC_LICENSE_KEY_FILE (offline)` when it
+  worked (the line names the variable the key came from).
 - `ISMS_UNIDOC_API_KEY and ISMS_UNIDOC_LICENSE_KEY are both set; use one licence type. PDF/DOCX export is off.`
+
+To check without reading the log, `GET /api/v1/config` (no sign-in needed) lists
+the licensed formats in `export_formats`.
+
+#### Offline key expiry and upgrades
+
+An offline key has an expiry date, but the libraries compare a non-trial key's
+expiry with their own release date, not with today's date. A server keeps
+exporting after the date has passed, for as long as it runs the same release.
+
+An upgrade can change that. A newer release may bundle a library version released
+after your key expired; that library rejects the key and the format turns off:
+
+- `UniPDF did not accept ISMS_UNIDOC_LICENSE_KEY_FILE: invalid license: The license has already expired. ...; PDF export is off`
+
+A release published before your key's expiry date cannot bundle a library
+released after it, so it is safe. Before upgrading to a release published after
+that date, install a renewed key. Trial keys are different: they are compared
+with today's date and stop working when they expire.
 
 #### Export limits
 

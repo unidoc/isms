@@ -593,7 +593,7 @@ async function loadAssets() {
     params.set('page', String(page.value))
     params.set('limit', String(pageSize.value))
     if (searchQuery.value) params.set('q', searchQuery.value)
-    if (filterType.value) params.set('asset_type', filterType.value)
+    if (filterType.value) params.set('type', filterType.value)
     if (filterStatus.value) params.set('status', filterStatus.value)
     const res = await api.fetchRaw(`/api/v1/assets?${params.toString()}`)
     assets.value = Array.isArray(res?.data) ? res.data : []

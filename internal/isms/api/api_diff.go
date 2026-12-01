@@ -34,7 +34,7 @@ func (s *Server) handleDocumentDiff(c echo.Context) error {
 	orgID := getOrgID(c)
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 	docID := c.Param("docId")
 	from := c.QueryParam("from")

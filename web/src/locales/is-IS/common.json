@@ -497,6 +497,7 @@
     "trust_nda_outdated": "trúnaðarsamningnum hefur verið breytt síðan þú opnaðir hann: lestu núverandi útgáfu og samþykktu hana aftur",
     "ai_disabled": "gervigreindarþættir eru óvirkir fyrir þetta fyrirtæki",
     "unsupported_locale": "óstutt tungumál",
+    "internal_error": "innri villa á netþjóni (auðkenni beiðni {ref})",
     "trust_file_type": "aðeins PDF-, PNG- eða JPEG-skrár eru leyfðar",
     "trust_file_required": "veldu skrá til að hlaða upp",
     "trust_certification_source": "gefðu upp annaðhvort tengil eða skrá, ekki bæði",

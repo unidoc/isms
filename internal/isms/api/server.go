@@ -207,14 +207,31 @@ func resolveSubdomainHost(baseURL string, subdomainRouting bool) (scheme, host, 
 	return scheme, host, port, canSubdomain
 }
 
+// errOrgNotFound is storeForOrg's answer for a session with no organization
+// (org_id 0) or one whose organization is gone.
+var errOrgNotFound = errors.New("organization not found")
+
+// storeForOrgError turns a storeForOrg failure into the handler's answer: a
+// missing organization is the caller's 400; anything else is a server failure,
+// whose text httpErrorHandler keeps out of the response.
+func storeForOrgError(err error) error {
+	if errors.Is(err, errOrgNotFound) {
+		return echo.NewHTTPError(http.StatusBadRequest, errOrgNotFound.Error())
+	}
+	return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+}
+
 func (s *Server) storeForOrg(ctx context.Context, orgID int) (*store.Store, error) {
 	if v, ok := s.stores.Load(orgID); ok {
 		return v.(*store.Store), nil
 	}
 	// Create new store
 	org, err := s.db.GetOrganization(ctx, orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errOrgNotFound
+	}
 	if err != nil {
-		return nil, fmt.Errorf("organization not found: %w", err)
+		return nil, fmt.Errorf("loading organization %d: %w", orgID, err)
 	}
 	repoPath, fellBack, err := store.ResolveRepoPath(org.RepoPath, os.Getenv("ISMS_DATA_DIR"), org.Slug)
 	if err != nil {
@@ -344,6 +361,10 @@ func NewWithFS(addr, webDir string, database *db.DB, embeddedFS fs.FS) *Server {
 	// API documentation (before auth middleware so /docs and /api/openapi.yaml are public)
 	srv.registerDocs()
 
+	// Every request gets an id, and a 500 answers with that id instead of the
+	// error text, which is logged under it (#497; http_error.go).
+	srv.echo.Pre(requestIDMiddleware())
+	srv.echo.HTTPErrorHandler = httpErrorHandler
 	srv.echo.Use(requestLogger())
 	srv.echo.Use(middleware.Recover())
 	// Global request body cap (defends against memory exhaustion).
@@ -1382,7 +1403,7 @@ func (s *Server) handleGetDocumentBody(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	path := st.FindDocumentByID(docID)
@@ -1434,7 +1455,7 @@ func (s *Server) handleDocumentBlame(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	path := st.FindDocumentByID(docID)
@@ -1497,7 +1518,7 @@ func (s *Server) handleUpdateDocumentMetadata(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	docPath := st.FindDocumentByID(docID)
@@ -1552,7 +1573,7 @@ func (s *Server) handleCreateFolder(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	titleContent := req.Title
@@ -1601,7 +1622,7 @@ func (s *Server) handleDeleteFolder(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	email := getUserEmail(c)
@@ -1660,7 +1681,7 @@ func (s *Server) handleCreateDocument(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	// Check for duplicate document_id
@@ -1742,7 +1763,7 @@ func (s *Server) handleDeleteDocument(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	docPath := st.FindDocumentByID(docID)
@@ -1827,7 +1848,7 @@ func (s *Server) handleUpdateDocumentContent(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	docPath := st.FindDocumentByID(docID)

@@ -28,6 +28,12 @@ func TestErrorDetail(t *testing.T) {
 		body: `{"message":"review is not in changes_requested state"}`,
 		want: "review is not in changes_requested state",
 	}, {
+		// #497: a 500 names only the request id, which the user quotes to the
+		// operator. The CLI shows it in full.
+		name: "an internal error shows its request id",
+		body: `{"message":"internal server error (request id 0f8fad5bd9cb469fa16570867728950e)","code":"internal_error","params":{"ref":"0f8fad5bd9cb469fa16570867728950e"}}`,
+		want: "internal server error (request id 0f8fad5bd9cb469fa16570867728950e)",
+	}, {
 		// Roughly 520 sites still answer with a bare message on purpose — 5xx
 		// wraps and operator configuration text. They must read the same as
 		// before.

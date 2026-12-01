@@ -147,11 +147,7 @@ func trustPublicNotFound(c echo.Context) error {
 // the fixed 500 body.
 func trustPublicError(c echo.Context, err error) error {
 	req := c.Request()
-	id := req.Header.Get(echo.HeaderXRequestID)
-	if id == "" {
-		id = c.Response().Header().Get(echo.HeaderXRequestID)
-	}
-	log.Printf("trust center public API: %s %s request_id=%q: %v", req.Method, req.URL.Path, id, err)
+	log.Printf("trust center public API: %s %s request_id=%q: %v", req.Method, req.URL.Path, requestIDOf(c), err)
 	return c.JSON(http.StatusInternalServerError, map[string]string{"message": "internal server error"})
 }
 

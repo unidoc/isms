@@ -169,3 +169,23 @@ test('export_rate_limited renders the retry minutes in the active locale', () =>
     assert.equal(renderApiError(e), 'batas ekspor tercapai, coba lagi dalam 30 menit')
   })
 })
+
+// #497: a 500 names only a request id. The id is spliced raw (params.ref) in
+// every locale, so the reader can quote it to an administrator, who finds the
+// cause in the server log under that id.
+test('an internal_error renders with its request id', () => {
+  const id = '0f8fad5bd9cb469fa16570867728950e'
+  const body = {
+    message: `internal server error (request id ${id})`,
+    code: 'internal_error',
+    params: { ref: id },
+  }
+  const e = apiErrorFrom({ status: 500, statusText: 'Internal Server Error' }, body)
+  assert.equal(e.status, 500)
+  assert.equal(renderApiError(e), `internal server error (request id ${id})`)
+  withLocale('id-ID', () => {
+    const out = renderApiError(e)
+    assert.notEqual(out, body.message)
+    assert.ok(out.includes(id), `request id missing from: ${out}`)
+  })
+})

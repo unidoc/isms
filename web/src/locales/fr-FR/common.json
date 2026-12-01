@@ -497,6 +497,7 @@
     "trust_nda_outdated": "l'accord de confidentialité a changé depuis son ouverture : lisez la version actuelle et acceptez-la de nouveau",
     "ai_disabled": "les fonctionnalités d'IA sont désactivées pour cette organisation",
     "unsupported_locale": "langue non prise en charge",
+    "internal_error": "erreur interne du serveur (identifiant de requête {ref})",
     "trust_file_type": "seuls les fichiers PDF, PNG ou JPEG sont acceptés",
     "trust_file_required": "choisissez un fichier à téléverser",
     "trust_certification_source": "indiquez un lien ou un fichier, pas les deux",

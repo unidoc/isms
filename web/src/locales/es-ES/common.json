@@ -497,6 +497,7 @@
     "trust_nda_outdated": "el NDA ha cambiado desde que lo abriste: lee la versión actual y acéptala de nuevo",
     "ai_disabled": "las funciones de IA están desactivadas para esta organización",
     "unsupported_locale": "idioma no admitido",
+    "internal_error": "error interno del servidor (ID de solicitud {ref})",
     "trust_file_type": "solo se aceptan archivos PDF, PNG o JPEG",
     "trust_file_required": "elige un archivo para subir",
     "trust_certification_source": "indica un enlace o un archivo, no ambos",

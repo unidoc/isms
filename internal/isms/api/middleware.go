@@ -510,9 +510,14 @@ func validateEnum(field, value string, allowed []string) error {
 	return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("invalid %s: %q (allowed: %v)", field, value, allowed))
 }
 
-// pgxHTTPError maps a pgx error into an Echo HTTPError.  CHECK violations and
-// FK violations are turned into 400s with a friendly message; everything else
-// becomes a 500 with the underlying message.  Returns nil if err is nil.
+// pgxHTTPError maps a pgx error into an Echo HTTPError.  CHECK, foreign key,
+// unique and not-null violations become 400s and 409s with a fixed message;
+// everything else becomes a 500, whose body httpErrorHandler replaces with the
+// request id.  Returns nil if err is nil.
+//
+// The 4xx messages never carry pgErr.Message: it names the table, column and
+// constraint, which are internal details (#296, #497). The full text is
+// logged instead.
 //
 // Use this at the top of any write handler that does a single DB call:
 //
@@ -533,15 +538,20 @@ func pgxHTTPError(err error) error {
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
+		status, msg := 0, ""
 		switch pgErr.Code {
 		case "23514": // CHECK violation
-			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("invalid value: %s", pgErr.Message))
+			status, msg = http.StatusBadRequest, "invalid value"
 		case "23503": // foreign key violation
-			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("referenced entity not found: %s", pgErr.Message))
+			status, msg = http.StatusBadRequest, "referenced record not found"
 		case "23505": // unique violation
-			return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("duplicate: %s", pgErr.Message))
+			status, msg = http.StatusConflict, "duplicate value"
 		case "23502": // not-null violation
-			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("required field missing: %s", pgErr.Message))
+			status, msg = http.StatusBadRequest, "required field missing"
+		}
+		if status != 0 {
+			log.Printf("pgxHTTPError: answered %d %q for: %v", status, msg, err)
+			return echo.NewHTTPError(status, msg)
 		}
 	}
 	return echo.NewHTTPError(http.StatusInternalServerError, err.Error())

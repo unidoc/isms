@@ -497,6 +497,7 @@
     "trust_nda_outdated": "umowa NDA zmieniła się od czasu jej otwarcia: przeczytaj aktualną wersję i zaakceptuj ją ponownie",
     "ai_disabled": "funkcje AI są wyłączone dla tej organizacji",
     "unsupported_locale": "nieobsługiwany język",
+    "internal_error": "wewnętrzny błąd serwera (identyfikator żądania {ref})",
     "trust_file_type": "akceptowane są tylko pliki PDF, PNG lub JPEG",
     "trust_file_required": "wybierz plik do przesłania",
     "trust_certification_source": "podaj łącze albo plik, nie jedno i drugie",

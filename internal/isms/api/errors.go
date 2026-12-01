@@ -177,6 +177,11 @@ const (
 	// Organization settings.
 	CodeAIDisabled        = "ai_disabled"
 	CodeUnsupportedLocale = "unsupported_locale"
+
+	// CodeInternalError: the request failed inside the server. Its cause is
+	// only logged, under the request id the body names (params.ref); see
+	// httpErrorHandler.
+	CodeInternalError = "internal_error"
 )
 
 // errorMessages is the English rendering of every code, and — because the
@@ -278,6 +283,8 @@ var errorMessages = map[string]string{
 
 	CodeAIDisabled:        "AI features are disabled for this organization",
 	CodeUnsupportedLocale: "unsupported locale",
+
+	CodeInternalError: "internal server error (request id {ref})",
 }
 
 // The closed param set. An open-ended bag makes the client's translate-params
@@ -380,10 +387,11 @@ func Count(n int) ErrorParam { return ErrorParam{ParamCount, strconv.Itoa(n)} }
 // Status, where the client can translate it.
 func Value(v string) ErrorParam { return ErrorParam{ParamValue, v} }
 
-// Ref is an entity's human identifier, such as "CR-2". Never translated and
-// never looked up: it is a name the organization's own data supplies, so it is
-// spliced raw. Not for caller input (that is Value) and not for anything drawn
-// from a known set (Entity, Field, Status).
+// Ref is an entity's human identifier, such as "CR-2", or an identifier the
+// server issues, such as the request id of an internal_error. Never translated
+// and never looked up: it is a name the organization's data or the server
+// supplies, so it is spliced raw. Not for caller input (that is Value) and not
+// for anything drawn from a known set (Entity, Field, Status).
 func Ref(v string) ErrorParam { return ErrorParam{ParamRef, v} }
 
 // errorBody is the response payload. It must not implement error or

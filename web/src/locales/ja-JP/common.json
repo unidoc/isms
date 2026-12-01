@@ -484,6 +484,7 @@
     "trust_nda_outdated": "NDAはあなたが開いてから変更されました。最新版を読んで、もう一度同意してください",
     "ai_disabled": "この組織ではAI機能が無効です",
     "unsupported_locale": "サポートされていないロケール",
+    "internal_error": "サーバー内部エラー（リクエスト ID {ref}）",
     "trust_file_type": "PDF、PNG、JPEG ファイルのみ受け付けます",
     "trust_file_required": "アップロードするファイルを選択してください",
     "trust_certification_source": "リンクまたはファイルのどちらか一方を指定してください",

@@ -19,6 +19,18 @@ info:
     - `X-Organization-UUID` header (preferred)
     - `X-Organization` header (slug)
     - `?org=` query parameter
+
+    ## Errors
+
+    Every response carries an `X-Request-ID` header. The server keeps a
+    well-formed incoming `X-Request-ID` (8 to 64 letters, digits, `.`, `_`
+    or `-`), such as a reverse proxy's, and generates one otherwise.
+
+    A request that fails inside the server answers 500 with code
+    `internal_error` and the request id in `params.ref`, and never the cause:
+    `{"message": "internal server error (request id <id>)", "code":
+    "internal_error", "params": {"ref": "<id>"}}`. The cause is in the server
+    log under that id.
   version: '1.0.0'
   contact:
     name: isms.sh
@@ -5633,7 +5645,7 @@ components:
       properties:
         message: { type: string, description: "Human-readable English text." }
         code: { type: string, description: "Stable error code. Present on errors raised with a code; legacy errors carry only message." }
-        params: { type: object, additionalProperties: { type: string }, description: "Values for the message template. Only with code; omitted when empty." }
+        params: { type: object, additionalProperties: { type: string }, description: "Values for the message template. Only with code; omitted when empty. On a 500 (code internal_error), params.ref is the request id." }
 
     User:
       type: object

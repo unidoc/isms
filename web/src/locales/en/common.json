@@ -504,6 +504,7 @@
     "trust_nda_outdated": "the NDA has changed since you opened it — read the current version and accept it again",
     "ai_disabled": "AI features are disabled for this organization",
     "unsupported_locale": "unsupported locale",
+    "internal_error": "internal server error (request id {ref})",
     "trust_file_type": "only PDF, PNG or JPEG files are accepted",
     "trust_file_required": "choose a file to upload",
     "trust_certification_source": "provide either a link or a file, not both",

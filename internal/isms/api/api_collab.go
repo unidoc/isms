@@ -424,7 +424,7 @@ func (s *Server) handleCreateReview(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	title, version, docType, err := resolveDocument(st, req.DocumentID)
@@ -830,7 +830,7 @@ func (s *Server) handleReviewDiff(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	filePath := resolveDocPathFromStore(st, review.DocumentID)
@@ -1801,7 +1801,7 @@ func (s *Server) handleUpdateReviewContent(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	docPath := resolveDocPathFromStore(st, review.DocumentID)
@@ -1880,7 +1880,7 @@ func (s *Server) handleGetReviewContent(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 
 	docPath := resolveDocPathFromStore(st, review.DocumentID)
@@ -2124,7 +2124,7 @@ func (s *Server) handleAcceptSuggestion(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return storeForOrgError(err)
 	}
 	docPath := resolveDocPathFromStore(st, review.DocumentID)
 	if docPath == "" {
@@ -3586,7 +3586,7 @@ func (s *Server) handleImplementationProgress(c echo.Context) error {
 	orgID := getOrgID(c)
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 	// Build a map of DB overrides keyed by item_id.
 	dbOverrides := map[string]string{}
@@ -3992,7 +3992,7 @@ func (s *Server) handleInboxDump(c echo.Context) error {
 	orgID := getOrgID(c)
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 	ctx := c.Request().Context()
 	actor := getUserEmail(c)
@@ -4380,7 +4380,7 @@ func (s *Server) handleReviewSend(c echo.Context) error {
 
 	st, err := s.storeForOrg(c.Request().Context(), orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 	ctx := c.Request().Context()
 	docID := c.Param("docId")

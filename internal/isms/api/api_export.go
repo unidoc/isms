@@ -95,7 +95,7 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return storeForOrgError(err)
 	}
 	path := st.FindDocumentByID(docID)
 	if path == "" {

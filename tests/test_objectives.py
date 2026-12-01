@@ -11,8 +11,9 @@ class TestPrograms:
             "owner": ADMIN_EMAIL,
             "key": "SEC2026",
         })
-        # 201 = created; 409/500 with unique violation = already exists (idempotent)
-        if (r.status_code == 500 and "unique" in r.text.lower()) or r.status_code == 409:
+        # 201 = created; 409 = the key already exists from a previous run (idempotent).
+        # A 500 never names its cause (#497), so it is a failure here.
+        if r.status_code == 409:
             pass  # already exists from previous run
         else:
             assert r.status_code in [200, 201], f"Failed: {r.text}"

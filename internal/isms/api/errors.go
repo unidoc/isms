@@ -141,6 +141,13 @@ const (
 	CodeTrustDocumentRetired   = "trust_document_retired"
 	CodeTrustAlreadyPublished  = "trust_already_published"
 	CodeTrustOrderStale        = "trust_order_stale"
+	// CodeTrustDocumentHasOtherRole: the document is already a card, FAQ or
+	// updates item, and one document has one role in the trust center.
+	CodeTrustDocumentHasOtherRole = "trust_document_has_other_role"
+	// CodeTrustContentExists: a FAQ or updates item already exists; CodeTrustCardLimit:
+	// the organization has the most cards it can have.
+	CodeTrustContentExists = "trust_content_exists"
+	CodeTrustCardLimit     = "trust_card_limit"
 	// CodeTrustClassificationConfirm: a confidential or restricted document
 	// would become readable by anyone; the caller must confirm it.
 	CodeTrustClassificationConfirm = "trust_classification_confirm"
@@ -263,6 +270,9 @@ var errorMessages = map[string]string{
 	CodeTrustDocumentRetired:               "a retired document cannot be published",
 	CodeTrustAlreadyPublished:              "this document is already published in the trust center",
 	CodeTrustOrderStale:                    "the trust center changed while you were reordering — reload and try again",
+	CodeTrustDocumentHasOtherRole:          "this document is already published in the trust center as a card, FAQ or updates item",
+	CodeTrustContentExists:                 "the trust center already has an item of this kind — there is one FAQ and one updates list",
+	CodeTrustCardLimit:                     "the trust center already has {count} cards, the most it can have",
 	CodeTrustClassificationConfirm:         "this document is classified {value}; confirm to publish it to anyone on the internet",
 	CodeTrustFileType:                      "only PDF, PNG or JPEG files are accepted",
 	CodeTrustFileRequired:                  "choose a file to upload",

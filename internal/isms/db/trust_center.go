@@ -257,6 +257,93 @@ func publishTrustCenterItemTx(ctx context.Context, tx pgx.Tx, orgID int, item *T
 	})
 }
 
+// TrustMaxCards is the most card items an organization can have.
+const TrustMaxCards = 50
+
+var (
+	// ErrTrustContentExists: the organization already has a FAQ or updates item.
+	ErrTrustContentExists = errors.New("the trust center already has an item of this kind")
+	// ErrTrustCardLimit: the organization already has TrustMaxCards card items.
+	ErrTrustCardLimit = errors.New("the trust center has the most card items it can have")
+	// ErrTrustContentIDTaken: the document id has active recorded versions or a
+	// trust item of some kind, so a new document must not reuse it.
+	ErrTrustContentIDTaken = errors.New("the document id is already in use")
+)
+
+type trustRowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// trustDocIDInUse reports whether docID has active recorded versions or any
+// trust item (of any kind, hidden included) in the organization. Archived
+// versions do not count: they belong to a document that left the repository and
+// no reader serves them. Active versions under an id with no document are
+// refused rather than archived here, so a new document is never served them.
+func trustDocIDInUse(ctx context.Context, q trustRowQuerier, orgID int, docID string) (bool, error) {
+	var used bool
+	err := q.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM document_versions WHERE organization_id = $1 AND lower(document_id) = lower($2) AND archived_at IS NULL)
+		    OR EXISTS (SELECT 1 FROM trust_center_items WHERE organization_id = $1 AND lower(reference) = lower($2))
+	`, orgID, docID).Scan(&used)
+	return used, err
+}
+
+// TrustDocIDInUse is trustDocIDInUse for callers outside a transaction.
+func (d *DB) TrustDocIDInUse(ctx context.Context, orgID int, docID string) (bool, error) {
+	return trustDocIDInUse(ctx, d.pool, orgID, docID)
+}
+
+// CreateTrustContentItem inserts a card, FAQ or updates item and then calls
+// write, all in one transaction: when write fails the item is rolled back, and
+// a failed commit afterwards is the only way write's effect can outlive the
+// item. A FAQ and an updates item are one per organization and cards are capped
+// at TrustMaxCards; both are counted under a lock, so two requests cannot both
+// pass. Hidden items count: remove one to make room.
+func (d *DB) CreateTrustContentItem(ctx context.Context, orgID int, item *TrustCenterItem, actor string, write func(ctx context.Context) error) error {
+	switch item.Kind {
+	case TrustKindCard, TrustKindFAQ, TrustKindUpdate:
+	default:
+		return trustInvalid("kind %q", item.Kind)
+	}
+	if !trustAccessLevels[item.AccessLevel] {
+		return trustInvalid("access_level %q", item.AccessLevel)
+	}
+	if n := len(item.Reference); n < 1 || n > 200 {
+		return trustInvalid("reference must be 1 to 200 characters")
+	}
+	if actor == "" {
+		return trustInvalid("actor is required")
+	}
+	err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('trust_content_items'), $1::int)`, orgID); err != nil {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM trust_center_items WHERE organization_id = $1 AND kind = $2`,
+			orgID, item.Kind).Scan(&n); err != nil {
+			return err
+		}
+		switch {
+		case item.Kind == TrustKindCard && n >= TrustMaxCards:
+			return ErrTrustCardLimit
+		case item.Kind != TrustKindCard && n > 0:
+			return ErrTrustContentExists
+		}
+		// Checked again under the lock: another request may have used the id
+		// since the caller looked.
+		if used, err := trustDocIDInUse(ctx, tx, orgID, item.Reference); err != nil {
+			return err
+		} else if used {
+			return ErrTrustContentIDTaken
+		}
+		if err := publishTrustCenterItemTx(ctx, tx, orgID, item, actor); err != nil {
+			return err
+		}
+		return write(ctx)
+	})
+	return mapTrustAlreadyPublished(err)
+}
+
 // UnpublishTrustCenterItem removes an item and records it in the changelog in
 // the same transaction. An id that does not belong to orgID is not found.
 func (d *DB) UnpublishTrustCenterItem(ctx context.Context, orgID int, itemID int64, actor string) error {

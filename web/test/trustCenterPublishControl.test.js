@@ -155,6 +155,19 @@ test('a 409 shows the localized error, not raw text', async () => {
   assert.ok(!html.includes('raw english'), html)
 })
 
+test('a card, FAQ or updates document refused as a document shows the localized trust_document_has_other_role text (#523)', async () => {
+  stub({ ...base, served_version: served('0.1'), document_status: 'approved', can_publish: true },
+    { post: () => json(409, { message: 'raw english', code: 'trust_document_has_other_role' }) })
+  const html = await mount('manager', async (host, settle) => {
+    click(host, '[data-trust="publish"]')
+    await settle(h => h.includes('publish-dialog'))
+    click(host, '[data-trust="publish-confirm"]')
+    await settle(h => h.includes('dialog-error'))
+  })
+  assert.ok(html.includes('already published in the trust center as a card, FAQ or updates item'), html)
+  assert.ok(!html.includes('raw english'), html)
+})
+
 test('a failing state request shows an error with Retry', async () => {
   globalThis.fetch = async () => json(500, { message: 'boom' })
   const html = await mount('manager')

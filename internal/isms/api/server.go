@@ -604,6 +604,9 @@ func (s *Server) routes() {
 	api.GET("/trust-center/items", s.handleListTrustItems)
 	api.PUT("/trust-center/items/order", s.handleReorderTrustItems)
 	api.PATCH("/trust-center/items/:id", s.handlePatchTrustItem)
+	api.DELETE("/trust-center/items/:id", s.handleDeleteTrustContentItem)
+	api.POST("/trust-center/content", s.handleCreateTrustContent)
+	api.POST("/trust-center/items/:id/republish", s.handleRepublishTrustContentItem)
 	api.GET("/trust-center/preview", s.handleTrustPreviewOverview)
 	api.GET("/trust-center/preview/items", s.handleTrustPreviewItems)
 	api.GET("/trust-center/preview/documents/:id", s.handleTrustPreviewDocument)
@@ -1692,11 +1695,62 @@ func (s *Server) handleCreateDocument(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("document_id %q already exists", req.DocumentID))
 	}
 
-	// Build frontmatter + body
-	actor := getUserEmail(c)
+	// Never overwrite a file: a document already at this path (whatever id it
+	// carries) is not replaced by a create.
+	gitPath := filepath.Join("documents", req.Folder, req.Filename)
+	if exists, herr := st.HasFileAtHead(filepath.ToSlash(gitPath)); herr != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", herr))
+	} else if exists {
+		return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("a document already exists at %s", gitPath))
+	}
+
+	// A new document starts with no history: archive any versions left by a
+	// document that had this id (only when the id is absent from HEAD).
+	if err := s.archiveIfAbsent(c.Request().Context(), orgID, st, []string{req.DocumentID}, "document created"); err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", err))
+	}
+
+	email := getUserEmail(c)
+	nd := s.prepareNewDocument(c.Request().Context(), email, newDocumentSpec{
+		Folder: req.Folder, Filename: req.Filename, DocumentID: req.DocumentID, Title: req.Title,
+		Type: req.Type, Content: req.Content, Author: req.Author,
+	})
+	commitHash, err := nd.commit(st)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+	s.afterDocumentCreated(c.Request().Context(), orgID, nd)
+
+	return c.JSON(http.StatusCreated, map[string]string{
+		"document_id": req.DocumentID,
+		"path":        nd.gitPath,
+		"commit":      commitHash,
+	})
+}
+
+// newDocumentSpec is what creating a document needs; the callers validate it.
+type newDocumentSpec struct {
+	Folder, Filename, DocumentID, Title, Type, Content, Author string
+}
+
+// newDocument is a document ready to be committed. Creating one is three steps,
+// shared by POST /documents and the trust center's content creation:
+// prepareNewDocument (reads the author, writes nothing), commit (the git write
+// and nothing else, so it can run inside a database transaction) and
+// afterDocumentCreated (search index, activity and notifications, once the
+// document really exists). The caller has checked that the document_id is unused.
+type newDocument struct {
+	spec       newDocumentSpec
+	email      string
+	authorName string
+	gitPath    string
+	content    []byte
+}
+
+func (s *Server) prepareNewDocument(ctx context.Context, email string, req newDocumentSpec) *newDocument {
 	author := req.Author
 	if author == "" {
-		author = actor
+		author = email
 	}
 	fm := fmt.Sprintf("---\ndocument_id: %q\ntitle: %q", req.DocumentID, req.Title)
 	if req.Type != "" {
@@ -1710,49 +1764,35 @@ func (s *Server) handleCreateDocument(c echo.Context) error {
 		body = fmt.Sprintf("# %s\n\n> TODO: Write content for this document.\n", req.Title)
 	}
 
-	content := fm + body
-	gitPath := filepath.Join("documents", req.Folder, req.Filename)
-
-	email := getUserEmail(c)
-	user, _ := s.db.GetUserByEmail(c.Request().Context(), email)
+	user, _ := s.db.GetUserByEmail(ctx, email)
 	authorName := email
 	if user != nil && user.Name != "" {
 		authorName = user.Name
 	}
-
-	// Never overwrite a file: a document already at this path (whatever id it
-	// carries) is not replaced by a create.
-	if exists, herr := st.HasFileAtHead(filepath.ToSlash(gitPath)); herr != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", herr))
-	} else if exists {
-		return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("a document already exists at %s", gitPath))
+	return &newDocument{
+		spec: req, email: email, authorName: authorName,
+		gitPath: filepath.Join("documents", req.Folder, req.Filename),
+		content: []byte(fm + body),
 	}
+}
 
-	// A new document starts with no history: archive any versions left by a
-	// document that had this id (only when the id is absent from HEAD).
-	if err := s.archiveIfAbsent(c.Request().Context(), orgID, st, []string{req.DocumentID}, "document created"); err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", err))
-	}
-
-	commitHash, err := st.CommitFile(gitPath, []byte(content), authorName, email,
-		fmt.Sprintf("docs(%s): create document", req.DocumentID))
+// commit writes the document to git: nothing else, no database access.
+func (nd *newDocument) commit(st *store.Store) (string, error) {
+	h, err := st.CommitFile(nd.gitPath, nd.content, nd.authorName, nd.email,
+		fmt.Sprintf("docs(%s): create document", nd.spec.DocumentID))
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, fmt.Sprintf("creating document: %v", err))
+		return "", fmt.Errorf("creating document: %w", err)
 	}
+	return h, nil
+}
 
+func (s *Server) afterDocumentCreated(ctx context.Context, orgID int, nd *newDocument) {
 	s.searchIndex.Invalidate(orgID)
-
-	s.logAndNotify(c.Request().Context(), orgID, &db.Activity{
-		DocumentID: req.DocumentID,
-		Actor:      email,
+	s.logAndNotify(ctx, orgID, &db.Activity{
+		DocumentID: nd.spec.DocumentID,
+		Actor:      nd.email,
 		Action:     "document_created",
-		Detail:     fmt.Sprintf("Created %s in %s", req.Title, req.Folder),
-	})
-
-	return c.JSON(http.StatusCreated, map[string]string{
-		"document_id": req.DocumentID,
-		"path":        gitPath,
-		"commit":      commitHash,
+		Detail:     fmt.Sprintf("Created %s in %s", nd.spec.Title, nd.spec.Folder),
 	})
 }
 

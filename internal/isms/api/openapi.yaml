@@ -940,7 +940,12 @@ paths:
       description: >-
         Needs no member session; any Authorization header is ignored. Lists items
         of every access level, so a page can show gated and restricted ones as
-        locked. A certification's `url`, `file_name` and `file_size` are included
+        locked, except cards, FAQ and updates: such a row is sent only to a viewer who
+        may read it (public for anyone; gated as for documents) and carries its parsed
+        content (`items`, `entries` or `notices`) from the newest approved version of
+        its document that parses for the kind. A viewer who may not read it, a document
+        with no approved version or none that parses, and a retired or deleted document
+        all give no row at all, not even a title. A certification's `url`, `file_name` and `file_size` are included
         only when the viewer may read it: at `public` for anyone, at `gated` with a
         valid visitor session cookie (`isms_trust_visitor`) for this organization and, when an NDA is set, an accepted or skipped NDA (`/trust/{slug}/nda`). The list is empty (`[]`) when nothing is published. The 404, 429 and
         500 responses and caching are as for `/trust/{slug}`.
@@ -1732,6 +1737,92 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
 
+  /trust-center/content:
+    post:
+      tags: [Trust Center]
+      summary: Create a card, FAQ or updates document and its trust center item
+      description: >-
+        Admin or manager only. Creates a draft document in `folder` with a starter
+        body (the same document creation as `POST /documents`) and publishes it as
+        an item of `kind`, so visitors see nothing until a version is approved and
+        merged. Everything is validated first and nothing is written on a refusal:
+        400 (`invalid_request`) for an unknown kind, an empty or over-long title, a
+        folder that does not exist, an invalid `document_id` or an access level
+        other than `public` or `gated`. Without a `document_id` the id is the slug
+        of the title (`trust-card`, `trust-faq` or `trust-update` when the title has
+        no Latin letters or digits), or the first of that with `-2` to `-20` that is
+        free; 409 when none is. An id is free only when no document has it at
+        HEAD, no file exists at `documents/<folder>/<id>.md`, it has no active
+        recorded version (the archived versions of a deleted document do not
+        count) and no trust item of any kind, hidden included, refers to it; an explicit `document_id` that is not free is a
+        409 (the same message as `POST /documents`), `trust_content_exists` when a FAQ or an
+        updates item already exists (one each), and `trust_card_limit` at 50
+        cards. Answers with the item as `GET /trust-center/items` lists it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrustCenterContentCreateRequest' }
+      responses:
+        '201':
+          description: The new item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustCenterManagerItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The document id exists, or code `trust_content_exists` or `trust_card_limit`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trust-center/items/{id}/republish:
+    post:
+      tags: [Trust Center]
+      summary: Show a hidden card, FAQ or updates item again
+      description: >-
+        Admin or manager only. A card, FAQ or updates item is hidden when its
+        document is retired or deleted, and restoring the document never shows it
+        again by itself. This shows it again at its current level when the
+        document is live at HEAD; 409 with code `trust_document_retired` while it
+        is still retired or deleted. An item that is not hidden is answered as it
+        is, with nothing written. Showing a `public` item again whose document, at
+        HEAD or in the version visitors would be served, is classified confidential
+        or restricted needs `confirm_classification: true` in the optional body;
+        otherwise 409 with code `trust_classification_confirm` and nothing is
+        written. 400 (`invalid_request`) for any other kind;
+        404 for an id that is not a UUID, is unknown, or belongs to another
+        organization. Answers with the item as `GET /trust-center/items` lists it.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+          description: Public id of the item.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm_classification: { type: boolean, description: "Confirms showing a confidential or restricted document at `public`. Default false." }
+      responses:
+        '200':
+          description: The item after the change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustCenterManagerItem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The document is still retired or deleted (code `trust_document_retired`), or confirmation is needed (code `trust_classification_confirm`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /trust-center/items/{id}:
     parameters:
       - name: id
@@ -1739,6 +1830,19 @@ paths:
         required: true
         schema: { type: string, format: uuid }
         description: Public id of the item.
+    delete:
+      tags: [Trust Center]
+      summary: Remove a card, FAQ or updates item from the trust center
+      description: >-
+        Admin or manager only. Deletes the item (and records it in the changelog);
+        the document is never touched. 400 (`invalid_request`) for any other kind,
+        which has its own route; 404 for an id that is not a UUID, is unknown, or
+        belongs to another organization.
+      responses:
+        '204': { description: Removed }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
     patch:
       tags: [Trust Center]
       summary: Change the access level of a trust center item
@@ -1750,7 +1854,7 @@ paths:
         the served version, is confidential or restricted needs
         `confirm_classification: true`; otherwise 409 with code
         `trust_classification_confirm` and nothing is written. A subprocessor is
-        always public: any other level is a 400 (`invalid_request`). Answers with
+        always public: any other level is a 400 (`invalid_request`), and so is `restricted` for a card, FAQ or updates item; making one of those public asks for the same confirmation as a document. Answers with
         the item as `GET /trust-center/items` lists it.
       requestBody:
         required: true
@@ -5427,9 +5531,37 @@ components:
         section: { type: string, description: Section heading the item is shown under; empty for none. }
         sort_order: { type: integer }
         access_level: { type: string, enum: [public, gated, restricted], description: Who may open the item. }
-        title: { type: string, description: "Documents only: the title of the version visitors are served." }
-        version: { type: string, description: "Documents only: the served version, whatever the access level." }
-        approved_at: { $ref: '#/components/schemas/EpochSeconds', description: "Documents only: when the served version was recorded." }
+        title: { type: string, description: "Documents, cards, FAQ and updates: the title of the version visitors are served." }
+        version: { type: string, description: "Documents, cards, FAQ and updates: the served version, whatever the access level." }
+        approved_at: { $ref: '#/components/schemas/EpochSeconds', description: "Documents, cards, FAQ and updates: when the served version was recorded." }
+        items:
+          type: array
+          description: "Cards only: one entry per top-level bullet of the served version, at most 12."
+          items:
+            type: object
+            required: [html, source]
+            properties:
+              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is cut at a word boundary and sent as escaped plain text ending in `...`." }
+              source: { type: [object, 'null'], description: "The first link in the bullet to a published trust document; null when none.", required: [id, title], properties: { id: { type: string, format: uuid }, title: { type: string } } }
+        entries:
+          type: array
+          description: "FAQ only: one entry per `##` heading of the served version, in document order, at most 100."
+          items:
+            type: object
+            required: [question, html]
+            properties:
+              question: { type: string, description: "Plain text, at most 200 characters (cut with `...`)." }
+              html: { type: string, description: "The answer, rendered like a document body; over 3000 characters it is escaped plain text ending in `...`." }
+        notices:
+          type: array
+          description: "Updates only: one notice per `## YYYY-MM-DD Title` heading, newest first (equal dates keep document order), at most 100."
+          items:
+            type: object
+            required: [date, title, html]
+            properties:
+              date: { type: string, description: YYYY-MM-DD }
+              title: { type: string }
+              html: { type: string }
         content_hash: { type: string, description: "Documents only: SHA-256 of the served version's file as committed." }
         link_type: { type: string, enum: [certificate, audit_report, penetration_test, attestation, other], description: "Certifications only." }
         issuer: { type: string, description: "Certifications only; omitted when empty." }
@@ -5630,7 +5762,7 @@ components:
             accepted_version: { type: string, description: "The label of that acceptance; empty when they never accepted." }
     TrustCenterManagerItem:
       type: object
-      required: [id, kind, section, access_level, sort_order, hidden_reason, published_at, document, certification, subprocessor]
+      required: [id, kind, section, access_level, sort_order, hidden_reason, published_at, document, certification, subprocessor, content]
       properties:
         id: { type: string, format: uuid, description: Public identifier of the item. }
         kind: { type: string, enum: [document, certification, subprocessor, card, faq, update] }
@@ -5668,6 +5800,44 @@ components:
             deleted: { type: boolean }
             details_missing: { type: boolean, description: "True when purpose, location and data categories are all empty." }
         published_at: { type: integer, format: int64, description: Unix seconds when the item was published or last published again. }
+        content:
+          type: [object, 'null']
+          description: The document behind a card, FAQ or updates item; null for every other kind.
+          required: [document_id, title, document_status, served_version, newest_approved_version, parse_error, warnings, entry_count, status]
+          properties:
+            document_id: { type: string }
+            title: { type: string, description: Title at HEAD; the served version's title when HEAD cannot be read or the document is deleted. }
+            document_status: { type: string, description: Status of the document at HEAD; empty when unreadable or deleted. }
+            served_version:
+              type: [object, 'null']
+              description: The version the parsed content visitors get comes from (the newest approved version that parses); null when none.
+              required: [version, approved_at, content_hash]
+              properties:
+                version: { type: string }
+                approved_at: { $ref: '#/components/schemas/EpochSeconds' }
+                content_hash: { type: string }
+            newest_approved_version: { type: [string, 'null'], description: The label of the newest approved version, whether or not it parses; null when none is approved. }
+            parse_error:
+              type: [object, 'null']
+              description: Set when the newest approved version could not be read as the item's kind. Visitors then keep `served_version`, if there is one.
+              required: [version, reason]
+              properties:
+                version: { type: string }
+                reason: { type: string, enum: [no_bullets, no_entries, no_notices, render_failed] }
+            warnings:
+              type: array
+              description: Notes about the served version, as machine-readable codes. An entry that was skipped or cut never makes the version unparseable.
+              items:
+                type: object
+                required: [code]
+                properties:
+                  code: { type: string, enum: [faq_empty_answer, faq_empty_question, card_empty_item, update_bad_heading, update_bad_date, truncated, too_many] }
+                  what: { type: string, enum: [item, question, answer, title, text, items, entries, notices] }
+                  index: { type: integer, description: 1-based position of the piece in the document. }
+                  count: { type: integer, description: For too_many, how many there were. }
+                  max: { type: integer, description: The cap that applied. }
+            entry_count: { type: integer, description: Bullets, entries or notices in the served content. }
+            status: { type: string, enum: [published, draft_in_progress, cannot_publish, hidden, error] }
         document:
           type: [object, 'null']
           description: The document behind the item; null for every kind except `document`.
@@ -5757,6 +5927,15 @@ components:
       properties:
         access_level: { type: string, enum: [public, gated, restricted] }
         confirm_classification: { type: boolean, description: "Confirms making a confidential or restricted document public. Default false." }
+    TrustCenterContentCreateRequest:
+      type: object
+      required: [kind, folder, title]
+      properties:
+        kind: { type: string, enum: [card, faq, update] }
+        folder: { type: string, description: "An existing document folder, e.g. `iso27001/policies`." }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        document_id: { type: string, description: "Lowercase letters, digits and hyphens. Defaults to a slug of the title." }
+        access_level: { type: string, enum: [public, gated], description: "Defaults to the organization's default access level, or `gated` when that is `restricted`." }
     TrustCenterItemOrderRequest:
       type: object
       required: [kind, ids]

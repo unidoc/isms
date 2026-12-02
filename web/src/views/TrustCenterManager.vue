@@ -47,6 +47,7 @@
         <div v-show="tab === 'content'" role="tabpanel">
           <div class="space-y-10">
             <TrustDocumentsSection @changed="loadSettings" />
+            <TrustContentSection @changed="loadSettings" />
             <TrustCertificationsSection />
             <TrustSubprocessorsSection />
           </div>
@@ -74,6 +75,7 @@ import { renderApiError } from '../composables/useApiError.js'
 import { useCurrentOrg } from '../composables/useCurrentOrg.js'
 import { publicAddress, previewAddress, trustDomainAddress } from '../utils/trustManager.js'
 import TrustDocumentsSection from '../components/trust/TrustDocumentsSection.vue'
+import TrustContentSection from '../components/trust/TrustContentSection.vue'
 import TrustCertificationsSection from '../components/trust/TrustCertificationsSection.vue'
 import TrustSubprocessorsSection from '../components/trust/TrustSubprocessorsSection.vue'
 import TrustSettingsForm from '../components/trust/TrustSettingsForm.vue'

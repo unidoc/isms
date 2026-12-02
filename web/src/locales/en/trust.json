@@ -87,6 +87,13 @@
       "col_purpose": "Purpose",
       "col_location": "Location",
       "col_data": "Data categories"
+    },
+    "cards": {
+      "source": "Source: {title}"
+    },
+    "updates": {
+      "show_all": "Show all updates",
+      "show_fewer": "Show fewer updates"
     }
   },
   "signin": {

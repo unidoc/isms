@@ -87,6 +87,13 @@
       "col_purpose": "目的",
       "col_location": "場所",
       "col_data": "データの種類"
+    },
+    "cards": {
+      "source": "出典: {title}"
+    },
+    "updates": {
+      "show_all": "すべての更新を表示",
+      "show_fewer": "更新を一部のみ表示"
     }
   },
   "signin": {

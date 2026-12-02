@@ -341,10 +341,14 @@ func (d *DB) GetTaskByIdentifier(ctx context.Context, orgID int, identifier stri
 	return &t, nil
 }
 
+// overdueTaskPredicate is the one definition of "overdue", on alias t: still
+// open or in progress and the due day has ended, on the UTC day (the session
+// runs in UTC). The Tasks stat tile, its list filter and OverdueTasks share it.
+const overdueTaskPredicate = `t.status IN ('open','in_progress') AND t.due_date < CURRENT_DATE`
+
 // OverdueTasks returns tasks past their due date that aren't done/cancelled.
-// Overdue once the due day has ended, on the UTC day (the session runs in UTC).
 func (d *DB) OverdueTasks(ctx context.Context, orgID int, viewer TaskViewer) ([]Task, error) {
-	return d.ListTasksWhere(ctx, orgID, viewer, `status NOT IN ('done','cancelled') AND due_date < CURRENT_DATE`, 100)
+	return d.ListTasksWhere(ctx, orgID, viewer, overdueTaskPredicate, 100)
 }
 
 // ListTasksWhere runs a task read with a caller-supplied WHERE fragment.
@@ -392,6 +396,7 @@ type TaskStats struct {
 	High       int `json:"high"`
 	Medium     int `json:"medium"`
 	Low        int `json:"low"`
+	Overdue    int `json:"overdue"`
 }
 
 // TaskStats returns counts by status and priority for the org, scoped to what the
@@ -410,11 +415,12 @@ func (d *DB) TaskStats(ctx context.Context, orgID int, viewer TaskViewer) (*Task
 			count(*) FILTER (WHERE t.priority = 'critical'),
 			count(*) FILTER (WHERE t.priority = 'high'),
 			count(*) FILTER (WHERE t.priority = 'medium'),
-			count(*) FILTER (WHERE t.priority = 'low')
+			count(*) FILTER (WHERE t.priority = 'low'),
+			count(*) FILTER (WHERE `+overdueTaskPredicate+`)
 		FROM tasks t
 		WHERE t.organization_id = $1 AND t.deleted_at IS NULL`+vis,
 		append([]interface{}{orgID}, vargs...)...).Scan(&s.Total, &s.Open, &s.InProgress, &s.Done, &s.Cancelled,
-		&s.Critical, &s.High, &s.Medium, &s.Low)
+		&s.Critical, &s.High, &s.Medium, &s.Low, &s.Overdue)
 	if err != nil {
 		return nil, err
 	}
@@ -446,6 +452,9 @@ func (d *DB) PaginatedTasks(ctx context.Context, orgID int, viewer TaskViewer, p
 		// "active" is a filter pseudo-status: open + in_progress (the work that
 		// still needs attention), so done/cancelled don't clutter the default view.
 		where += ` AND t.status IN ('open','in_progress')`
+	} else if p.Involving == "" && p.Status == "overdue" {
+		// "overdue" is the other pseudo-status: the tasks the Overdue tile counts.
+		where += ` AND ` + overdueTaskPredicate
 	} else if p.Involving == "" && p.Status != "" {
 		where += fmt.Sprintf(` AND t.status = $%d`, idx)
 		args = append(args, p.Status)

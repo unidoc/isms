@@ -9,7 +9,8 @@
     "incidents": "Insiden",
     "changes": "Perubahan",
     "corrective_actions": "TK",
-    "suggestions": "Saran"
+    "suggestions": "Saran",
+    "trust_requests": "Permintaan akses"
   },
   "comments": {
     "empty": "Tidak ada komentar terbuka yang memerlukan perhatian Anda",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Tetap terapkan",
     "apply_stale_body": "Entitas telah berubah sejak saran ini dibuat. Tetap terapkan?"
   },
-  "needs_action": "Perlu tindakan"
+  "needs_action": "Perlu tindakan",
+  "trust_requests": {
+    "empty": "Tidak ada permintaan akses pusat kepercayaan yang terbuka.",
+    "asking": "Meminta: {items}",
+    "review": "Tinjau"
+  }
 }

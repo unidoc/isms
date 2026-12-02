@@ -255,3 +255,36 @@ test('the same when redeeming returns it', async () => {
   assert.ok(html.includes('data-trust="domain-blocked"') && html.includes('gmail.com'), html)
   assert.ok(html.includes('data-trust="request-new"') && !html.includes('data-trust="form-error"'), html)
 })
+
+// The link of an access request (#527): the redeem answer says what became of the
+// request, and the page the visitor lands on says it once.
+test('a link that came from the request form: no name or company asked, and the outcome is handed to the trust page', async () => {
+  const { takeTrustRequestNotice } = await import('../src/utils/trustRequestNotice.js')
+  for (const status of ['created', 'merged', 'already_granted', 'limit', 'not_requestable']) {
+    setLocation(`#visitor_token=${TOKEN}`)
+    stub({ inspect: () => json(200, { email: 'new@auditco.test', needs_profile: false }), session: () => json(200, { visitor: { email: 'new@auditco.test', name: 'N', company: 'C' }, request: { status } }) })
+    const navs = []
+    const html = await mount(props({ onNavigate: p => navs.push(p) }), async (host, settle) => {
+      assert.equal(host.querySelector('[data-trust=name]'), null)
+      assert.equal(host.querySelector('[data-trust=company]'), null)
+      host.querySelector('[data-trust=confirm-submit]').click()
+      await settle(() => navs.length > 0)
+    })
+    assert.ok(html)
+    assert.deepEqual(navs, ['/acme/trust'])
+    assert.equal(takeTrustRequestNotice('acme'), status)
+    assert.equal(takeTrustRequestNotice('acme'), '', 'said once')
+  }
+})
+
+test('a plain sign-in leaves no request notice behind', async () => {
+  const { takeTrustRequestNotice } = await import('../src/utils/trustRequestNotice.js')
+  setLocation(`#visitor_token=${TOKEN}`)
+  stub()
+  const navs = []
+  await mount(props({ onNavigate: p => navs.push(p) }), async (host, settle) => {
+    host.querySelector('[data-trust=confirm-submit]').click()
+    await settle(() => navs.length > 0)
+  })
+  assert.equal(takeTrustRequestNotice('acme'), '')
+})

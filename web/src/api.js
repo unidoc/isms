@@ -322,6 +322,11 @@ export const api = {
   trustInspectLink: (slug, token) => publicPostJSON(`${API}/trust/${encodeURIComponent(slug)}/visitor/link/inspect`, { token }),
   trustSignIn: (slug, token, name, company) => publicPostJSON(`${API}/trust/${encodeURIComponent(slug)}/visitor/session`, { token, name, company }),
   trustSignOut: (slug) => publicPostJSON(`${API}/trust/${encodeURIComponent(slug)}/visitor/sign-out`, {}),
+  // Access requests for restricted items (#527): the visitor's own requests, and
+  // sending one (signed in: created at once; not signed in: a confirming link is
+  // emailed).
+  trustRequests: (slug) => publicGetJSON(`${API}/trust/${encodeURIComponent(slug)}/requests`),
+  trustRequestAccess: (slug, body) => publicPostJSON(`${API}/trust/${encodeURIComponent(slug)}/requests`, body),
   // The click-through NDA (#525): the current text for a signed-in visitor, and
   // the acceptance of the version whose hash is given.
   trustNDA: (slug) => publicGetJSON(`${API}/trust/${encodeURIComponent(slug)}/nda`),
@@ -377,6 +382,10 @@ export const api = {
   listTrustVisitors: () => fetchJSON(`${API}/trust-center/visitors`),
   revokeTrustVisitorSessions: (id) => postJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/revoke-sessions`, {}),
   setTrustVisitorBlocked: (id, blocked) => putJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/blocked`, { blocked }),
+  // Access requests, manager side (#527). Every decision is one call per request.
+  listTrustRequests: (params) => fetchJSON(`${API}/trust-center/requests${trustAccessQuery(params)}`),
+  decideTrustRequest: (id, decisions) => postJSON(`${API}/trust-center/requests/${encodeURIComponent(id)}/decide`, { decisions }),
+  revokeTrustRequestItem: (id) => postJSON(`${API}/trust-center/requests/items/${encodeURIComponent(id)}/revoke`, {}),
   listTrustAccessItems: () => fetchJSON(`${API}/trust-center/access-log/items`),
   eraseTrustVisitor: (id) => deleteNoContent(`${API}/trust-center/visitors/${encodeURIComponent(id)}`),
   listTrustAccessLog: (params) => fetchJSON(`${API}/trust-center/access-log${trustAccessQuery(params)}`),

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // The runner records migrations by file name, and every append to the unreleased
@@ -93,6 +94,35 @@ func TestV100MigrationReRunsOnPopulatedData(t *testing.T) {
 		t.Fatalf("precondition: access log rows: %v", err)
 	}
 
+	// Access requests (#527): a request with an item in every status, and a draft
+	// tied to a sign-in link. Their tables, foreign keys, partial unique index and
+	// CHECKs must survive the file running again with the rows in place.
+	var requestID, linkID int64
+	if err := d.pool.QueryRow(ctx, `
+		INSERT INTO trust_access_requests (organization_id, visitor_id, reason, message)
+		VALUES ($1, $2, 'auditor', 'for the audit') RETURNING id`, orgID, visitorID).Scan(&requestID); err != nil {
+		t.Fatalf("precondition: access request: %v", err)
+	}
+	for _, status := range []string{"pending", "approved", "denied", "revoked", "expired"} {
+		if _, err := d.pool.Exec(ctx, `
+			INSERT INTO trust_access_request_items (request_id, organization_id, visitor_id, item_kind, item_ref, item_title, status, expires_at)
+			VALUES ($1, $2, $3, 'document', 'pol-1', 'Policy', $4, now() + interval '1 day')`, requestID, orgID, visitorID, status); err != nil {
+			t.Fatalf("precondition: request item %s: %v", status, err)
+		}
+	}
+	if err := d.pool.QueryRow(ctx, `
+		INSERT INTO trust_visitor_links (organization_id, email, token_hash, expires_at)
+		VALUES ($1, 'draft-migration-test@example.test', $2, now() + interval '1 hour') RETURNING id`,
+		orgID, fmt.Sprintf("rerun-%d", time.Now().UnixNano())).Scan(&linkID); err != nil {
+		t.Fatalf("precondition: link: %v", err)
+	}
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO trust_access_request_drafts (organization_id, link_id, email, name, company, reason, message, item_public_ids)
+		VALUES ($1, $2, 'draft-migration-test@example.test', 'Ada', 'Audit Co', 'prospective_customer', 'hello',
+		        ARRAY['00000000-0000-4000-8000-000000000001'::uuid])`, orgID, linkID); err != nil {
+		t.Fatalf("precondition: access request draft: %v", err)
+	}
+
 	if _, err := d.pool.Exec(ctx, string(sqlText)); err != nil {
 		t.Fatalf("re-running %s on a populated database: %v", filepath.Base(files[0]), err)
 	}
@@ -110,5 +140,12 @@ func TestV100MigrationReRunsOnPopulatedData(t *testing.T) {
 	if err := d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM trust_access_log WHERE organization_id = $1),
 		(SELECT access_log_retention_years FROM trust_center_settings WHERE organization_id = $1)`, orgID).Scan(&rows, &years); err != nil || rows != 5 || years != 7 {
 		t.Errorf("after the re-run: %d access log rows (want 5), retention %d (want 7), err %v", rows, years, err)
+	}
+	var reqs, reqItems, drafts int
+	if err := d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM trust_access_requests WHERE organization_id = $1),
+		(SELECT count(*) FROM trust_access_request_items WHERE organization_id = $1),
+		(SELECT count(*) FROM trust_access_request_drafts WHERE organization_id = $1)`, orgID).Scan(&reqs, &reqItems, &drafts); err != nil ||
+		reqs != 1 || reqItems != 5 || drafts != 1 {
+		t.Errorf("after the re-run: %d requests (want 1), %d request items (want 5), %d drafts (want 1), err %v", reqs, reqItems, drafts, err)
 	}
 }

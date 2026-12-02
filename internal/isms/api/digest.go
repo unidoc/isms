@@ -23,6 +23,7 @@ const (
 	digestIncidents         = "Incidents"
 	digestCorrectiveActions = "Corrective actions"
 	digestSuggestions       = "Suggestions"
+	digestTrustRequests     = "Trust requests"
 )
 
 // digestInboxLimit is the page size the web Inbox asks for (MINE.limit).
@@ -174,6 +175,32 @@ func BuildDigest(ctx context.Context, d *db.DB, orgID int, email, role string) (
 		items = append(items, mail.DigestItem{Ref: s.EntityType, Title: s.Title, Detail: "Suggested by " + s.SuggestedBy, Path: "/inbox/suggestions"})
 	}
 	add(digestSuggestions, items)
+
+	// Access requests for restricted trust center items wait on managers only.
+	// One item per open request, the same set the Trust Center screen lists as
+	// open; the visitor's message is not shown, it is text they typed.
+	if canAct {
+		reqs, err := d.ListTrustAccessRequests(ctx, orgID, db.TrustAccessRequestFilter{OpenOnly: true, Limit: digestInboxLimit})
+		if err != nil {
+			return fail("trust requests", err)
+		}
+		items = nil
+		for _, r := range reqs {
+			var titles []string
+			for _, it := range r.Items {
+				if it.EffectiveStatus == db.TrustItemPending {
+					titles = append(titles, it.Title)
+				}
+			}
+			who := r.VisitorEmail
+			if r.VisitorCompany != "" {
+				who += ", " + r.VisitorCompany
+			}
+			items = append(items, mail.DigestItem{Ref: trustReasonLabel(r.Reason), Title: who,
+				Detail: "Asks for: " + strings.Join(titles, ", "), Path: "/trust-center?tab=requests"})
+		}
+		add(digestTrustRequests, items)
+	}
 
 	overdue, err := d.GetOverdueSummary(ctx, orgID, viewer)
 	if err != nil {
@@ -361,4 +388,17 @@ func runDigests(ctx context.Context, d *db.DB, orgs []db.Organization, m *mail.M
 		}
 	}
 	return res
+}
+
+// trustReasonLabel is a request's reason as a short phrase for mail.
+func trustReasonLabel(reason string) string {
+	switch reason {
+	case db.TrustReasonExistingCustomer:
+		return "Existing customer"
+	case db.TrustReasonProspectiveCustomer:
+		return "Prospective customer"
+	case db.TrustReasonAuditor:
+		return "Auditor"
+	}
+	return "Other"
 }

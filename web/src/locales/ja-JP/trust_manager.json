@@ -5,7 +5,8 @@
     "content": "コンテンツ",
     "settings": "設定",
     "visitors": "訪問者",
-    "access": "アクセスログ"
+    "access": "アクセスログ",
+    "requests": "リクエスト"
   },
   "not_allowed": "トラストセンターを管理できるのは管理者とマネージャーのみです。",
   "load_error": "トラストセンターを読み込めませんでした: {message}",
@@ -152,7 +153,9 @@
     "erase": "消去",
     "erase_title": "この人のデータを削除します。アクセスログのエントリはIPアドレスなしで保持されます。",
     "erase_confirm": "{email} を消去しますか? 名前、会社名、サインインリンク、セッション、NDAの同意が削除されます。アクセスログのエントリはIPアドレスなしで保持されます。この操作は元に戻せません。",
-    "erase_blocked_note": "この人はブロックされています。消去するとブロックも解除されるため、このアドレスで再びサインインできるようになります。"
+    "erase_blocked_note": "この人はブロックされています。消去するとブロックも解除されるため、このアドレスで再びサインインできるようになります。",
+    "access": "アクセス",
+    "access_title": "この人のアクセスリクエストと付与を表示します。"
   },
   "warnings": {
     "email_not_configured": "メールが設定されていません。訪問者はサインインできません。ログイン必須の文書には代わりにセキュリティ連絡先が表示されます。",
@@ -310,11 +313,63 @@
       "blocked": "ブロック",
       "unblocked": "ブロック解除",
       "sessions_revoked": "セッションを取り消し",
-      "erased": "消去"
+      "erased": "消去",
+      "requested": "アクセスをリクエスト",
+      "approved": "アクセスを承認",
+      "denied": "アクセスを拒否",
+      "revoked": "アクセスを取り消し",
+      "expired": "アクセス期限切れ"
     },
     "kind": {
       "document": "文書",
       "certification": "認証"
     }
+  },
+  "requests": {
+    "heading": "アクセスリクエスト",
+    "intro": "訪問者が制限付き項目をここでリクエストします。項目ごとに、終了日を付けて承認するか、拒否するかを決めます。承認したアクセスは終了日（UTC）または取り消し時に終了します。",
+    "filter_label": "リクエストを表示",
+    "filter_open": "未処理",
+    "filter_all": "すべて",
+    "visitor_chip": "訪問者: {who}",
+    "visitor_chip_id": "訪問者 {id}",
+    "clear_visitor": "すべての訪問者を表示",
+    "loading": "リクエストを読み込み中...",
+    "empty_open": "未処理のアクセスリクエストはありません。",
+    "empty_all": "アクセスリクエストはまだありません。",
+    "empty_visitor": "この訪問者のアクセスリクエストはありません。",
+    "load_more": "さらに読み込む",
+    "reason": {
+      "existing_customer": "既存のお客様",
+      "prospective_customer": "見込みのお客様",
+      "auditor": "監査人",
+      "other": "その他"
+    },
+    "decision_label": "{title}の判断",
+    "approve": "承認",
+    "deny": "拒否",
+    "undecided": "未決定",
+    "end_date": "アクセス最終日",
+    "end_date_hint": "アクセスはこの日の終わり（UTC）まで有効です。",
+    "no_end_date": "終了日なし",
+    "save": "判断を保存",
+    "saving": "保存中...",
+    "save_none": "少なくとも1つの項目で承認または拒否を選択してください。",
+    "save_end_date": "アクセス最終日を入力するか、終了日なしを選択してください。",
+    "save_error": "判断を保存できませんでした: {message}",
+    "unavailable_note": "すでに利用できません。拒否のみ可能です。",
+    "approved_until": "{date}まで承認",
+    "approved_no_end": "承認済み（終了日なし）",
+    "decided_tip": "判断: {by} · {time}",
+    "status": {
+      "denied": "拒否",
+      "revoked": "取り消し済み",
+      "expired": "期限切れ",
+      "unavailable": "すでに利用できません"
+    },
+    "revoked_tip": "取り消し: {by} · {time}",
+    "revoke": "取り消す",
+    "revoke_confirm": "{email}の{title}へのアクセスを取り消しますか？ アクセスはすぐに失われます。",
+    "revoke_error": "アクセスを取り消せませんでした: {message}"
   }
 }

@@ -545,6 +545,18 @@ func (d *DB) PaginatedReviews(ctx context.Context, orgID int, p ReviewListParams
 }
 
 // IsUserAgent checks if a user is an agent account.
+// IsUserAgentErr reports whether the user is an agent identity, and the error of
+// a lookup that failed (a missing user is not an agent, without an error). Use it
+// where a wrong "no" would open a door.
+func (d *DB) IsUserAgentErr(ctx context.Context, email string) (bool, error) {
+	var isAgent bool
+	err := d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return isAgent, err
+}
+
 func (d *DB) IsUserAgent(ctx context.Context, email string) bool {
 	var isAgent bool
 	err := d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent)

@@ -5,7 +5,8 @@
     "content": "Conteúdo",
     "settings": "Configurações",
     "visitors": "Visitantes",
-    "access": "Log de acessos"
+    "access": "Log de acessos",
+    "requests": "Solicitações"
   },
   "not_allowed": "Somente administradores e gerentes podem gerenciar a central de confiança.",
   "load_error": "Não foi possível carregar a central de confiança: {message}",
@@ -152,7 +153,9 @@
     "erase": "Apagar",
     "erase_title": "Apaga os dados desta pessoa. As entradas dela no log de acessos são mantidas sem o endereço IP.",
     "erase_confirm": "Apagar {email}? O nome, a empresa, os links de entrada, as sessões e as aceitações do NDA serão apagados. As entradas do log de acessos são mantidas sem o endereço IP. Isso não pode ser desfeito.",
-    "erase_blocked_note": "Esta pessoa está bloqueada: apagar também remove o bloqueio, então ela poderia entrar novamente com este endereço."
+    "erase_blocked_note": "Esta pessoa está bloqueada: apagar também remove o bloqueio, então ela poderia entrar novamente com este endereço.",
+    "access": "Acesso",
+    "access_title": "Mostra as solicitações de acesso e as concessões desta pessoa."
   },
   "warnings": {
     "email_not_configured": "O e-mail não está configurado: os visitantes não podem entrar. Os documentos com login mostram o contato de segurança.",
@@ -310,11 +313,63 @@
       "blocked": "Bloqueado",
       "unblocked": "Desbloqueado",
       "sessions_revoked": "Sessões revogadas",
-      "erased": "Apagado"
+      "erased": "Apagado",
+      "requested": "Solicitou acesso",
+      "approved": "Aprovou o acesso",
+      "denied": "Negou o acesso",
+      "revoked": "Revogou o acesso",
+      "expired": "Acesso expirado"
     },
     "kind": {
       "document": "Documento",
       "certification": "Certificação"
     }
+  },
+  "requests": {
+    "heading": "Solicitações de acesso",
+    "intro": "Aqui os visitantes solicitam itens restritos. Decida cada item separadamente: aprove com uma data de término ou negue. O acesso aprovado termina na data de término (UTC) ou quando você o revoga.",
+    "filter_label": "Mostrar solicitações",
+    "filter_open": "Abertas",
+    "filter_all": "Todas",
+    "visitor_chip": "Visitante: {who}",
+    "visitor_chip_id": "Visitante {id}",
+    "clear_visitor": "Mostrar todos os visitantes",
+    "loading": "Carregando solicitações...",
+    "empty_open": "Nenhuma solicitação de acesso em aberto.",
+    "empty_all": "Ainda não há solicitações de acesso.",
+    "empty_visitor": "Este visitante não tem solicitações de acesso.",
+    "load_more": "Carregar mais",
+    "reason": {
+      "existing_customer": "Cliente atual",
+      "prospective_customer": "Possível cliente",
+      "auditor": "Auditor",
+      "other": "Outro"
+    },
+    "decision_label": "Decisão para {title}",
+    "approve": "Aprovar",
+    "deny": "Negar",
+    "undecided": "Sem decisão",
+    "end_date": "Último dia de acesso",
+    "end_date_hint": "O acesso é válido até o fim deste dia (UTC).",
+    "no_end_date": "Sem data de término",
+    "save": "Salvar decisões",
+    "saving": "Salvando...",
+    "save_none": "Escolha Aprovar ou Negar para pelo menos um item.",
+    "save_end_date": "Informe o último dia de acesso ou escolha Sem data de término.",
+    "save_error": "Não foi possível salvar as decisões: {message}",
+    "unavailable_note": "Não está mais disponível. Só pode ser negado.",
+    "approved_until": "Aprovado até {date}",
+    "approved_no_end": "Aprovado, sem data de término",
+    "decided_tip": "Decidido por {by} · {time}",
+    "status": {
+      "denied": "Negado",
+      "revoked": "Revogado",
+      "expired": "Expirado",
+      "unavailable": "Não está mais disponível"
+    },
+    "revoked_tip": "Revogado por {by} · {time}",
+    "revoke": "Revogar",
+    "revoke_confirm": "Revogar o acesso a {title} para {email}? O acesso é perdido imediatamente.",
+    "revoke_error": "Não foi possível revogar o acesso: {message}"
   }
 }

@@ -176,6 +176,18 @@ const (
 	// CodeTrustNDAOutdated: the visitor accepted an NDA version that is no longer
 	// the current one; the response carries the current one (#525).
 	CodeTrustNDAOutdated = "trust_nda_outdated"
+	// Access requests (#527): the visitor has the most open requests allowed
+	// (params.count); an item is not a restricted item that can be requested, which
+	// covers an unknown, hidden, unservable and not restricted one alike.
+	CodeTrustRequestLimit              = "trust_request_limit"
+	CodeTrustRequestItemNotRequestable = "trust_request_item_not_requestable"
+	// Deciding access requests (#527): the item was decided already; it is no
+	// longer a published, visible, restricted item (approving it is refused,
+	// denying it is fine); the grant to revoke is not active (never approved,
+	// revoked, or past its end date).
+	CodeTrustRequestItemNotPending  = "trust_request_item_not_pending"
+	CodeTrustRequestItemUnavailable = "trust_request_item_unavailable"
+	CodeTrustGrantNotActive         = "trust_grant_not_active"
 	// Subprocessors (#522): the supplier is terminated or has no data access
 	// (params.value says which); it is already on the list.
 	CodeTrustSubprocessorIneligible       = "trust_subprocessor_ineligible"
@@ -287,6 +299,12 @@ var errorMessages = map[string]string{
 	CodeTrustVisitorProfileRequired: "enter your name and company to continue",
 	CodeTrustOverviewNotPublic:      "this document is published as gated or restricted, so it cannot be the public overview",
 	CodeTrustNDAOutdated:            "the NDA has changed since you opened it — read the current version and accept it again",
+
+	CodeTrustRequestLimit:              "you already have {count} open access requests — wait for a decision before asking for more",
+	CodeTrustRequestItemNotRequestable: "one of the items cannot be requested",
+	CodeTrustRequestItemNotPending:     "this item was already decided — reload the request",
+	CodeTrustRequestItemUnavailable:    "this item is no longer published as restricted, so it cannot be approved — deny it instead",
+	CodeTrustGrantNotActive:            "this access is not active: it was never approved, or it was revoked or has ended",
 
 	CodeTrustSubprocessorIneligible:       "this supplier cannot be published as a subprocessor ({value})",
 	CodeTrustSubprocessorAlreadyPublished: "this supplier is already published as a subprocessor",

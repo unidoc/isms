@@ -68,6 +68,7 @@ import api from '../api.js'
 import { t } from '../i18n.js'
 import { applyConfigLocales } from '../composables/useLocale.js'
 import { applyBrandColor } from '../utils/brandColor.js'
+import { setTrustRequestNotice } from '../utils/trustRequestNotice.js'
 
 const props = defineProps({
   slug: { type: String, default: '' },
@@ -186,7 +187,9 @@ async function submit() {
   }
   submitting.value = true
   try {
-    await api.trustSignIn(props.slug, token, needsProfile.value ? n : undefined, needsProfile.value ? c : undefined)
+    const r = await api.trustSignIn(props.slug, token, needsProfile.value ? n : undefined, needsProfile.value ? c : undefined)
+    // A link that came from the request form says what became of the request.
+    setTrustRequestNotice(props.slug, r && r.request && r.request.status)
     emit('navigate', root.value)
   } catch (err) {
     if (err && err.code === 'trust_visitor_profile_required') {

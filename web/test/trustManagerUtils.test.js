@@ -158,3 +158,10 @@ test('changedSettings: domains by mode, privacy URL, and spelling/order are not 
   // a form without the new fields (older callers) changes nothing about them
   assert.deepEqual(changedSettings({ enabled: false, security_contact: 'x', default_access_level: 'gated' }, { enabled: false, security_contact: 'y', default_access_level: 'gated' }), { security_contact: 'y' })
 })
+
+test('changedSettings: the access log retention is sent only when it differs (3 when the server sent none)', () => {
+  const orig = { enabled: false, security_contact: '', default_access_level: 'gated', access_log_retention_years: 5 }
+  assert.deepEqual(changedSettings(orig, { ...orig }), {})
+  assert.deepEqual(changedSettings(orig, { ...orig, access_log_retention_years: 7 }), { access_log_retention_years: 7 })
+  assert.deepEqual(changedSettings({ ...orig, access_log_retention_years: undefined }, { ...orig, access_log_retention_years: 3 }), {})
+})

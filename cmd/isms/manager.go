@@ -64,6 +64,15 @@ func runManager(quiet bool) error {
 	// Global cleanup: expired tokens and sessions
 	d.CleanupExpired(ctx)
 
+	// Trust center access log rows past each organization's retention. A failure
+	// is printed even under --quiet, like a failing organization below: cron mails
+	// any output, which is what it should do.
+	if n, err := d.PruneTrustAccessLog(ctx); err != nil {
+		fmt.Printf("[access log] error: %v\n", err)
+	} else if n > 0 && !quiet {
+		fmt.Printf("Access log: deleted %d entries past the retention\n", n)
+	}
+
 	orgs, err := d.ListOrganizations(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to list organizations: %w", err)

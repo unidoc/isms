@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 // FIRST, before any import that reaches vue: see support/renderSfc.js.
 import { compileSfc, renderSfcSettled } from './support/renderSfc.js'
+import { renderRouted } from './support/renderRouted.js'
 
 const View = await compileSfc(new URL('../src/views/TrustCenterManager.vue', import.meta.url).pathname, { stubChildren: true })
 
@@ -93,9 +94,9 @@ test('both tab panels stay mounted so switching tabs cannot drop unsaved edits',
     await flush()
     after = state()
   })
-  // content, visitors, settings
-  assert.deepEqual(before, [false, true, true])
-  assert.deepEqual(after, [true, true, false])
+  // content, visitors, access log, settings
+  assert.deepEqual(before, [false, true, true, true])
+  assert.deepEqual(after, [true, true, true, false])
 })
 
 // ---- warnings (#524) ----
@@ -194,4 +195,24 @@ test('switching tabs reads the settings again', async () => {
     after = calls.filter(p => p === '/trust-center/settings').length
   })
   assert.equal(after, before + 1)
+})
+
+test('the tabs are Content, Visitors, Access log, Settings, in that order, and ?tab=access opens the Access log', async () => {
+  stub('admin')
+  const html = await renderSfcSettled(View, {}, ready, async () => { await flush() })
+  const tabs = [...html.matchAll(/data-trust-tab="(\w+)"/g)].map(m => m[1])
+  assert.deepEqual(tabs, ['content', 'visitors', 'access', 'settings'])
+  assert.ok(html.includes('>Access log<'), html)
+})
+
+test('?tab=access opens the Access log panel and the tab is selected', async () => {
+  stub('admin')
+  let panels, selected
+  await renderRouted(View, { query: { tab: 'access' }, ready, interact: async (host) => {
+    await flush()
+    panels = [...host.querySelectorAll('[role="tabpanel"]')].map(p => p.style.display === 'none')
+    selected = host.querySelector('[aria-selected="true"]').getAttribute('data-trust-tab')
+  } })
+  assert.deepEqual(panels, [true, true, false, true])
+  assert.equal(selected, 'access')
 })

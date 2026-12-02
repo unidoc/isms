@@ -90,6 +90,15 @@
         <p v-if="domainsError" class="text-xs text-red-400 mt-1" data-trust="domains-error">{{ $t('trust_manager.settings.domains_error') }}</p>
       </div>
 
+      <div>
+        <label for="trust-retention" class="block text-sm font-medium text-slate-200 mb-1">{{ $t('trust_manager.settings.retention_label') }}</label>
+        <select id="trust-retention" v-model.number="form.access_log_retention_years" data-trust="retention"
+          class="px-3 py-2 text-sm bg-slate-800 border border-slate-700 rounded-lg text-slate-200">
+          <option v-for="n in RETENTION_YEARS" :key="n" :value="n">{{ $t('trust_manager.settings.retention_years', n) }}</option>
+        </select>
+        <p class="text-xs text-slate-500 mt-1">{{ $t('trust_manager.settings.retention_help') }}</p>
+      </div>
+
       <div class="flex items-center gap-3">
         <button type="submit" data-trust="save" :disabled="busy || !dirty"
           class="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-50 disabled:cursor-not-allowed">{{ $t('common.action.save') }}</button>
@@ -189,6 +198,7 @@ const emit = defineEmits(['saved'])
 const { t } = useI18n()
 
 const levels = ['public', 'gated', 'restricted']
+const RETENTION_YEARS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 const levelLabel = (lvl) => t('trust_manager.level.' + lvl)
 const form = reactive({})
 const busy = ref(false)
@@ -225,6 +235,7 @@ function fromSettings(st) {
     overview_document_id: st.overview_document_id || null,
     privacy_notice_url: st.privacy_notice_url || '',
     nda_document_id: st.nda_document_id || null,
+    access_log_retention_years: st.access_log_retention_years || 3,
     ndaSkipText: (st.nda_skip_domains || []).join('\n'),
     // 'default' = the built-in list (null on the wire), 'custom' = the list below.
     domainsMode: st.blocked_email_domains_default === false ? 'custom' : 'default',

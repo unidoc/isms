@@ -426,7 +426,7 @@ func (s *Server) trustVisitorSession(c echo.Context, org *db.Organization, setti
 	}
 	raw, hash := newHashedToken()
 	v, err := s.db.RedeemTrustVisitorLink(c.Request().Context(), org.ID, hashToken(body.Token),
-		body.Name, body.Company, hash, trustSessionTTL)
+		body.Name, body.Company, hash, trustSessionTTL, c.RealIP())
 	switch {
 	case errors.Is(err, db.ErrTrustLinkInvalid):
 		return trustVisitorReply(c, apiError(http.StatusBadRequest, CodeTrustLinkInvalid))

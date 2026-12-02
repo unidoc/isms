@@ -4,7 +4,8 @@
     "label": "Secciones del centro de confianza",
     "content": "Contenido",
     "settings": "Ajustes",
-    "visitors": "Visitantes"
+    "visitors": "Visitantes",
+    "access": "Registro de accesos"
   },
   "not_allowed": "Solo los administradores y gestores pueden gestionar el centro de confianza.",
   "load_error": "No se pudo cargar el centro de confianza: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "No se puede leer el documento del NDA: los elementos con acceso están bloqueados para todos los visitantes.",
     "nda_skip_label": "Dominios sin NDA",
     "nda_skip_help": "Un dominio por línea. example.com solo coincide con ese dominio; *.example.com coincide con sus subdominios, no con example.com. Los visitantes de estos dominios no necesitan aceptar el NDA (su correo se verifica al iniciar sesión).",
-    "nda_skip_error": "Revisa la lista: cada entrada debe ser un dominio como example.com o *.example.com, con un máximo de 500."
+    "nda_skip_error": "Revisa la lista: cada entrada debe ser un dominio como example.com o *.example.com, con un máximo de 500.",
+    "retention_label": "Conservar el registro de accesos durante",
+    "retention_years": "{count} año | {count} años",
+    "retention_help": "La limpieza diaria elimina las entradas más antiguas. Si reduces este valor, las entradas más antiguas se eliminan en la próxima limpieza."
   },
   "preview": {
     "banner": "Vista previa: esto es lo que ven los visitantes",
@@ -142,7 +146,13 @@
     "nda_again": "Debe aceptar de nuevo (aceptó v{version})",
     "nda_not_yet": "Aún no aceptado",
     "nda_skipped": "Omitido (dominio permitido)",
-    "nda_unavailable": "NDA no disponible"
+    "nda_unavailable": "NDA no disponible",
+    "history": "Historial",
+    "history_title": "Muestra las entradas de esta persona en el registro de accesos.",
+    "erase": "Eliminar",
+    "erase_title": "Elimina los datos de esta persona. Sus entradas del registro de accesos se conservan sin la dirección IP.",
+    "erase_confirm": "¿Eliminar a {email}? Se eliminan su nombre, empresa, enlaces de inicio de sesión, sesiones y aceptaciones del NDA. Sus entradas del registro de accesos se conservan sin la dirección IP. Esta acción no se puede deshacer.",
+    "erase_blocked_note": "Está bloqueada: al eliminarla también se quita el bloqueo, por lo que podría volver a iniciar sesión con esta dirección."
   },
   "warnings": {
     "email_not_configured": "El correo no está configurado: los visitantes no pueden iniciar sesión. Los documentos con acceso muestran el contacto de seguridad.",
@@ -217,6 +227,48 @@
       "terminated": "Proveedor dado de baja",
       "no_data_access": "Sin acceso a datos",
       "deleted": "Proveedor eliminado"
+    }
+  },
+  "access": {
+    "heading": "Registro de accesos",
+    "download_csv": "Descargar CSV",
+    "download_error": "No se pudo descargar el registro de accesos: {message}",
+    "filter_visitor": "Visitante",
+    "all_visitors": "Todos los visitantes",
+    "filter_item": "Elemento",
+    "all_items": "Todos los elementos",
+    "filter_action": "Acción",
+    "all_actions": "Todas las acciones",
+    "filter_from": "Desde",
+    "filter_to": "Hasta",
+    "utc_hint": "Las fechas son días UTC; se incluyen ambos extremos.",
+    "clear_filters": "Borrar filtros",
+    "loading": "Cargando el registro de accesos...",
+    "empty": "Aún no hay actividad.",
+    "empty_filtered": "Ninguna entrada coincide con estos filtros.",
+    "load_more": "Cargar más",
+    "col_time": "Hora",
+    "col_visitor": "Visitante",
+    "col_action": "Acción",
+    "col_item": "Elemento",
+    "col_by": "Por",
+    "col_ip": "Dirección IP",
+    "deleted_visitor": "Visitante eliminado n.º {id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Inició sesión",
+      "nda_accepted": "Aceptó el NDA",
+      "nda_skipped": "Omitió el NDA (dominio permitido)",
+      "viewed": "Vio un documento",
+      "downloaded": "Descargó un archivo",
+      "blocked": "Bloqueado",
+      "unblocked": "Desbloqueado",
+      "sessions_revoked": "Sesiones revocadas",
+      "erased": "Eliminado"
+    },
+    "kind": {
+      "document": "Documento",
+      "certification": "Certificación"
     }
   }
 }

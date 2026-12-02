@@ -73,6 +73,26 @@ func TestV100MigrationReRunsOnPopulatedData(t *testing.T) {
 		}
 	}
 
+	// The access log (#526): rows of several actions (one with a visitor), and a
+	// non-default retention, must survive the file running again. The file may
+	// not touch the rows (the trigger would refuse), and the cutoff function and
+	// trigger are replaced under them.
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO trust_center_settings (organization_id, access_log_retention_years) VALUES ($1, 7)
+		ON CONFLICT (organization_id) DO UPDATE SET access_log_retention_years = 7`, orgID); err != nil {
+		t.Fatalf("precondition: retention setting: %v", err)
+	}
+	if _, err := d.pool.Exec(ctx, `
+		INSERT INTO trust_access_log (organization_id, visitor_id, action, actor, item_kind, item_ref, item_title, ip)
+		VALUES ($1, $2, 'viewed', NULL, 'document', 'pol-1', 'Policy', '192.0.2.1'),
+		       ($1, $2, 'signed_in', NULL, '', '', '', '192.0.2.1'),
+		       ($1, $2, 'blocked', 'mgr@example.test', '', '', '', ''),
+		       ($1, NULL, 'erased', 'mgr@example.test', '', '', '', ''),
+		       ($1, $2, 'requested', NULL, 'document', 'pol-1', 'Policy', '')`,
+		orgID, visitorID); err != nil {
+		t.Fatalf("precondition: access log rows: %v", err)
+	}
+
 	if _, err := d.pool.Exec(ctx, string(sqlText)); err != nil {
 		t.Fatalf("re-running %s on a populated database: %v", filepath.Base(files[0]), err)
 	}
@@ -85,5 +105,10 @@ func TestV100MigrationReRunsOnPopulatedData(t *testing.T) {
 		INSERT INTO document_versions (organization_id, document_id, version, commit_hash, file_path, created_by)
 		VALUES ($1, 'rerun-doc', '1.0', 'c9', 'documents/rerun-doc.md', 'migration-test@example.test')`, orgID); err == nil {
 		t.Error("two active versions with the same label were accepted")
+	}
+	var rows, years int
+	if err := d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM trust_access_log WHERE organization_id = $1),
+		(SELECT access_log_retention_years FROM trust_center_settings WHERE organization_id = $1)`, orgID).Scan(&rows, &years); err != nil || rows != 5 || years != 7 {
+		t.Errorf("after the re-run: %d access log rows (want 5), retention %d (want 7), err %v", rows, years, err)
 	}
 }

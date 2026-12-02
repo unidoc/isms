@@ -4,7 +4,8 @@
     "label": "Seções da central de confiança",
     "content": "Conteúdo",
     "settings": "Configurações",
-    "visitors": "Visitantes"
+    "visitors": "Visitantes",
+    "access": "Log de acessos"
   },
   "not_allowed": "Somente administradores e gerentes podem gerenciar a central de confiança.",
   "load_error": "Não foi possível carregar a central de confiança: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Não é possível ler o documento do NDA: os itens com login estão bloqueados para todos os visitantes.",
     "nda_skip_label": "Domínios dispensados do NDA",
     "nda_skip_help": "Um domínio por linha. example.com vale só para esse domínio; *.example.com vale para seus subdomínios, não para o próprio example.com. Visitantes desses domínios pulam o NDA (o e-mail deles é verificado no login).",
-    "nda_skip_error": "Verifique a lista: cada entrada deve ser um domínio como example.com ou *.example.com, com no máximo 500."
+    "nda_skip_error": "Verifique a lista: cada entrada deve ser um domínio como example.com ou *.example.com, com no máximo 500.",
+    "retention_label": "Manter o log de acessos por",
+    "retention_years": "{count} ano | {count} anos",
+    "retention_help": "As entradas mais antigas são apagadas pela limpeza diária. Reduzir este valor apaga as entradas mais antigas na próxima limpeza."
   },
   "preview": {
     "banner": "Pré-visualização: é isto que os visitantes veem",
@@ -142,7 +146,13 @@
     "nda_again": "Precisa aceitar novamente (aceitou v{version})",
     "nda_not_yet": "Ainda não aceito",
     "nda_skipped": "Dispensado (domínio permitido)",
-    "nda_unavailable": "NDA indisponível"
+    "nda_unavailable": "NDA indisponível",
+    "history": "Histórico",
+    "history_title": "Mostra as entradas desta pessoa no log de acessos.",
+    "erase": "Apagar",
+    "erase_title": "Apaga os dados desta pessoa. As entradas dela no log de acessos são mantidas sem o endereço IP.",
+    "erase_confirm": "Apagar {email}? O nome, a empresa, os links de entrada, as sessões e as aceitações do NDA serão apagados. As entradas do log de acessos são mantidas sem o endereço IP. Isso não pode ser desfeito.",
+    "erase_blocked_note": "Esta pessoa está bloqueada: apagar também remove o bloqueio, então ela poderia entrar novamente com este endereço."
   },
   "warnings": {
     "email_not_configured": "O e-mail não está configurado: os visitantes não podem entrar. Os documentos com login mostram o contato de segurança.",
@@ -217,6 +227,48 @@
       "terminated": "Fornecedor encerrado",
       "no_data_access": "Sem acesso a dados",
       "deleted": "Fornecedor excluído"
+    }
+  },
+  "access": {
+    "heading": "Log de acessos",
+    "download_csv": "Baixar CSV",
+    "download_error": "Não foi possível baixar o log de acessos: {message}",
+    "filter_visitor": "Visitante",
+    "all_visitors": "Todos os visitantes",
+    "filter_item": "Item",
+    "all_items": "Todos os itens",
+    "filter_action": "Ação",
+    "all_actions": "Todas as ações",
+    "filter_from": "De",
+    "filter_to": "Até",
+    "utc_hint": "As datas são dias UTC; os dois extremos estão incluídos.",
+    "clear_filters": "Limpar filtros",
+    "loading": "Carregando o log de acessos...",
+    "empty": "Nenhuma atividade ainda.",
+    "empty_filtered": "Nenhuma entrada corresponde a estes filtros.",
+    "load_more": "Carregar mais",
+    "col_time": "Hora",
+    "col_visitor": "Visitante",
+    "col_action": "Ação",
+    "col_item": "Item",
+    "col_by": "Por",
+    "col_ip": "Endereço IP",
+    "deleted_visitor": "Visitante apagado nº {id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Entrou",
+      "nda_accepted": "Aceitou o NDA",
+      "nda_skipped": "Pulou o NDA (domínio permitido)",
+      "viewed": "Viu um documento",
+      "downloaded": "Baixou um arquivo",
+      "blocked": "Bloqueado",
+      "unblocked": "Desbloqueado",
+      "sessions_revoked": "Sessões revogadas",
+      "erased": "Apagado"
+    },
+    "kind": {
+      "document": "Documento",
+      "certification": "Certificação"
     }
   }
 }

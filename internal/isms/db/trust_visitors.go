@@ -343,7 +343,7 @@ func (d *DB) GetTrustVisitorByEmail(ctx context.Context, orgID int, email string
 // leaving the link usable. The profile is written only when the visitor has
 // none yet (asked once); a returning visitor's name and company are never
 // overwritten.
-func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, name, company, sessionHash string, sessionTTL time.Duration) (*TrustVisitor, error) {
+func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, name, company, sessionHash string, sessionTTL time.Duration, ip string) (*TrustVisitor, error) {
 	name, company = strings.TrimSpace(name), strings.TrimSpace(company)
 	if utf8.RuneCountInString(name) > 200 {
 		return nil, trustInvalid("name is longer than 200 characters")
@@ -421,6 +421,9 @@ func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, n
 			INSERT INTO trust_visitor_sessions (organization_id, visitor_id, token_hash, expires_at, last_seen_at)
 			VALUES ($1, $2, $3, now() + make_interval(secs => $4), now())
 		`, orgID, id, sessionHash, sessionTTL.Seconds()); err != nil {
+			return err
+		}
+		if err = insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{VisitorID: id, Action: TrustLogSignedIn, IP: ip}); err != nil {
 			return err
 		}
 		out, err = scanTrustVisitor(tx.QueryRow(ctx, `
@@ -502,24 +505,33 @@ func (d *DB) RevokeTrustVisitorSession(ctx context.Context, orgID int, tokenHash
 }
 
 // RevokeTrustVisitorSessions ends every active session of a visitor and
-// returns how many it ended.
-func (d *DB) RevokeTrustVisitorSessions(ctx context.Context, orgID int, visitorID int64) (int, error) {
+// returns how many it ended. The manager action is logged (actor, ip) even when
+// no session was active; for an unknown visitor or another organization's, it
+// ends nothing and logs nothing.
+func (d *DB) RevokeTrustVisitorSessions(ctx context.Context, orgID int, visitorID int64, actor, ip string) (int, error) {
 	var n int
 	err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE trust_visitor_sessions SET revoked_at = now()
 			WHERE organization_id = $1 AND visitor_id = $2 AND revoked_at IS NULL
 		`, orgID, visitorID)
+		if err != nil {
+			return err
+		}
 		n = int(tag.RowsAffected())
-		return err
+		return insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{
+			VisitorID: visitorID, Action: TrustLogSessionsRevoked, Actor: actor, IP: ip})
 	})
+	if errors.Is(err, ErrTrustAccessVisitorGone) {
+		return 0, nil
+	}
 	return n, err
 }
 
 // SetTrustVisitorBlocked blocks or unblocks a visitor. Blocking also revokes
 // every session; unblocking does not bring them back. ErrTrustVisitorNotFound
 // for an unknown id or another organization's visitor.
-func (d *DB) SetTrustVisitorBlocked(ctx context.Context, orgID int, visitorID int64, blocked bool, actor string) (*TrustVisitor, error) {
+func (d *DB) SetTrustVisitorBlocked(ctx context.Context, orgID int, visitorID int64, blocked bool, actor, ip string) (*TrustVisitor, error) {
 	var out *TrustVisitor
 	err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
 		var tag int64
@@ -552,6 +564,14 @@ func (d *DB) SetTrustVisitorBlocked(ctx context.Context, orgID int, visitorID in
 			`, orgID, visitorID); err != nil {
 				return err
 			}
+		}
+		action := TrustLogUnblocked
+		if blocked {
+			action = TrustLogBlocked
+		}
+		if err := insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{
+			VisitorID: visitorID, Action: action, Actor: actor, IP: ip}); err != nil {
+			return err
 		}
 		v, err := scanTrustVisitor(tx.QueryRow(ctx, `
 			SELECT `+trustVisitorColumns+` FROM trust_visitors v

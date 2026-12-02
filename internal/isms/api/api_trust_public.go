@@ -481,6 +481,20 @@ func trustViewerMayRead(level string, v *trustViewer) bool {
 	return false
 }
 
+// recordTrustGatedRead appends the access log row for a gated read by a signed-in
+// visitor, and writes nothing for a public item or a nil viewer (the manager
+// preview). It runs after the access decision and before anything is sent: an
+// error, including a visitor erased since the session was resolved, means the
+// caller serves nothing and answers 500 (fail closed). e carries the item and
+// version; the visitor and the ip are filled in here.
+func (s *Server) recordTrustGatedRead(c echo.Context, org *db.Organization, level string, v *trustViewer, e db.TrustAccessEntry) error {
+	if level == db.TrustAccessPublic || v == nil || v.Visitor == nil {
+		return nil
+	}
+	e.VisitorID, e.IP = v.Visitor.ID, c.RealIP()
+	return s.db.RecordTrustAccess(c.Request().Context(), org.ID, &e)
+}
+
 // trustPublicDocument answers GET /api/v1/trust/:slug/documents/:id. Every case
 // that cannot be served is the same 404: unknown id, another organization's
 // id, a hidden item, a retired or deleted document, no approved version, and an
@@ -510,6 +524,13 @@ func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publi
 	}
 	html, err := renderTrustMarkdown([]byte(info.Served.Body), s.trustLinkPolicyFor(org, docs))
 	if err != nil {
+		return trustPublicError(c, err)
+	}
+	if err := s.recordTrustGatedRead(c, org, info.Item.AccessLevel, v, db.TrustAccessEntry{
+		Action: db.TrustLogViewed, ItemKind: "document", ItemPublicID: info.Item.PublicID, ItemRef: info.Item.Reference,
+		ItemTitle: info.Served.Title, VersionID: int64(info.Served.VersionID), Version: info.Served.Version,
+		ContentHash: info.Served.ContentHash, CommitHash: info.Served.CommitHash, FilePath: info.Served.FilePath,
+	}); err != nil {
 		return trustPublicError(c, err)
 	}
 	return c.JSON(http.StatusOK, trustPublicDocument{

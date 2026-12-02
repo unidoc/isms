@@ -377,7 +377,7 @@ func TestTrustVisitorLinkAnswerIsUniform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.db.SetTrustVisitorBlocked(ctx, e.org.id, blocked.ID, true, "mgr@example.com"); err != nil {
+	if _, err := e.s.db.SetTrustVisitorBlocked(ctx, e.org.id, blocked.ID, true, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	sent := len(e.sink.messages()) // the two sign-in mails
@@ -565,7 +565,7 @@ func TestTrustVisitorBlockedVisitorCannotSignIn(t *testing.T) {
 	v, _ := e.s.db.GetTrustVisitorByEmail(ctx, e.org.id, "bv@auditco.test")
 	// A link issued before the block stays in the inbox.
 	tok := e.requestLink(t, "bv@auditco.test")
-	if _, err := e.s.db.SetTrustVisitorBlocked(ctx, e.org.id, v.ID, true, "mgr@example.com"); err != nil {
+	if _, err := e.s.db.SetTrustVisitorBlocked(ctx, e.org.id, v.ID, true, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	// The block revokes the session at once.

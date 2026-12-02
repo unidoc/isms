@@ -427,6 +427,21 @@ var contractTable = []contractEntry{
 		shapes: []contractShape{shape(tReq(trustManagerVisitor{}), "trust_visitor_manager.go handleListTrustVisitors: element of the array, trustManagerVisitor")},
 	},
 	{
+		component: "TrustAccessLogPage",
+		//   trust_access_log.go handleListTrustAccessLog: c.JSON(200, page), page is trustAccessPageJSON (entries never nil)
+		shapes: []contractShape{shape(tReq(trustAccessPageJSON{}), "trust_access_log.go handleListTrustAccessLog: c.JSON(200, trustAccessPageJSON)")},
+	},
+	{
+		component: "TrustAccessLogItem",
+		//   trust_access_log.go handleListTrustAccessItems: c.JSON(200, items), items is []db.TrustAccessItem (never nil)
+		shapes: []contractShape{shape(tReq(db.TrustAccessItem{}), "trust_access_log.go handleListTrustAccessItems: element of the array, db.TrustAccessItem")},
+	},
+	{
+		component: "TrustAccessLogEntry",
+		//   trust_access_log.go handleListTrustAccessLog: element of page.entries, trustAccessEntryJSON
+		shapes: []contractShape{shape(tReq(trustAccessEntryJSON{}), "trust_access_log.go handleListTrustAccessLog: element of entries, trustAccessEntryJSON")},
+	},
+	{
 		component: "TrustCenterManagerItem",
 		//   trust_manager.go handleListTrustItems / handleReorderTrustItems: c.JSON(200, items) items is []trustManagerItem (never nil)
 		shapes: []contractShape{shape(tReq(trustManagerItem{}), "trust_manager.go handleListTrustItems: element of the array, trustManagerItem")},
@@ -589,6 +604,9 @@ var neverNullByComponent = map[string]map[string]string{
 	"TrustCenterSettings": {
 		"default_blocked_email_domains": "trustSettingsResponse always sets it from db.TrustBuiltinBlockedEmailDomains(), a non-empty list",
 		"nda_skip_domains":              "trustSettingsResponse always sets it to a non-nil copy of the stored list (the column is NOT NULL DEFAULT '{}')",
+	},
+	"TrustAccessLogPage": {
+		"entries": "handleListTrustAccessLog starts page.Entries as an empty slice (trustAccessPageJSON{Entries: []trustAccessEntryJSON{}})",
 	},
 	"TrustCenterVisitor": {
 		"first_seen": "trust_visitors.first_seen is NOT NULL DEFAULT now(); the row always has it",

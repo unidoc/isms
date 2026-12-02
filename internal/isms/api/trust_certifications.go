@@ -453,6 +453,14 @@ func trustDownloadName(name, contentType string) string {
 // decision is the only way to the bytes. The response is an attachment of the
 // stored (sniffed) type, uncacheable, and not sniffable.
 func (s *Server) serveTrustCertFile(c echo.Context, org *db.Organization, cert *db.TrustCertification) error {
+	return s.serveTrustCertFileAfter(c, org, cert, nil)
+}
+
+// serveTrustCertFileAfter is serveTrustCertFile with a step that runs once the
+// blob is open and before a byte is sent: the access log row for a gated
+// download is written there, so a missing file (errTrustFileGone) or a failed
+// open leaves no row. An error from before is returned as it is and nothing is sent.
+func (s *Server) serveTrustCertFileAfter(c echo.Context, org *db.Organization, cert *db.TrustCertification, before func() error) error {
 	ctx := c.Request().Context()
 	rc, size, err := s.blobs.Open(ctx, org.UUID, cert.FileKey)
 	if err != nil {
@@ -462,6 +470,11 @@ func (s *Server) serveTrustCertFile(c echo.Context, org *db.Organization, cert *
 		return fmt.Errorf("opening certification file: %w", err)
 	}
 	defer rc.Close()
+	if before != nil {
+		if err := before(); err != nil {
+			return err
+		}
+	}
 	h := c.Response().Header()
 	disp := mime.FormatMediaType("attachment", map[string]string{"filename": trustDownloadName(cert.FileName, cert.FileContentType)})
 	if disp == "" {
@@ -497,7 +510,14 @@ func (s *Server) trustPublicCertificationFile(c echo.Context, org *db.Organizati
 		}
 		return trustPublicNotFound(c)
 	}
-	if err := s.serveTrustCertFile(c, org, cert); err != nil {
+	// The row is written once the file is open and before it is streamed.
+	record := func() error {
+		return s.recordTrustGatedRead(c, org, cert.Item.AccessLevel, v, db.TrustAccessEntry{
+			Action: db.TrustLogDownloaded, ItemKind: "certification", ItemPublicID: cert.Item.PublicID, ItemRef: strconv.FormatInt(cert.ID, 10),
+			ItemTitle: cert.Label, FileName: cert.FileName, FileSHA256: cert.FileSHA256,
+		})
+	}
+	if err := s.serveTrustCertFileAfter(c, org, cert, record); err != nil {
 		if errors.Is(err, errTrustFileGone) {
 			log.Printf("trust center: org %d certification %d: %v", org.ID, cert.ID, err)
 			return trustPublicNotFound(c)

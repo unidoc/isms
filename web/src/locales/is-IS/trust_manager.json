@@ -4,7 +4,8 @@
     "label": "Hlutar traustmiðstöðvar",
     "content": "Efni",
     "settings": "Stillingar",
-    "visitors": "Gestir"
+    "visitors": "Gestir",
+    "access": "Aðgangsskrá"
   },
   "not_allowed": "Aðeins stjórnendur og umsjónarmenn geta stýrt traustmiðstöðinni.",
   "load_error": "Ekki tókst að hlaða traustmiðstöðinni: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Ekki er hægt að lesa NDA-skjalið: færslur með innskráningu eru læstar fyrir alla gesti.",
     "nda_skip_label": "Lén án NDA",
     "nda_skip_help": "Eitt lén í hverri línu. example.com á aðeins við um það lén; *.example.com á við um undirlén þess, ekki example.com sjálft. Gestir á þessum lénum sleppa NDA (netfang þeirra er staðfest við innskráningu).",
-    "nda_skip_error": "Athugaðu listann: hver færsla verður að vera lén eins og example.com eða *.example.com, að hámarki 500."
+    "nda_skip_error": "Athugaðu listann: hver færsla verður að vera lén eins og example.com eða *.example.com, að hámarki 500.",
+    "retention_label": "Geyma aðgangsskrá í",
+    "retention_years": "{count} ár | {count} ár",
+    "retention_help": "Eldri færslum er eytt í daglegri hreinsun. Ef gildið er lækkað er eldri færslum eytt í næstu hreinsun."
   },
   "preview": {
     "banner": "Forskoðun: þetta sjá gestir",
@@ -142,7 +146,13 @@
     "nda_again": "Þarf að samþykkja aftur (samþykkti v{version})",
     "nda_not_yet": "Ekki samþykkt enn",
     "nda_skipped": "Sleppt (leyft lén)",
-    "nda_unavailable": "NDA ekki tiltækt"
+    "nda_unavailable": "NDA ekki tiltækt",
+    "history": "Saga",
+    "history_title": "Sýnir færslur þessa aðila í aðgangsskránni.",
+    "erase": "Eyða",
+    "erase_title": "Eyðir gögnum þessa aðila. Færslur þeirra í aðgangsskránni haldast án IP-tölu.",
+    "erase_confirm": "Eyða {email}? Nafni, fyrirtæki, innskráningartenglum, lotum og samþykktum á NDA er eytt. Færslur í aðgangsskránni haldast án IP-tölu. Ekki er hægt að afturkalla þetta.",
+    "erase_blocked_note": "Aðilinn er lokaður: Eyðing fjarlægir lokunina líka, svo hann gæti skráð sig aftur inn með þessu netfangi."
   },
   "warnings": {
     "email_not_configured": "Tölvupóstur er ekki settur upp: gestir geta ekki skráð sig inn. Skjöl með innskráningu sýna öryggistengiliðinn í staðinn.",
@@ -217,6 +227,48 @@
       "terminated": "Birgi sagt upp",
       "no_data_access": "Enginn gagnaaðgangur",
       "deleted": "Birgir eytt"
+    }
+  },
+  "access": {
+    "heading": "Aðgangsskrá",
+    "download_csv": "Sækja CSV",
+    "download_error": "Ekki tókst að sækja aðgangsskrána: {message}",
+    "filter_visitor": "Gestur",
+    "all_visitors": "Allir gestir",
+    "filter_item": "Atriði",
+    "all_items": "Öll atriði",
+    "filter_action": "Aðgerð",
+    "all_actions": "Allar aðgerðir",
+    "filter_from": "Frá",
+    "filter_to": "Til",
+    "utc_hint": "Dagsetningar eru UTC-dagar; báðir endar eru með.",
+    "clear_filters": "Hreinsa síur",
+    "loading": "Hleð aðgangsskrá...",
+    "empty": "Engin virkni enn.",
+    "empty_filtered": "Engar færslur passa við þessar síur.",
+    "load_more": "Hlaða meira",
+    "col_time": "Tími",
+    "col_visitor": "Gestur",
+    "col_action": "Aðgerð",
+    "col_item": "Atriði",
+    "col_by": "Af",
+    "col_ip": "IP-tala",
+    "deleted_visitor": "Eyddur gestur #{id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Skráði sig inn",
+      "nda_accepted": "Samþykkti NDA",
+      "nda_skipped": "Sleppti NDA (leyft lén)",
+      "viewed": "Skoðaði skjal",
+      "downloaded": "Sótti skrá",
+      "blocked": "Lokað á",
+      "unblocked": "Opnað fyrir",
+      "sessions_revoked": "Lotur afturkallaðar",
+      "erased": "Eytt"
+    },
+    "kind": {
+      "document": "Skjal",
+      "certification": "Vottun"
     }
   }
 }

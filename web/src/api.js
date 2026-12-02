@@ -190,6 +190,17 @@ async function downloadTrustFile(url) {
   return { blob: await res.blob(), filename: dispositionFilename(res.headers.get('content-disposition')) }
 }
 
+// The query string of an access log request; empty values are left out.
+function trustAccessQuery(params = {}) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue
+    q.set(k, String(v))
+  }
+  const s = q.toString()
+  return s ? '?' + s : ''
+}
+
 async function uploadFile(url, file, extraFields = {}) {
   const form = new FormData()
   form.append('file', file)
@@ -366,6 +377,10 @@ export const api = {
   listTrustVisitors: () => fetchJSON(`${API}/trust-center/visitors`),
   revokeTrustVisitorSessions: (id) => postJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/revoke-sessions`, {}),
   setTrustVisitorBlocked: (id, blocked) => putJSON(`${API}/trust-center/visitors/${encodeURIComponent(id)}/blocked`, { blocked }),
+  listTrustAccessItems: () => fetchJSON(`${API}/trust-center/access-log/items`),
+  eraseTrustVisitor: (id) => deleteNoContent(`${API}/trust-center/visitors/${encodeURIComponent(id)}`),
+  listTrustAccessLog: (params) => fetchJSON(`${API}/trust-center/access-log${trustAccessQuery(params)}`),
+  downloadTrustAccessLog: (params) => downloadTrustFile(`${API}/trust-center/access-log${trustAccessQuery({ ...params, limit: undefined, cursor: undefined, format: 'csv' })}`),
   getTrustItems: () => fetchJSON(`${API}/trust-center/items`),
   setTrustItemLevel: (id, accessLevel, confirm) => patchJSON(`${API}/trust-center/items/${encodeURIComponent(id)}`, { access_level: accessLevel, ...(confirm && { confirm_classification: true }) }),
   reorderTrustItems: (kind, ids) => putJSON(`${API}/trust-center/items/order`, { kind, ids }),

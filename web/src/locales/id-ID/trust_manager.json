@@ -4,7 +4,8 @@
     "label": "Bagian pusat kepercayaan",
     "content": "Konten",
     "settings": "Pengaturan",
-    "visitors": "Pengunjung"
+    "visitors": "Pengunjung",
+    "access": "Log akses"
   },
   "not_allowed": "Hanya admin dan manajer yang dapat mengelola pusat kepercayaan.",
   "load_error": "Tidak dapat memuat pusat kepercayaan: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Dokumen NDA tidak dapat dibaca: item yang memerlukan masuk terkunci untuk semua pengunjung.",
     "nda_skip_label": "Domain tanpa NDA",
     "nda_skip_help": "Satu domain per baris. example.com hanya cocok dengan domain itu; *.example.com cocok dengan subdomainnya, bukan example.com itu sendiri. Pengunjung dari domain ini melewati NDA (email mereka diverifikasi saat masuk).",
-    "nda_skip_error": "Periksa daftar: setiap entri harus berupa domain seperti example.com atau *.example.com, maksimal 500."
+    "nda_skip_error": "Periksa daftar: setiap entri harus berupa domain seperti example.com atau *.example.com, maksimal 500.",
+    "retention_label": "Simpan log akses selama",
+    "retention_years": "{count} tahun | {count} tahun",
+    "retention_help": "Entri yang lebih lama dihapus oleh pembersihan harian. Menurunkan nilai ini menghapus entri yang lebih lama pada pembersihan berikutnya."
   },
   "preview": {
     "banner": "Pratinjau: ini yang dilihat pengunjung",
@@ -142,7 +146,13 @@
     "nda_again": "Perlu menyetujui lagi (menyetujui v{version})",
     "nda_not_yet": "Belum disetujui",
     "nda_skipped": "Dilewati (domain diizinkan)",
-    "nda_unavailable": "NDA tidak tersedia"
+    "nda_unavailable": "NDA tidak tersedia",
+    "history": "Riwayat",
+    "history_title": "Menampilkan entri orang ini di log akses.",
+    "erase": "Hapus",
+    "erase_title": "Menghapus data orang ini. Entri log aksesnya tetap disimpan tanpa alamat IP.",
+    "erase_confirm": "Hapus {email}? Nama, perusahaan, tautan masuk, sesi, dan persetujuan NDA mereka akan dihapus. Entri log akses mereka tetap disimpan tanpa alamat IP. Tindakan ini tidak dapat dibatalkan.",
+    "erase_blocked_note": "Mereka diblokir: menghapus juga menghapus pemblokiran, sehingga mereka dapat masuk lagi dengan alamat ini."
   },
   "warnings": {
     "email_not_configured": "Email belum dikonfigurasi: pengunjung tidak dapat masuk. Dokumen dengan masuk menampilkan kontak keamanan.",
@@ -217,6 +227,48 @@
       "terminated": "Pemasok diakhiri",
       "no_data_access": "Tanpa akses data",
       "deleted": "Pemasok dihapus"
+    }
+  },
+  "access": {
+    "heading": "Log akses",
+    "download_csv": "Unduh CSV",
+    "download_error": "Tidak dapat mengunduh log akses: {message}",
+    "filter_visitor": "Pengunjung",
+    "all_visitors": "Semua pengunjung",
+    "filter_item": "Item",
+    "all_items": "Semua item",
+    "filter_action": "Tindakan",
+    "all_actions": "Semua tindakan",
+    "filter_from": "Dari",
+    "filter_to": "Sampai",
+    "utc_hint": "Tanggal adalah hari UTC; kedua ujung disertakan.",
+    "clear_filters": "Hapus filter",
+    "loading": "Memuat log akses...",
+    "empty": "Belum ada aktivitas.",
+    "empty_filtered": "Tidak ada entri yang cocok dengan filter ini.",
+    "load_more": "Muat lebih banyak",
+    "col_time": "Waktu",
+    "col_visitor": "Pengunjung",
+    "col_action": "Tindakan",
+    "col_item": "Item",
+    "col_by": "Oleh",
+    "col_ip": "Alamat IP",
+    "deleted_visitor": "Pengunjung terhapus #{id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Masuk",
+      "nda_accepted": "Menyetujui NDA",
+      "nda_skipped": "Melewati NDA (domain yang diizinkan)",
+      "viewed": "Melihat dokumen",
+      "downloaded": "Mengunduh berkas",
+      "blocked": "Diblokir",
+      "unblocked": "Blokir dibuka",
+      "sessions_revoked": "Sesi dicabut",
+      "erased": "Dihapus"
+    },
+    "kind": {
+      "document": "Dokumen",
+      "certification": "Sertifikasi"
     }
   }
 }

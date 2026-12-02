@@ -4,7 +4,8 @@
     "label": "Sekcje centrum zaufania",
     "content": "Zawartość",
     "settings": "Ustawienia",
-    "visitors": "Odwiedzający"
+    "visitors": "Odwiedzający",
+    "access": "Dziennik dostępu"
   },
   "not_allowed": "Tylko administratorzy i menedżerowie mogą zarządzać centrum zaufania.",
   "load_error": "Nie udało się wczytać centrum zaufania: {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Nie można odczytać dokumentu NDA: elementy po zalogowaniu są zablokowane dla wszystkich odwiedzających.",
     "nda_skip_label": "Domeny zwolnione z NDA",
     "nda_skip_help": "Jedna domena w wierszu. example.com pasuje tylko do tej domeny; *.example.com pasuje do jej poddomen, ale nie do samego example.com. Odwiedzający z tych domen pomijają NDA (ich e-mail jest weryfikowany przy logowaniu).",
-    "nda_skip_error": "Sprawdź listę: każdy wpis musi być domeną, np. example.com lub *.example.com, maksymalnie 500."
+    "nda_skip_error": "Sprawdź listę: każdy wpis musi być domeną, np. example.com lub *.example.com, maksymalnie 500.",
+    "retention_label": "Przechowuj dziennik dostępu przez",
+    "retention_years": "{count} r. | {count} r.",
+    "retention_help": "Starsze wpisy są usuwane przez codzienne czyszczenie. Zmniejszenie tej wartości usuwa starsze wpisy podczas następnego czyszczenia."
   },
   "preview": {
     "banner": "Podgląd: tak widzą to odwiedzający",
@@ -142,7 +146,13 @@
     "nda_again": "Musi zaakceptować ponownie (zaakceptował v{version})",
     "nda_not_yet": "Jeszcze nie zaakceptowano",
     "nda_skipped": "Pominięto (dozwolona domena)",
-    "nda_unavailable": "NDA niedostępne"
+    "nda_unavailable": "NDA niedostępne",
+    "history": "Historia",
+    "history_title": "Pokazuje wpisy tej osoby w dzienniku dostępu.",
+    "erase": "Usuń",
+    "erase_title": "Usuwa dane tej osoby. Jej wpisy w dzienniku dostępu są zachowane bez adresu IP.",
+    "erase_confirm": "Usunąć {email}? Imię i nazwisko, firma, linki logowania, sesje i akceptacje NDA zostaną usunięte. Wpisy w dzienniku dostępu są zachowane bez adresu IP. Tej operacji nie można cofnąć.",
+    "erase_blocked_note": "Ta osoba jest zablokowana: usunięcie zdejmuje też blokadę, więc mogłaby zalogować się ponownie tym adresem."
   },
   "warnings": {
     "email_not_configured": "Poczta e-mail nie jest skonfigurowana: odwiedzający nie mogą się zalogować. Dokumenty „Po zalogowaniu” pokazują zamiast tego kontakt do spraw bezpieczeństwa.",
@@ -217,6 +227,48 @@
       "terminated": "Dostawca zakończony",
       "no_data_access": "Brak dostępu do danych",
       "deleted": "Dostawca usunięty"
+    }
+  },
+  "access": {
+    "heading": "Dziennik dostępu",
+    "download_csv": "Pobierz CSV",
+    "download_error": "Nie można pobrać dziennika dostępu: {message}",
+    "filter_visitor": "Odwiedzający",
+    "all_visitors": "Wszyscy odwiedzający",
+    "filter_item": "Element",
+    "all_items": "Wszystkie elementy",
+    "filter_action": "Akcja",
+    "all_actions": "Wszystkie akcje",
+    "filter_from": "Od",
+    "filter_to": "Do",
+    "utc_hint": "Daty to dni UTC; oba końce są wliczone.",
+    "clear_filters": "Wyczyść filtry",
+    "loading": "Wczytywanie dziennika dostępu...",
+    "empty": "Brak aktywności.",
+    "empty_filtered": "Żadne wpisy nie pasują do tych filtrów.",
+    "load_more": "Wczytaj więcej",
+    "col_time": "Czas",
+    "col_visitor": "Odwiedzający",
+    "col_action": "Akcja",
+    "col_item": "Element",
+    "col_by": "Przez",
+    "col_ip": "Adres IP",
+    "deleted_visitor": "Usunięty odwiedzający nr {id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Zalogowano",
+      "nda_accepted": "Zaakceptowano NDA",
+      "nda_skipped": "Pominięto NDA (dozwolona domena)",
+      "viewed": "Wyświetlono dokument",
+      "downloaded": "Pobrano plik",
+      "blocked": "Zablokowano",
+      "unblocked": "Odblokowano",
+      "sessions_revoked": "Unieważniono sesje",
+      "erased": "Usunięto"
+    },
+    "kind": {
+      "document": "Dokument",
+      "certification": "Certyfikat"
     }
   }
 }

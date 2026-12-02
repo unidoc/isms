@@ -227,7 +227,7 @@ func (tv *trustViewer) logSkip() {
 	cur := tv.current
 	_, err := tv.s.db.RecordTrustNDAAcceptance(tv.c.Request().Context(), tv.org.ID, &db.TrustNDAAcceptance{
 		VisitorID: tv.Visitor.ID, DocumentID: cur.DocumentID, VersionID: cur.VersionID,
-		Version: cur.Version, ContentHash: cur.ContentHash, CommitHash: cur.CommitHash, FilePath: cur.FilePath,
+		Version: cur.Version, ContentHash: cur.ContentHash, Title: cur.Title, CommitHash: cur.CommitHash, FilePath: cur.FilePath,
 		Method: db.TrustNDADomainSkip, Company: tv.Visitor.Company,
 		IP: tv.c.RealIP(), UserAgent: tv.c.Request().UserAgent(),
 	})
@@ -327,7 +327,7 @@ func (s *Server) trustNDAAccept(c echo.Context, org *db.Organization, settings *
 	}
 	if _, err := s.db.RecordTrustNDAAcceptance(ctx, org.ID, &db.TrustNDAAcceptance{
 		VisitorID: v.ID, DocumentID: cur.DocumentID, VersionID: cur.VersionID,
-		Version: cur.Version, ContentHash: cur.ContentHash, CommitHash: cur.CommitHash, FilePath: cur.FilePath,
+		Version: cur.Version, ContentHash: cur.ContentHash, Title: cur.Title, CommitHash: cur.CommitHash, FilePath: cur.FilePath,
 		Method: db.TrustNDAAccepted, Company: v.Company, IP: c.RealIP(), UserAgent: c.Request().UserAgent(),
 	}); err != nil {
 		return trustPublicError(c, err)

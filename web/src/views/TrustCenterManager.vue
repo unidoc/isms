@@ -55,6 +55,9 @@
         <div v-show="tab === 'visitors'" role="tabpanel">
           <TrustVisitorsSection />
         </div>
+        <div v-show="tab === 'access'" role="tabpanel">
+          <TrustAccessLogSection :active="tab === 'access'" />
+        </div>
         <div v-show="tab === 'settings'" role="tabpanel">
           <TrustSettingsForm v-if="settings" :settings="settings" @saved="onSaved" />
         </div>
@@ -76,6 +79,7 @@ import TrustContentSection from '../components/trust/TrustContentSection.vue'
 import TrustCertificationsSection from '../components/trust/TrustCertificationsSection.vue'
 import TrustSubprocessorsSection from '../components/trust/TrustSubprocessorsSection.vue'
 import TrustSettingsForm from '../components/trust/TrustSettingsForm.vue'
+import TrustAccessLogSection from '../components/trust/TrustAccessLogSection.vue'
 import TrustVisitorsSection from '../components/trust/TrustVisitorsSection.vue'
 import { formatDate } from '../composables/useFormat.js'
 
@@ -87,7 +91,7 @@ const router = useRouter()
 const { orgSlug, subdomainMode } = useCurrentOrg()
 
 const { t } = useI18n()
-const tabs = ['content', 'visitors', 'settings']
+const tabs = ['content', 'visitors', 'access', 'settings']
 const tabLabel = (tb) => t('trust_manager.tabs.' + tb)
 const tabFromQuery = (v) => (tabs.includes(v) ? v : 'content')
 const tab = ref(tabFromQuery(route?.query?.tab))

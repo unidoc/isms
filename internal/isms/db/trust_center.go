@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -79,7 +80,17 @@ type TrustCenterSettings struct {
 	// NDASkipDomains are the email domains that need not accept the NDA:
 	// "example.com" is that domain only, "*.example.com" any subdomain.
 	NDASkipDomains []string
+	// AccessLogRetentionYears is how long access log rows are kept, 1 to 10
+	// (#526); 3 when the organization never set it.
+	AccessLogRetentionYears int
 }
+
+// Bounds of the access log retention, in years; the default is the column's.
+const (
+	TrustAccessLogRetentionDefault = 3
+	TrustAccessLogRetentionMin     = 1
+	TrustAccessLogRetentionMax     = 10
+)
 
 // TrustCenterItem is one published item. Reference is internal (a document_id,
 // a register id, ...) and must not be shown to anonymous visitors; PublicID is
@@ -141,14 +152,14 @@ func (d *DB) GetTrustCenterSettings(ctx context.Context, orgID int) (*TrustCente
 		SELECT enabled, title, overview_document_id, security_contact,
 		       default_access_level, updated_at, updated_by,
 		       blocked_email_domains, privacy_notice_url,
-		       nda_document_id, nda_skip_domains
+		       nda_document_id, nda_skip_domains, access_log_retention_years
 		FROM trust_center_settings WHERE organization_id = $1
 	`, orgID).Scan(&s.Enabled, &s.Title, &s.OverviewDocumentID, &s.SecurityContact,
 		&s.DefaultAccessLevel, &s.UpdatedAt, &s.UpdatedBy,
 		&s.BlockedEmailDomains, &s.PrivacyNoticeURL,
-		&s.NDADocumentID, &s.NDASkipDomains)
+		&s.NDADocumentID, &s.NDASkipDomains, &s.AccessLogRetentionYears)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &TrustCenterSettings{OrganizationID: orgID, DefaultAccessLevel: TrustAccessGated}, nil
+		return &TrustCenterSettings{OrganizationID: orgID, DefaultAccessLevel: TrustAccessGated, AccessLogRetentionYears: TrustAccessLogRetentionDefault}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -725,6 +736,8 @@ type TrustCenterSettingsPatch struct {
 	// empty list clears it.
 	SetNDASkipDomains bool
 	NDASkipDomains    []string
+	// AccessLogRetentionYears (1 to 10) is applied when not nil.
+	AccessLogRetentionYears *int
 }
 
 // maxBlockedEmailDomains caps an organization's own domain list.
@@ -817,6 +830,11 @@ func (d *DB) UpdateTrustCenterSettings(ctx context.Context, orgID int, p TrustCe
 	if p.SetNDA && p.NDADocumentID != nil && len(*p.NDADocumentID) > 200 {
 		return nil, trustInvalid("nda_document_id is longer than 200 characters")
 	}
+	if p.AccessLogRetentionYears != nil &&
+		(*p.AccessLogRetentionYears < TrustAccessLogRetentionMin || *p.AccessLogRetentionYears > TrustAccessLogRetentionMax) {
+		return nil, trustInvalid("access_log_retention_years %d is not between %d and %d",
+			*p.AccessLogRetentionYears, TrustAccessLogRetentionMin, TrustAccessLogRetentionMax)
+	}
 	type change struct{ field, old, new string }
 	boolStr := func(b bool) string {
 		if b {
@@ -883,6 +901,10 @@ func (d *DB) UpdateTrustCenterSettings(ctx context.Context, orgID int, p TrustCe
 			changes = append(changes, change{"nda_skip_domains", strings.Join(cur.NDASkipDomains, ","), strings.Join(p.NDASkipDomains, ",")})
 			next.NDASkipDomains = p.NDASkipDomains
 		}
+		if p.AccessLogRetentionYears != nil && *p.AccessLogRetentionYears != cur.AccessLogRetentionYears {
+			changes = append(changes, change{"access_log_retention_years", strconv.Itoa(cur.AccessLogRetentionYears), strconv.Itoa(*p.AccessLogRetentionYears)})
+			next.AccessLogRetentionYears = *p.AccessLogRetentionYears
+		}
 		return &next, changes
 	}
 
@@ -895,14 +917,14 @@ func (d *DB) UpdateTrustCenterSettings(ctx context.Context, orgID int, p TrustCe
 				SELECT enabled, title, overview_document_id, security_contact,
 				       default_access_level, updated_at, updated_by,
 				       blocked_email_domains, privacy_notice_url,
-				       nda_document_id, nda_skip_domains
+				       nda_document_id, nda_skip_domains, access_log_retention_years
 				FROM trust_center_settings WHERE organization_id = $1 FOR UPDATE
 			`, orgID).Scan(&cur.Enabled, &cur.Title, &cur.OverviewDocumentID, &cur.SecurityContact,
 				&cur.DefaultAccessLevel, &cur.UpdatedAt, &cur.UpdatedBy,
 				&cur.BlockedEmailDomains, &cur.PrivacyNoticeURL,
-				&cur.NDADocumentID, &cur.NDASkipDomains)
+				&cur.NDADocumentID, &cur.NDASkipDomains, &cur.AccessLogRetentionYears)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return &TrustCenterSettings{OrganizationID: orgID, DefaultAccessLevel: TrustAccessGated}, false, nil
+				return &TrustCenterSettings{OrganizationID: orgID, DefaultAccessLevel: TrustAccessGated, AccessLogRetentionYears: TrustAccessLogRetentionDefault}, false, nil
 			}
 			return cur, err == nil, err
 		}
@@ -937,12 +959,12 @@ func (d *DB) UpdateTrustCenterSettings(ctx context.Context, orgID int, p TrustCe
 			SET enabled = $2, title = $3, overview_document_id = $4, security_contact = $5,
 			    default_access_level = $6, updated_at = now(), updated_by = $7,
 			    blocked_email_domains = $8, privacy_notice_url = $9,
-			    nda_document_id = $10, nda_skip_domains = $11
+			    nda_document_id = $10, nda_skip_domains = $11, access_log_retention_years = $12
 			WHERE organization_id = $1
 			RETURNING updated_at
 		`, orgID, next.Enabled, next.Title, next.OverviewDocumentID, next.SecurityContact,
 			next.DefaultAccessLevel, nilIfEmpty(actor), next.BlockedEmailDomains, next.PrivacyNoticeURL,
-			next.NDADocumentID, nonNilStrings(next.NDASkipDomains)).Scan(&next.UpdatedAt); err != nil {
+			next.NDADocumentID, nonNilStrings(next.NDASkipDomains), next.AccessLogRetentionYears).Scan(&next.UpdatedAt); err != nil {
 			return err
 		}
 		next.UpdatedBy = nilIfEmpty(actor)

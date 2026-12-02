@@ -349,3 +349,31 @@ test('every button in the form that is not the submit is type=button', async () 
     assert.ok(b.getAttribute('type') === 'button' || b.getAttribute('data-trust') === 'save', b.outerHTML)
   }
 })
+
+test('retention: a select of 1 to 10 years shows the server value (3 when absent), and only a change is sent', async () => {
+  const calls = stub()
+  let shown, shownDefault, years
+  await mount({ settings: { ...base, access_log_retention_years: 5 } }, async (host, settle) => {
+    const sel = host.querySelector('[data-trust="retention"]')
+    shown = sel.value
+    years = [...sel.options].map(o => o.textContent.trim())
+    assert.equal(host.querySelector('[data-trust="save"]').disabled, true, 'untouched form is not dirty')
+    sel.value = '7'
+    sel.dispatchEvent(new window.Event('change'))
+    await flush()
+    click(host, '[data-trust="save"]')
+    await settle(() => puts(calls).length === 1)
+  })
+  await mount({ settings: base }, async (host) => { shownDefault = host.querySelector('[data-trust="retention"]').value })
+  assert.equal(shown, '5')
+  assert.equal(shownDefault, '3')
+  assert.equal(years.length, 10)
+  assert.deepEqual([years[0], years[1], years[9]], ['1 year', '2 years', '10 years'])
+  assert.deepEqual(puts(calls)[0].body, { access_log_retention_years: 7 })
+})
+
+test('retention: the help says what lowering it does', async () => {
+  stub()
+  const html = await mount({ settings: base })
+  assert.ok(html.includes('Older entries are deleted by the daily cleanup. Lowering this deletes older entries at the next cleanup.'))
+})

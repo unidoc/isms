@@ -47,6 +47,8 @@ type trustSettingsJSON struct {
 	// NDASkipDomains never null: emails at these domains need not accept the
 	// NDA ("example.com" that domain only, "*.example.com" its subdomains).
 	NDASkipDomains []string `json:"nda_skip_domains"`
+	// AccessLogRetentionYears: how long access log rows are kept, 1 to 10.
+	AccessLogRetentionYears int `json:"access_log_retention_years"`
 	// NDAStatus: none (no NDA set) | approved (NDAVersion, NDAApprovedAt) |
 	// unavailable (set but nothing can be served: gated items are locked for
 	// everyone; NDAUnavailableReason says why).
@@ -70,6 +72,9 @@ type trustSettingsRequest struct {
 	NDADocumentID Optional[string] `json:"nda_document_id"`
 	// NDASkipDomains: absent leaves it alone, null or [] clears it.
 	NDASkipDomains Optional[[]string] `json:"nda_skip_domains"`
+	// AccessLogRetentionYears: absent or null leaves it alone; outside 1..10 or
+	// not an integer is a 400.
+	AccessLogRetentionYears *int `json:"access_log_retention_years"`
 }
 
 type trustManagerDocument struct {
@@ -118,6 +123,7 @@ func (s *Server) trustSettingsResponse(ctx context.Context, st *db.TrustCenterSe
 		SecurityContact: st.SecurityContact, DefaultAccessLevel: st.DefaultAccessLevel,
 		UpdatedAt: st.UpdatedAt, UpdatedBy: st.UpdatedBy,
 		NDADocumentID: st.NDADocumentID, NDASkipDomains: append([]string{}, st.NDASkipDomains...), NDAStatus: trustNDANone,
+		AccessLogRetentionYears: st.AccessLogRetentionYears,
 	}
 	if cur, set, reason := s.trustNDAState(ctx, st.OrganizationID, st); set {
 		if cur == nil {
@@ -191,6 +197,7 @@ func (s *Server) handlePutTrustSettings(c echo.Context) error {
 		}
 	}
 	patch.PrivacyNoticeURL = req.PrivacyNoticeURL
+	patch.AccessLogRetentionYears = req.AccessLogRetentionYears
 	if req.NDASkipDomains.Set {
 		patch.SetNDASkipDomains = true
 		if req.NDASkipDomains.Value != nil {

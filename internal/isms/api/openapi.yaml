@@ -1557,6 +1557,86 @@ paths:
                 items: { $ref: '#/components/schemas/TrustCenterVisitor' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /trust-center/access-log:
+    get:
+      tags: [Trust Center]
+      summary: Access log of the trust center
+      description: >-
+        Admin or manager only. What visitors did (sign-ins, NDA acceptances, gated
+        views and downloads) and what managers did to visitors (block, unblock,
+        end sessions, erase), newest first. The organization's rows only. The
+        visitor is joined live: an erased visitor reads as `{id, erased: true}`
+        with no identity. Every filter is optional and any invalid value is a 400.
+        `format=csv` returns the same filter, unpaged and streamed, as an
+        attachment; `limit` and `cursor` are ignored there. A CSV cell that starts
+        with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`.
+      parameters:
+        - { name: visitor_id, in: query, schema: { type: integer, format: int64, minimum: 1 }, description: Rows of this visitor, also one that was erased. }
+        - { name: item, in: query, schema: { type: string, pattern: '^(document|certification):.+$' }, description: "Rows about one item, `document:<document id>` or `certification:<certification id>`: the kind and reference the row recorded, so it still matches after the item was unpublished and published again. Anything else is a 400." }
+        - name: action
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, enum: [signed_in, nda_accepted, nda_skipped, viewed, downloaded, blocked, unblocked, sessions_revoked, erased, requested, approved, denied, expired, revoked] }
+          description: One or more actions, repeated or comma-separated; an unknown one is a 400.
+        - { name: from, in: query, schema: { type: string, format: date }, description: "First day included, a UTC date (YYYY-MM-DD)." }
+        - { name: to, in: query, schema: { type: string, format: date }, description: "Last day included, a UTC date; the whole day counts. Earlier than `from` is a 400." }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 }, description: Page size (JSON only). }
+        - { name: cursor, in: query, schema: { type: string }, description: "The `next_cursor` of the previous page (JSON only); an invalid one is a 400." }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv], default: json } }
+      responses:
+        '200':
+          description: A page of entries, or the CSV export
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessLogPage' }
+            text/csv:
+              schema: { type: string }
+              example: "time,action,visitor_id,visitor_email,visitor_name,visitor_company,visitor_erased,actor,item_kind,item_title,item_ref,item_public_id,version,content_hash,commit_hash,file_path,file_name,file_sha256,ip\n"
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /trust-center/access-log/items:
+    get:
+      tags: [Trust Center]
+      summary: Items the access log has rows for
+      description: >-
+        Admin or manager only. The distinct items (kind and reference) in the
+        organization's access log with the latest title seen for each, sorted by
+        title, for the item filter: `item=<kind>:<ref>`. Unpublished and deleted
+        items are included, because the log outlives them.
+      responses:
+        '200':
+          description: Items
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TrustAccessLogItem' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /trust-center/visitors/{id}:
+    delete:
+      tags: [Trust Center]
+      summary: Erase a visitor
+      description: >-
+        Admin or manager only. Removes the visitor, their sign-in links, sessions
+        and NDA acceptances. Their own access log rows are kept with the ip removed (rows a manager action wrote keep the manager's ip),
+        and an `erased` row with the manager as actor is written. A blocked
+        visitor can be erased; signing in again then creates a new visitor. 404
+        for an unknown id, another organization's visitor or a non-numeric id.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+      responses:
+        '204': { description: Erased }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /trust-center/visitors/{id}/revoke-sessions:
     post:
       tags: [Trust Center]
@@ -5559,7 +5639,7 @@ components:
         cannot_publish_reason: { type: string, enum: ['', no_approved_version, retired] }
     TrustCenterSettings:
       type: object
-      required: [enabled, title, overview_document_id, security_contact, default_access_level, updated_at, updated_by, blocked_email_domains, blocked_email_domains_default, default_blocked_email_domains, privacy_notice_url, sign_in_paused_until, overview_withheld, email_configured, trust_domain, nda_document_id, nda_skip_domains, nda_status]
+      required: [enabled, title, overview_document_id, security_contact, default_access_level, updated_at, updated_by, blocked_email_domains, blocked_email_domains_default, default_blocked_email_domains, privacy_notice_url, sign_in_paused_until, overview_withheld, email_configured, trust_domain, nda_document_id, nda_skip_domains, access_log_retention_years, nda_status]
       properties:
         enabled: { type: boolean, description: "False until the organization switches the trust center on; a disabled trust center answers 404 to visitors." }
         title: { type: string, maxLength: 200, description: The page title; empty when unset. }
@@ -5602,10 +5682,59 @@ components:
             that is empty, has `@`, whitespace, `/` or a `*` anywhere but the leading
             `*.`, has no dot after the optional `*.` (so `*.com` is refused) or is longer
             than 253 characters is a 400, as is a list of more than 500.
+        access_log_retention_years: { type: integer, minimum: 1, maximum: 10, description: "How many years access log rows are kept before the daily cleanup removes them; 3 until set. On update, absent or null leaves it alone; a value outside 1 to 10, or one that is not an integer, is a 400." }
         nda_status: { type: string, enum: [none, approved, unavailable], readOnly: true, description: "none: no NDA set. approved: it has an approved version visitors accept. unavailable: set but nothing can be served (see nda_unavailable_reason); gated items are locked for everyone." }
         nda_version: { type: string, readOnly: true, description: "The served NDA version's label; only when nda_status is approved." }
         nda_approved_at: { $ref: '#/components/schemas/EpochSeconds', readOnly: true, description: "When the served NDA version was recorded; only when nda_status is approved." }
         nda_unavailable_reason: { type: string, enum: [not_approved, retired, deleted, error], readOnly: true, description: "Only when nda_status is unavailable. error: the document could not be read or its served version has no content hash." }
+    TrustAccessLogPage:
+      type: object
+      required: [entries, next_cursor]
+      properties:
+        entries: { type: array, items: { $ref: '#/components/schemas/TrustAccessLogEntry' } }
+        next_cursor: { type: [string, 'null'], description: "Pass as `cursor` for the next page; null on the last page." }
+    TrustAccessLogItem:
+      type: object
+      required: [kind, ref, title]
+      properties:
+        kind: { type: string, enum: [document, certification] }
+        ref: { type: string, description: The document id, or the certification id as text. }
+        title: { type: string, description: The title of the item's latest log row. }
+    TrustAccessLogEntry:
+      type: object
+      required: [id, created_at, action, actor, ip, visitor, item, version, version_id, content_hash, commit_hash, file_path, file_name, file_sha256]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { $ref: '#/components/schemas/EpochSeconds' }
+        action: { type: string, enum: [signed_in, nda_accepted, nda_skipped, viewed, downloaded, blocked, unblocked, sessions_revoked, erased, requested, approved, denied, expired, revoked] }
+        actor: { type: [string, 'null'], description: Email of the manager for a manager action; null otherwise. }
+        ip: { type: string, description: "The address of whoever acted: the visitor, or the manager for a manager action (block, unblock, end sessions). Removed from a visitor's own rows when the visitor is erased; manager rows keep the manager's address. The erased row has none." }
+        visitor:
+          type: [object, 'null']
+          description: Null when the row has no visitor.
+          required: [id, email, name, company, erased]
+          properties:
+            id: { type: integer, format: int64 }
+            email: { type: string, description: Empty when erased. }
+            name: { type: string }
+            company: { type: string }
+            erased: { type: boolean, description: True when the visitor no longer exists. }
+        item:
+          type: [object, 'null']
+          description: What was read, snapshotted when it happened; null for rows without an item.
+          required: [kind, public_id, ref, title]
+          properties:
+            kind: { type: string, enum: [document, certification] }
+            public_id: { type: [string, 'null'], format: uuid }
+            ref: { type: string, description: The document id, or the certification id as text. }
+            title: { type: string }
+        version: { type: string }
+        version_id: { type: [integer, 'null'], format: int64 }
+        content_hash: { type: string }
+        commit_hash: { type: string }
+        file_path: { type: string }
+        file_name: { type: string }
+        file_sha256: { type: string }
     TrustCenterVisitor:
       type: object
       required: [id, email, name, company, verified_at, first_seen, last_seen, blocked, blocked_at, blocked_by, active_sessions, nda]

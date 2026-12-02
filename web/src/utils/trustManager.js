@@ -63,6 +63,10 @@ export function changedSettings(orig, form) {
   if (form.privacy_notice_url !== undefined && (form.privacy_notice_url || '').trim() !== (orig.privacy_notice_url || '')) {
     patch.privacy_notice_url = (form.privacy_notice_url || '').trim()
   }
+  // The access log retention (#526), in years.
+  if (form.access_log_retention_years !== undefined && form.access_log_retention_years !== (orig.access_log_retention_years || 3)) {
+    patch.access_log_retention_years = form.access_log_retention_years
+  }
   // The NDA document (#525) and its skip list. The list is compared like the
   // blocked domains: spelling and order are not a change.
   if (form.nda_document_id !== undefined && (form.nda_document_id || null) !== (orig.nda_document_id || null)) {

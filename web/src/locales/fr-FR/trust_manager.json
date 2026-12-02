@@ -4,7 +4,8 @@
     "label": "Sections du centre de confiance",
     "content": "Contenu",
     "settings": "Paramètres",
-    "visitors": "Visiteurs"
+    "visitors": "Visiteurs",
+    "access": "Journal d'accès"
   },
   "not_allowed": "Seuls les administrateurs et les gestionnaires peuvent gérer le centre de confiance.",
   "load_error": "Impossible de charger le centre de confiance : {message}",
@@ -109,7 +110,10 @@
     "nda_unavailable_error": "Le document du NDA est illisible : les éléments avec connexion sont verrouillés pour tous les visiteurs.",
     "nda_skip_label": "Domaines dispensés du NDA",
     "nda_skip_help": "Un domaine par ligne. example.com ne correspond qu'à ce domaine ; *.example.com correspond à ses sous-domaines, pas à example.com lui-même. Les visiteurs de ces domaines ne passent pas par le NDA (leur e-mail est vérifié à la connexion).",
-    "nda_skip_error": "Vérifiez la liste : chaque entrée doit être un domaine comme example.com ou *.example.com, avec 500 entrées au maximum."
+    "nda_skip_error": "Vérifiez la liste : chaque entrée doit être un domaine comme example.com ou *.example.com, avec 500 entrées au maximum.",
+    "retention_label": "Conserver le journal d'accès pendant",
+    "retention_years": "{count} an | {count} ans",
+    "retention_help": "Les entrées plus anciennes sont supprimées par le nettoyage quotidien. Réduire cette durée supprime les entrées plus anciennes lors du prochain nettoyage."
   },
   "preview": {
     "banner": "Aperçu : voici ce que voient les visiteurs",
@@ -142,7 +146,13 @@
     "nda_again": "Doit accepter de nouveau (a accepté v{version})",
     "nda_not_yet": "Pas encore accepté",
     "nda_skipped": "Dispensé (domaine autorisé)",
-    "nda_unavailable": "NDA indisponible"
+    "nda_unavailable": "NDA indisponible",
+    "history": "Historique",
+    "history_title": "Affiche les entrées de cette personne dans le journal d'accès.",
+    "erase": "Effacer",
+    "erase_title": "Efface les données de cette personne. Ses entrées du journal d'accès sont conservées sans l'adresse IP.",
+    "erase_confirm": "Effacer {email} ? Son nom, son entreprise, ses liens de connexion, ses sessions et ses acceptations du NDA sont supprimés. Ses entrées du journal d'accès sont conservées sans l'adresse IP. Cette action est irréversible.",
+    "erase_blocked_note": "Cette personne est bloquée : l'effacement supprime aussi le blocage, elle pourrait donc se reconnecter avec cette adresse."
   },
   "warnings": {
     "email_not_configured": "L'e-mail n'est pas configuré : les visiteurs ne peuvent pas se connecter. Les documents avec connexion affichent le contact sécurité à la place.",
@@ -264,5 +274,47 @@
     "default_title_faq": "Questions fréquentes",
     "default_title_update": "Actualités de sécurité",
     "show_again": "Afficher à nouveau"
+  },
+  "access": {
+    "heading": "Journal d'accès",
+    "download_csv": "Télécharger le CSV",
+    "download_error": "Impossible de télécharger le journal d'accès : {message}",
+    "filter_visitor": "Visiteur",
+    "all_visitors": "Tous les visiteurs",
+    "filter_item": "Élément",
+    "all_items": "Tous les éléments",
+    "filter_action": "Action",
+    "all_actions": "Toutes les actions",
+    "filter_from": "Du",
+    "filter_to": "Au",
+    "utc_hint": "Les dates sont des jours UTC ; les deux bornes sont incluses.",
+    "clear_filters": "Effacer les filtres",
+    "loading": "Chargement du journal d'accès...",
+    "empty": "Aucune activité pour le moment.",
+    "empty_filtered": "Aucune entrée ne correspond à ces filtres.",
+    "load_more": "Charger plus",
+    "col_time": "Heure",
+    "col_visitor": "Visiteur",
+    "col_action": "Action",
+    "col_item": "Élément",
+    "col_by": "Par",
+    "col_ip": "Adresse IP",
+    "deleted_visitor": "Visiteur supprimé n° {id}",
+    "version": "v{version}",
+    "action": {
+      "signed_in": "Connecté",
+      "nda_accepted": "A accepté le NDA",
+      "nda_skipped": "NDA ignoré (domaine autorisé)",
+      "viewed": "A consulté un document",
+      "downloaded": "A téléchargé un fichier",
+      "blocked": "Bloqué",
+      "unblocked": "Débloqué",
+      "sessions_revoked": "Sessions révoquées",
+      "erased": "Effacé"
+    },
+    "kind": {
+      "document": "Document",
+      "certification": "Certification"
+    }
   }
 }

@@ -159,7 +159,7 @@ func TestTrustGatedDocumentEndsOnSignOutAndBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.f.s.db.SetTrustVisitorBlocked(context.Background(), g.f.o.id, v.ID, true, "mgr@example.com"); err != nil {
+	if _, err := g.f.s.db.SetTrustVisitorBlocked(context.Background(), g.f.o.id, v.ID, true, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	g.wantNotFound(t, g.doc(g.gatedID, withCookie(c2)), "after a block")
@@ -339,7 +339,7 @@ func TestTrustGatedCertificationEndsWithTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := g.s.db.SetTrustVisitorBlocked(context.Background(), g.o.id, v.ID, true, "mgr@example.com"); err != nil {
+	if _, err := g.s.db.SetTrustVisitorBlocked(context.Background(), g.o.id, v.ID, true, "mgr@example.com", ""); err != nil {
 		t.Fatal(err)
 	}
 	if r := g.file(gf.Item.ID, withCookie(c2)); r.code != http.StatusNotFound {

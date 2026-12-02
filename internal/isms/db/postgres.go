@@ -124,7 +124,9 @@ func (d *DB) WithOrgTx(ctx context.Context, orgID int, fn func(ctx context.Conte
 	return tx.Commit(ctx)
 }
 
-// CleanupExpired removes expired login attempts, OIDC sessions, and JWT blocklist entries.
+// CleanupExpired removes expired login attempts, OIDC sessions, JWT blocklist entries and
+// trust center links and dead visitor sessions. (The access log purge reports its
+// errors, so the manager runs PruneTrustAccessLog itself.)
 func (d *DB) CleanupExpired(ctx context.Context) {
 	_, _ = d.pool.Exec(ctx, `DELETE FROM login_attempts WHERE expires_at < now()`)
 	_, _ = d.pool.Exec(ctx, `DELETE FROM oidc_sessions WHERE expires_at < now()`)

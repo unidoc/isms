@@ -109,6 +109,9 @@ type TrustNDAAcceptance struct {
 	VersionID   int64
 	Version     string
 	ContentHash string
+	// Title is the NDA's title for the access log; it is not stored with the
+	// acceptance itself.
+	Title string
 	// CommitHash and FilePath locate the accepted bytes in git: the
 	// document_versions row can be overwritten later (same document and label),
 	// the commit cannot, so the text a visitor accepted stays provable.
@@ -158,9 +161,26 @@ func (d *DB) RecordTrustNDAAcceptance(ctx context.Context, orgID int, a *TrustND
 			ON CONFLICT (organization_id, visitor_id, content_hash, method) DO NOTHING
 		`, orgID, a.VisitorID, a.DocumentID, a.VersionID, a.Version, a.ContentHash,
 			a.CommitHash, a.FilePath, a.Method, a.Company, ip, ua)
-		inserted = err == nil && tag.RowsAffected() == 1
-		return err
+		if err != nil {
+			return err
+		}
+		inserted = tag.RowsAffected() == 1
+		if !inserted {
+			return nil
+		}
+		action := TrustLogNDAAccepted
+		if a.Method == TrustNDADomainSkip {
+			action = TrustLogNDASkipped
+		}
+		return insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{
+			VisitorID: a.VisitorID, Action: action, ItemKind: "document", ItemRef: a.DocumentID, ItemTitle: a.Title,
+			VersionID: a.VersionID, Version: a.Version, ContentHash: a.ContentHash,
+			CommitHash: a.CommitHash, FilePath: a.FilePath, IP: ip,
+		})
 	})
+	if err != nil {
+		inserted = false
+	}
 	return inserted, err
 }
 

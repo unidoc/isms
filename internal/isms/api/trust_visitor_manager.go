@@ -12,7 +12,7 @@ import (
 )
 
 // Manager endpoints for trust center visitors (#524). Visitor actions (revoke,
-// block, unblock) write no entity_changelog rows: a visitor is not an entity of
+// block, unblock, erase) write no entity_changelog rows: a visitor is not an entity of
 // the register, and the trust center access log records them. Every endpoint is
 // admin or manager only and the organization is the session's, so one cannot
 // reach another organization's visitor; an id that is unknown, foreign or not a
@@ -153,7 +153,7 @@ func (s *Server) handleRevokeTrustVisitorSessions(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	n, err := s.db.RevokeTrustVisitorSessions(c.Request().Context(), getOrgID(c), v.ID)
+	n, err := s.db.RevokeTrustVisitorSessions(c.Request().Context(), getOrgID(c), v.ID, getUserEmail(c), c.RealIP())
 	if err != nil {
 		return trustInternalError(c, "revoking visitor sessions", err)
 	}
@@ -173,7 +173,7 @@ func (s *Server) handleBlockTrustVisitor(c echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.Blocked == nil {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
-	out, err := s.db.SetTrustVisitorBlocked(c.Request().Context(), getOrgID(c), v.ID, *req.Blocked, getUserEmail(c))
+	out, err := s.db.SetTrustVisitorBlocked(c.Request().Context(), getOrgID(c), v.ID, *req.Blocked, getUserEmail(c), c.RealIP())
 	if errors.Is(err, db.ErrTrustVisitorNotFound) {
 		return errNotFound("visitor")
 	}
@@ -185,4 +185,26 @@ func (s *Server) handleBlockTrustVisitor(c echo.Context) error {
 	ndas, err := s.trustVisitorNDAs(c.Request().Context(), getOrgID(c), []db.TrustVisitor{*out})
 	nda := trustNDAOrUnavailable(ndas[out.ID], trustManagerVisitorNDA{Status: trustNDAUnavailable}, err, fmt.Sprintf("visitor %d", out.ID))
 	return c.JSON(http.StatusOK, trustVisitorRow(out, nda))
+}
+
+// DELETE /api/v1/trust-center/visitors/:id erases a visitor: their profile,
+// sign-in links, sessions and NDA acceptances go, their access log rows stay
+// with the ip removed, and an `erased` row is written. A blocked visitor can be
+// erased too; they can then sign in again as a new visitor.
+func (s *Server) handleEraseTrustVisitor(c echo.Context) error {
+	if err := requireRole(c, "admin", "manager"); err != nil {
+		return err
+	}
+	v, err := s.trustVisitorFromParam(c)
+	if err != nil {
+		return err
+	}
+	err = s.db.EraseTrustVisitor(c.Request().Context(), getOrgID(c), v.ID, getUserEmail(c))
+	if errors.Is(err, db.ErrTrustVisitorNotFound) {
+		return errNotFound("visitor")
+	}
+	if err != nil {
+		return trustInternalError(c, "erasing visitor", err)
+	}
+	return c.NoContent(http.StatusNoContent)
 }

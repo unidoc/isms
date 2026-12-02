@@ -516,7 +516,10 @@
     "export_failed": "útflutningur mistókst",
     "export_version_ambiguous": "gefðu upp annaðhvort version eða version_id, ekki bæði",
     "export_version_invalid": "version_id verður að vera jákvæð heil tala",
-    "export_rate_limited": "útflutningsmörkum náð, reyndu aftur eftir {count} mín."
+    "export_rate_limited": "útflutningsmörkum náð, reyndu aftur eftir {count} mín.",
+    "trust_content_exists": "traustmiðstöðin er þegar með færslu af þessari gerð — ein útgáfa af algengum spurningum og einn uppfærslulisti",
+    "trust_card_limit": "traustmiðstöðin er þegar með {count} spjöld, sem er hámarkið",
+    "trust_document_has_other_role": "þetta skjal er þegar birt í traustmiðstöðinni sem spjald, algengar spurningar eða uppfærslur"
   },
   "region": {
     "global": "Á heimsvísu",

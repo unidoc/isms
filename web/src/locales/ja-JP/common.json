@@ -503,7 +503,10 @@
     "export_failed": "エクスポートに失敗しました",
     "export_version_ambiguous": "version と version_id のどちらか一方だけを指定してください",
     "export_version_invalid": "version_id は正の整数にしてください",
-    "export_rate_limited": "エクスポートの上限に達しました。{count} 分後に再試行してください"
+    "export_rate_limited": "エクスポートの上限に達しました。{count} 分後に再試行してください",
+    "trust_content_exists": "トラストセンターにはすでにこの種類の項目があります（FAQと更新情報は各1つまで）",
+    "trust_card_limit": "トラストセンターにはすでに {count} 枚のカードがあり、これ以上は追加できません",
+    "trust_document_has_other_role": "この文書はすでにトラストセンターにカード、FAQ、更新情報として公開されています"
   },
   "region": {
     "global": "グローバル",

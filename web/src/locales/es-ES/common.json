@@ -516,7 +516,10 @@
     "export_failed": "error al exportar",
     "export_version_ambiguous": "indica version o version_id, no ambos",
     "export_version_invalid": "version_id debe ser un número entero positivo",
-    "export_rate_limited": "límite de exportaciones alcanzado, inténtelo de nuevo en {count} min"
+    "export_rate_limited": "límite de exportaciones alcanzado, inténtelo de nuevo en {count} min",
+    "trust_content_exists": "el centro de confianza ya tiene un elemento de este tipo: hay unas preguntas frecuentes y una lista de novedades",
+    "trust_card_limit": "el centro de confianza ya tiene {count} tarjetas, el máximo permitido",
+    "trust_document_has_other_role": "este documento ya está publicado en el centro de confianza como tarjeta, preguntas frecuentes o novedades"
   },
   "region": {
     "global": "Global",

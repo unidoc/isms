@@ -133,7 +133,14 @@
     "request_status_denied": "Não aprovado",
     "request_status_revoked": "Acesso encerrado",
     "request_status_expired": "Acesso encerrado",
-    "request_status_unavailable": "Indisponível"
+    "request_status_unavailable": "Indisponível",
+    "cards": {
+      "source": "Fonte: {title}"
+    },
+    "updates": {
+      "show_all": "Mostrar todas as novidades",
+      "show_fewer": "Mostrar menos novidades"
+    }
   },
   "signin": {
     "checking": "Verificando seu link de login...",

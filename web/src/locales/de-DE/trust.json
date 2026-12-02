@@ -133,7 +133,14 @@
     "request_status_denied": "Nicht genehmigt",
     "request_status_revoked": "Zugriff beendet",
     "request_status_expired": "Zugriff beendet",
-    "request_status_unavailable": "Nicht verfügbar"
+    "request_status_unavailable": "Nicht verfügbar",
+    "cards": {
+      "source": "Quelle: {title}"
+    },
+    "updates": {
+      "show_all": "Alle Neuigkeiten anzeigen",
+      "show_fewer": "Weniger Neuigkeiten anzeigen"
+    }
   },
   "signin": {
     "checking": "Ihr Anmeldelink wird geprüft ...",

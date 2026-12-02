@@ -133,7 +133,14 @@
     "request_status_denied": "承認されませんでした",
     "request_status_revoked": "アクセス終了",
     "request_status_expired": "アクセス終了",
-    "request_status_unavailable": "利用できません"
+    "request_status_unavailable": "利用できません",
+    "cards": {
+      "source": "出典: {title}"
+    },
+    "updates": {
+      "show_all": "すべての更新を表示",
+      "show_fewer": "更新を一部のみ表示"
+    }
   },
   "signin": {
     "checking": "サインインリンクを確認しています...",

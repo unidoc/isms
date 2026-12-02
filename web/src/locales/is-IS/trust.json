@@ -133,7 +133,14 @@
     "request_status_denied": "Ekki samþykkt",
     "request_status_revoked": "Aðgangi lokið",
     "request_status_expired": "Aðgangi lokið",
-    "request_status_unavailable": "Ekki aðgengilegt"
+    "request_status_unavailable": "Ekki aðgengilegt",
+    "cards": {
+      "source": "Heimild: {title}"
+    },
+    "updates": {
+      "show_all": "Sýna allar uppfærslur",
+      "show_fewer": "Sýna færri uppfærslur"
+    }
   },
   "signin": {
     "checking": "Athuga innskráningartengilinn þinn...",

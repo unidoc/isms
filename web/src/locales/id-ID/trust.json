@@ -133,7 +133,14 @@
     "request_status_denied": "Tidak disetujui",
     "request_status_revoked": "Akses berakhir",
     "request_status_expired": "Akses berakhir",
-    "request_status_unavailable": "Tidak tersedia"
+    "request_status_unavailable": "Tidak tersedia",
+    "cards": {
+      "source": "Sumber: {title}"
+    },
+    "updates": {
+      "show_all": "Tampilkan semua pembaruan",
+      "show_fewer": "Tampilkan lebih sedikit pembaruan"
+    }
   },
   "signin": {
     "checking": "Memeriksa tautan masuk Anda...",

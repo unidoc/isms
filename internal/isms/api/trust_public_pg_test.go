@@ -76,6 +76,37 @@ func trustPublishItem(t *testing.T, s *Server, o trustOrg, kind, ref, level stri
 	return it
 }
 
+// trustLiveItem publishes a card, FAQ or updates item whose document exists and
+// has an approved version, because such an item is served only with its content
+// (a bare row never goes out). ref is the document id.
+func trustLiveItem(t *testing.T, s *Server, o trustOrg, kind, ref, level string) *db.TrustCenterItem {
+	t.Helper()
+	// The first document of an organization seeds its repository; seeding again
+	// would replace it, so later ones are created through the handler.
+	_, seeded := s.stores.Load(o.id)
+	if !seeded {
+		seedRepoForOrg(t, s, o.id, ref)
+	}
+	admin, rev := "admin@"+o.slug+".test", "rev@"+o.slug+".test"
+	seedReviewUser(t, s, o.id, admin, "admin")
+	seedReviewUser(t, s, o.id, rev, "contributor")
+	st, err := s.storeForOrg(context.Background(), o.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &tdFx{t: t, s: s, o: o, st: st, docID: ref, admin: admin, mgr: admin, rev: rev}
+	if seeded {
+		f = f.withDoc(ref, "Test Doc")
+	}
+	body := map[string]string{
+		db.TrustKindCard: "- a point\n", db.TrustKindFAQ: "## A question?\n\nAn answer.\n",
+		db.TrustKindUpdate: "## 2026-01-01 A notice\n\nText.\n",
+	}[kind]
+	f.save(body)
+	f.approve()
+	return trustPublishItem(t, s, o, kind, ref, level)
+}
+
 type trustResp struct {
 	code int
 	body string
@@ -125,25 +156,21 @@ func TestTrustPublicItemsPerOrgInEveryMode(t *testing.T) {
 	s := trustServer(t)
 	a := trustNewOrg(t, s, "a", true)
 	b := trustNewOrg(t, s, "b", true)
-	ia := trustPublishItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
-	trustPublishItem(t, s, a, db.TrustKindFAQ, "faq-a", db.TrustAccessGated)
-	trustPublishItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
+	ia := trustLiveItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
+	trustLiveItem(t, s, a, db.TrustKindFAQ, "faq-a", db.TrustAccessGated)
+	trustLiveItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
 
 	for mode, host := range trustModes(a) {
 		t.Run(mode, func(t *testing.T) {
 			r := trustDo(s, host, http.MethodGet, "/api/v1/trust/"+a.slug+"/items", "")
 			items := trustItems(t, r) // no credentials: g, never a 401
-			if len(items) != 2 {
-				t.Fatalf("items = %d, want 2 (A's only): %s", len(items), r.body)
+			// A's gated FAQ is not listed: a viewer who may not read a card, FAQ or
+			// updates item gets nothing about it.
+			if len(items) != 1 {
+				t.Fatalf("items = %d, want 1 (A's public card only): %s", len(items), r.body)
 			}
-			var sawGated bool
-			for _, it := range items {
-				if it.AccessLevel == db.TrustAccessGated {
-					sawGated = true
-				}
-			}
-			if !sawGated {
-				t.Error("gated item must be listed so the page can show it locked")
+			if items[0].AccessLevel != db.TrustAccessPublic || items[0].Kind != db.TrustKindCard {
+				t.Errorf("item = %+v, want A's public card", items[0])
 			}
 			if strings.Contains(r.body, "doc-b") || strings.Contains(r.body, "doc-a") || strings.Contains(r.body, "mgr@example.com") {
 				t.Errorf("response leaks reference or publisher: %s", r.body)
@@ -208,7 +235,7 @@ func TestTrustPublicHostMustMatchSlug(t *testing.T) {
 	s := trustServer(t)
 	a := trustNewOrg(t, s, "ha", true)
 	b := trustNewOrg(t, s, "hb", true)
-	trustPublishItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
+	trustLiveItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
 
 	want := trustDo(s, trustTestBase, http.MethodGet, "/api/v1/trust/no-such-org-xyz", "")
 	for _, host := range []string{a.slug + "." + trustTestBase, a.domain} {
@@ -234,7 +261,7 @@ func TestTrustPublicOneNotFoundBody(t *testing.T) {
 	disabled := trustNewOrg(t, s, "dis", true)
 	noRow := trustNewOrg(t, s, "norow", false)
 	gone := trustNewOrg(t, s, "gone", true)
-	trustPublishItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
+	trustLiveItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
 	if err := s.db.UpsertTrustCenterSettings(context.Background(), disabled.id,
 		&db.TrustCenterSettings{Enabled: false, DefaultAccessLevel: db.TrustAccessGated}, "m"); err != nil {
 		t.Fatal(err)
@@ -297,8 +324,8 @@ func TestTrustPublicOneNotFoundBody(t *testing.T) {
 func TestTrustPublicUnpublishTakesEffect(t *testing.T) {
 	s := trustServer(t)
 	a := trustNewOrg(t, s, "unp", true)
-	keep := trustPublishItem(t, s, a, db.TrustKindCard, "keep", db.TrustAccessPublic)
-	drop := trustPublishItem(t, s, a, db.TrustKindCard, "drop", db.TrustAccessPublic)
+	keep := trustLiveItem(t, s, a, db.TrustKindCard, "keep", db.TrustAccessPublic)
+	drop := trustLiveItem(t, s, a, db.TrustKindCard, "drop", db.TrustAccessPublic)
 
 	path := "/api/v1/trust/" + a.slug + "/items"
 	if got := trustItems(t, trustDo(s, trustTestBase, "GET", path, "")); len(got) != 2 {
@@ -325,9 +352,9 @@ func TestTrustPublicIgnoresBearerOfAnotherOrg(t *testing.T) {
 	s := trustServer(t)
 	a := trustNewOrg(t, s, "bea", true)
 	b := trustNewOrg(t, s, "beb", true)
-	trustPublishItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
-	trustPublishItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
-	trustPublishItem(t, s, b, db.TrustKindFAQ, "faq-b", db.TrustAccessPublic)
+	trustLiveItem(t, s, a, db.TrustKindCard, "doc-a", db.TrustAccessPublic)
+	trustLiveItem(t, s, b, db.TrustKindCard, "doc-b", db.TrustAccessPublic)
+	trustLiveItem(t, s, b, db.TrustKindFAQ, "faq-b", db.TrustAccessPublic)
 
 	u := contractTestUser(t, s, b.id, fmt.Sprintf("tcp-bearer-%d@example.com", time.Now().UnixNano()), "manager")
 	tok, err := s.createSessionJWT(u, b.id, "manager", b.slug, "Org beb")

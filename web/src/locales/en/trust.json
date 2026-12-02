@@ -133,7 +133,14 @@
     "request_status_denied": "Not approved",
     "request_status_revoked": "Access ended",
     "request_status_expired": "Access ended",
-    "request_status_unavailable": "Not available"
+    "request_status_unavailable": "Not available",
+    "cards": {
+      "source": "Source: {title}"
+    },
+    "updates": {
+      "show_all": "Show all updates",
+      "show_fewer": "Show fewer updates"
+    }
   },
   "signin": {
     "checking": "Checking your sign-in link...",

@@ -61,8 +61,9 @@ async function mountCard(overdue, tasks = [], interact = null, risks = []) {
     await interact()
     await new Promise(r => setTimeout(r, 50))
   }
-  // The card is the one whose label is "Overdue": take its link element.
-  const card = [...host.querySelectorAll('a')].find(a => a.textContent.includes('Overdue') && a.textContent.length < 80)
+  // The card is the one whose label is "Overdue": take its element (a button
+  // since #516, a link before).
+  const card = [...host.querySelectorAll('a, button')].find(a => a.textContent.includes('Overdue') && a.textContent.length < 80)
   const text = card ? card.textContent.replace(/\s+/g, ' ').trim() : null
   app.unmount()
   host.remove()

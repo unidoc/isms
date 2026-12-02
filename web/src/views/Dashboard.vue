@@ -430,7 +430,7 @@
           </router-link>
 
           <!-- Overdue -->
-          <router-link :to="orgPath('/inbox')" class="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition-colors group">
+          <button type="button" @click="scrollToOverdue" class="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition-colors group text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500">
             <div class="flex items-center gap-3 mb-3">
               <div class="w-8 h-8 rounded-lg flex items-center justify-center" :class="overdueFailed ? 'bg-slate-800' : totalOverdueCount > 0 ? 'bg-red-950/60' : 'bg-emerald-950/60'">
                 <svg class="w-4 h-4" :class="overdueFailed ? 'text-slate-400' : totalOverdueCount > 0 ? 'text-red-400' : 'text-emerald-400'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -443,16 +443,21 @@
               {{ overdueFailed ? '—' : totalOverdueCount }}
             </div>
             <div class="text-xs text-slate-600 mt-1">{{ overdueFailed ? t('dashboard.stats.overdue_unavailable') : totalOverdueCount > 0 ? t('dashboard.stats.overdue_detail') : t('dashboard.stats.overdue_none') }}</div>
-          </router-link>
+          </button>
         </div>
       </div>
 
       <!-- ============================================ -->
       <!-- 3b. RISK HEAT MAP                            -->
       <!-- ============================================ -->
-      <div v-if="risks.length > 0" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <HeatMap :items="risks" :title="t('dashboard.heatmap_title')" />
-        <OverdueItems :is-admin="isAdmin" @updated="refreshTasks" @loaded="onOverdueLoaded" @load-failed="overdueFailed = true" />
+      <!-- The overdue panel does not depend on risks: it covers suppliers, systems,
+           documents and more. Without risks it takes the full width. -->
+      <div class="grid grid-cols-1 gap-6" :class="{ 'lg:grid-cols-2': risks.length > 0 }">
+        <HeatMap v-if="risks.length > 0" :items="risks" :title="t('dashboard.heatmap_title')" />
+        <!-- scroll-mt clears the sticky 3.5rem header for the stat card's scroll -->
+        <div id="overdue-items" class="scroll-mt-20">
+          <OverdueItems :is-admin="isAdmin" @updated="refreshTasks" @loaded="onOverdueLoaded" @load-failed="overdueFailed = true" />
+        </div>
       </div>
 
       <!-- ============================================ -->
@@ -639,6 +644,11 @@ const pendingChangeCount = computed(() =>
 const needsReviewCount = computed(() =>
   allDocs.value.filter(d => d.status === 'in_review').length
 )
+
+// The Overdue card scrolls to the panel: the Inbox has no overdue section.
+function scrollToOverdue() {
+  document.getElementById('overdue-items')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
 // The panel reloads the same summary (Retry, after Create Tasks); keep the stat
 // card in step with whatever it last got.

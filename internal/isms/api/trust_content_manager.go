@@ -145,8 +145,8 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 		}
 	}
 	// One trust role per document is the other direction of the guard on
-	// publishing a document: a new document has no role, and an id with any
-	// history or item is refused above, so a card never takes over a document.
+	// publishing a document: a new document has no role, and an id with active
+	// versions or an item is refused above, so a card never takes over a document.
 
 	actor := getUserEmail(c)
 	item := &db.TrustCenterItem{Kind: req.Kind, Reference: docID, AccessLevel: level}
@@ -218,9 +218,10 @@ func trustContentPathFree(st *store.Store, folder, id string) (bool, error) {
 }
 
 // trustContentIDFree reports whether a new document may take id: no document
-// with that id at HEAD, no file at the target path, no recorded versions (a
-// deleted document keeps its versions, and visitors would be served that old
-// approved text under the new document) and no trust item of any kind.
+// with that id at HEAD, no file at the target path, no active recorded versions
+// (visitors would be served that approved text under the new document; the
+// archived versions of a deleted document are never served, so they do not
+// count) and no trust item of any kind.
 func (s *Server) trustContentIDFree(ctx context.Context, orgID int, st *store.Store, folder, id string) (bool, error) {
 	if st.FindDocumentByID(id) != "" {
 		return false, nil

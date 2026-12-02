@@ -1672,9 +1672,9 @@ paths:
         of the title (`trust-card`, `trust-faq` or `trust-update` when the title has
         no Latin letters or digits), or the first of that with `-2` to `-20` that is
         free; 409 when none is. An id is free only when no document has it at
-        HEAD, no file exists at `documents/<folder>/<id>.md`, no version was ever
-        recorded for it (a deleted document keeps its versions) and no trust item
-        of any kind refers to it; an explicit `document_id` that is not free is a
+        HEAD, no file exists at `documents/<folder>/<id>.md`, it has no active
+        recorded version (the archived versions of a deleted document do not
+        count) and no trust item of any kind, hidden included, refers to it; an explicit `document_id` that is not free is a
         409 (the same message as `POST /documents`), `trust_content_exists` when a FAQ or an
         updates item already exists (one each), and `trust_card_limit` at 50
         cards. Answers with the item as `GET /trust-center/items` lists it.

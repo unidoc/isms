@@ -29,32 +29,50 @@ func (x *tcFx) itemRef(kind, ref string) (*db.TrustCenterItem, error) {
 
 func (x *tcFx) docIDOf(row map[string]any) string { return contentOf(row)["document_id"].(string) }
 
-// R1: a deleted document keeps its versions; a new document must not take its id.
+// R1: a deleted document's versions are archived, so a new card may take its
+// id and starts with no history; active versions under an id with no document
+// still make the id taken.
 func TestTrustContentReworkDeletedIdIsNotReused(t *testing.T) {
 	x := newTCFx(t, "tw1")
 	old := x.doc("old-pol", "Old Pol", "- OLD APPROVED BULLET\n")
 	x.deleteDoc(old)
 
-	r := x.create("card", "test", "Anything", `,"document_id":"old-pol"`)
-	if r.code != http.StatusConflict || !strings.Contains(r.body, "already exists") {
-		t.Fatalf("explicit id with history = %d %s", r.code, r.body)
-	}
-	if x.hasItem("card", "old-pol") || x.st.FindDocumentByID("old-pol") != "" {
-		t.Error("a refused create wrote something")
-	}
-	// Derived: the slug has only history, so the next one is used.
+	// The derived id is the slug: the deleted document's versions are archived.
 	row := x.createOK("card", "Old Pol", `,"access_level":"public"`)
-	if id := x.docIDOf(row); id != "old-pol-2" {
-		t.Fatalf("derived id = %s, want old-pol-2", id)
+	if id := x.docIDOf(row); id != "old-pol" {
+		t.Fatalf("derived id = %s, want old-pol", id)
+	}
+	if sv := contentOf(row)["served_version"]; sv != nil {
+		t.Fatalf("new card served_version = %v, want none", sv)
 	}
 	if body := x.items().body; strings.Contains(body, "OLD APPROVED BULLET") {
 		t.Fatalf("the deleted document's text reached visitors: %s", body)
 	}
 	// Even once the new draft is approved, only its own text is served.
-	x.withDocRef("old-pol-2").save("- NEW BULLET\n")
-	x.withDocRef("old-pol-2").approve()
+	x.withDocRef("old-pol").save("- NEW BULLET\n")
+	x.withDocRef("old-pol").approve()
 	if body := x.items().body; strings.Contains(body, "OLD APPROVED") || !strings.Contains(body, "NEW BULLET") {
 		t.Errorf("items = %s", body)
+	}
+
+	// Active versions left under an id that no document has (written before
+	// archiving existed, say): not free, explicit or derived.
+	ctx := context.Background()
+	if err := x.s.db.RecordVersion(ctx, x.o.id, &db.DocumentVersion{
+		DocumentID: "ghost-pol", Version: "1.0", CommitHash: "0000000000000000000000000000000000000000",
+		FilePath: "documents/test/ghost-pol.md", ContentHash: "x", CreatedBy: x.mgr,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := x.create("card", "test", "Anything", `,"document_id":"ghost-pol"`)
+	if r.code != http.StatusConflict || !strings.Contains(r.body, "already exists") {
+		t.Fatalf("explicit id with active versions = %d %s", r.code, r.body)
+	}
+	if x.hasItem("card", "ghost-pol") || x.st.FindDocumentByID("ghost-pol") != "" {
+		t.Error("a refused create wrote something")
+	}
+	if id := x.docIDOf(x.createOK("card", "Ghost Pol", "")); id != "ghost-pol-2" {
+		t.Fatalf("derived id = %s, want ghost-pol-2", id)
 	}
 }
 

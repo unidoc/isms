@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // OverdueItem represents something that needs review attention.
@@ -495,6 +497,11 @@ func (d *DB) OverdueObjectiveCheckins(ctx context.Context, orgID int) ([]Overdue
 // fallbackAssignee (a real user's email, e.g. whoever clicked the button); with
 // an empty fallback it is skipped and counted in Unassigned. A failed insert is
 // counted in Failed and logged, never ignored.
+//
+// Each task is linked to the record it reviews (both directions, in the same
+// transaction as the task). An item skipped because its open task already exists
+// has the link written again, which is idempotent; a failure there counts in
+// Failed too. A trust certification has no linkable record.
 func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy, fallbackAssignee string) (*CreatedReviewTasks, error) {
 	// System rollup — needs full visibility so review tasks are created for every
 	// overdue task (incl. private) and dedup is correct.
@@ -508,9 +515,9 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 	if err != nil {
 		return nil, fmt.Errorf("overdue tasks: listing open tasks: %w", err)
 	}
-	existing := map[string]bool{}
+	existing := map[string]string{} // type:title -> identifier of the open task
 	for _, t := range existingTasks {
-		existing[t.TaskType+":"+t.Title] = true
+		existing[t.TaskType+":"+t.Title] = t.Identifier
 	}
 
 	result := &CreatedReviewTasks{}
@@ -521,6 +528,9 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 		priority string
 		dueDate  *Epoch
 		owner    string
+		// refType/refID name the record the task reviews, as an entity reference
+		// (empty when there is none).
+		refType, refID string
 	}
 
 	var pending []pendingTask
@@ -532,6 +542,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: levelToPriority(r.Criticality),
 			dueDate:  r.NextReview,
 			owner:    r.Owner,
+			refType:  "risk",
+			refID:    r.EntityID,
 		})
 	}
 	for _, s := range summary.Suppliers {
@@ -541,6 +553,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: criticalityToPriority(s.Criticality),
 			dueDate:  s.NextReview,
 			owner:    s.Owner,
+			refType:  "supplier",
+			refID:    s.EntityID,
 		})
 	}
 	for _, s := range summary.SupplierContracts {
@@ -550,6 +564,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: criticalityToPriority(s.Criticality),
 			dueDate:  s.NextReview,
 			owner:    s.Owner,
+			refType:  "supplier",
+			refID:    s.EntityID,
 		})
 	}
 	for _, l := range summary.ExternalLinks {
@@ -559,6 +575,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: criticalityToPriority(l.Criticality),
 			dueDate:  l.NextReview,
 			owner:    l.Owner,
+			refType:  "supplier",
+			refID:    l.EntityID,
 		})
 	}
 	// A certification has no owner: the task goes to the fallback assignee, or
@@ -578,6 +596,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: criticalityToPriority(s.Criticality),
 			dueDate:  s.NextReview,
 			owner:    s.Owner,
+			refType:  "system",
+			refID:    s.EntityID,
 		})
 	}
 	for _, l := range summary.Legal {
@@ -587,6 +607,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: levelToPriority(l.Criticality),
 			dueDate:  l.NextReview,
 			owner:    l.Owner,
+			refType:  "legal_requirement",
+			refID:    l.EntityID,
 		})
 	}
 
@@ -602,6 +624,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: "medium",
 			dueDate:  dv.NextReview,
 			owner:    dv.Owner,
+			refType:  "document",
+			refID:    dv.EntityID,
 		})
 	}
 
@@ -617,6 +641,8 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			priority: "medium",
 			dueDate:  oc.NextReview,
 			owner:    oc.Owner,
+			refType:  "objective",
+			refID:    oc.EntityID,
 		})
 	}
 
@@ -624,8 +650,14 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 
 	for _, p := range pending {
 		key := p.taskType + ":" + p.title
-		if existing[key] {
+		if ident, ok := existing[key]; ok {
 			result.Skipped++
+			if p.refType != "" {
+				if err := d.linkTaskToRecord(ctx, orgID, createdBy, ident, p.refType, p.refID); err != nil {
+					result.Failed++
+					log.Printf("overdue tasks: org %d: linking existing task %s to %s %s failed: %v", orgID, ident, p.refType, p.refID, err)
+				}
+			}
 			continue
 		}
 		assignee := p.owner
@@ -645,16 +677,45 @@ func (d *DB) CreateOverdueReviewTasks(ctx context.Context, orgID int, createdBy,
 			Priority:  p.priority,
 			DueDate:   p.dueDate,
 		}
-		if err := d.CreateTask(ctx, orgID, &task); err != nil {
+		// The task and its link rows are one unit: a failure leaves none of them.
+		err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+			if err := CreateTaskTx(ctx, tx, orgID, &task); err != nil {
+				return err
+			}
+			if p.refType == "" {
+				return nil
+			}
+			return createReferencePairTx(ctx, tx, orgID, createdBy, "task", task.Identifier, p.refType, p.refID)
+		})
+		if err != nil {
 			result.Failed++
 			log.Printf("overdue tasks: org %d: creating %q (assignee %q) failed: %v", orgID, p.title, assignee, err)
 			continue
 		}
 		result.Created = append(result.Created, task)
-		existing[key] = true
+		existing[key] = task.Identifier
 	}
 
 	return result, nil
+}
+
+// createReferencePairTx writes a link and its reverse, like the Links tab does.
+func createReferencePairTx(ctx context.Context, tx pgx.Tx, orgID int, actor, aType, aID, bType, bID string) error {
+	if err := CreateReferenceTx(ctx, tx, orgID, &EntityReference{
+		SourceType: aType, SourceID: aID, TargetType: bType, TargetID: bID, CreatedBy: actor,
+	}); err != nil {
+		return err
+	}
+	return CreateReferenceTx(ctx, tx, orgID, &EntityReference{
+		SourceType: bType, SourceID: bID, TargetType: aType, TargetID: aID, CreatedBy: actor,
+	})
+}
+
+// linkTaskToRecord links an existing review task and the record it reviews.
+func (d *DB) linkTaskToRecord(ctx context.Context, orgID int, actor, taskIdent, refType, refID string) error {
+	return d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		return createReferencePairTx(ctx, tx, orgID, actor, "task", taskIdent, refType, refID)
+	})
 }
 
 func levelToPriority(level string) string {

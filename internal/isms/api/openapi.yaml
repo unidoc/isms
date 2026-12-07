@@ -3691,7 +3691,10 @@ paths:
           schema: { type: string, format: email }
         - name: status
           in: query
-          schema: { type: string, enum: [open, in_progress, done, cancelled] }
+          description: >-
+            `active` is open plus in_progress; `overdue` is open or in_progress
+            with a due date before today (UTC). Ignored with `involving`.
+          schema: { type: string, enum: [open, in_progress, done, cancelled, active, overdue] }
         - name: limit
           in: query
           schema: { type: integer }

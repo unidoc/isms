@@ -1,8 +1,6 @@
 package api
 
 import (
-	"bytes"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -513,7 +511,10 @@ func (s *Server) handleBrandingUpload(c echo.Context) error {
 	}
 
 	if ext == ".svg" {
-		content = sanitizeSVG(content)
+		content, err = sanitizeSVG(content)
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "the SVG file could not be read")
+		}
 	}
 	if ext == ".png" {
 		if len(content) < 8 || string(content[:4]) != "\x89PNG" {
@@ -583,124 +584,4 @@ func (s *Server) handleBrandingDelete(c echo.Context) error {
 	})
 
 	return c.JSON(http.StatusOK, map[string]string{"status": "deleted"})
-}
-
-// sanitizeSVG strips dangerous content from SVG files using XML parsing.
-// It removes dangerous elements (script, foreignObject, etc.) and attributes
-// (event handlers, javascript: URIs) by walking the parsed XML tree.
-func sanitizeSVG(content []byte) []byte {
-	decoder := xml.NewDecoder(bytes.NewReader(content))
-	// Preserve original encoding and don't enforce strict namespace rules,
-	// since SVGs in the wild are often loose with namespaces.
-	decoder.Strict = false
-	decoder.AutoClose = xml.HTMLAutoClose
-	decoder.Entity = xml.HTMLEntity
-
-	var buf bytes.Buffer
-	encoder := xml.NewEncoder(&buf)
-
-	// Dangerous element names (lowercase for comparison).
-	dangerousElements := map[string]bool{
-		"script":        true,
-		"style":         true,
-		"foreignobject": true,
-		"iframe":        true,
-		"object":        true,
-		"embed":         true,
-		"applet":        true,
-	}
-
-	// Track depth inside dangerous elements so we skip their entire subtree.
-	dangerousDepth := 0
-
-	for {
-		tok, err := decoder.Token()
-		if err != nil {
-			break // EOF or parse error — emit what we have
-		}
-
-		switch t := tok.(type) {
-		case xml.StartElement:
-			localLower := strings.ToLower(t.Name.Local)
-			if dangerousElements[localLower] {
-				dangerousDepth++
-				continue
-			}
-			if dangerousDepth > 0 {
-				continue
-			}
-
-			// Filter attributes
-			clean := make([]xml.Attr, 0, len(t.Attr))
-			for _, attr := range t.Attr {
-				attrLocal := strings.ToLower(attr.Name.Local)
-
-				// Remove event handler attributes (on*)
-				if strings.HasPrefix(attrLocal, "on") {
-					continue
-				}
-
-				// Check for dangerous URI values in href-like attributes.
-				// xlink:href is parsed by encoding/xml as Space="http://www.w3.org/1999/xlink" Local="href".
-				valTrimmed := strings.TrimSpace(strings.ToLower(attr.Value))
-				isHref := attrLocal == "href"
-				if isHref {
-					if strings.HasPrefix(valTrimmed, "javascript:") ||
-						strings.HasPrefix(valTrimmed, "vbscript:") ||
-						strings.HasPrefix(valTrimmed, "data:") {
-						continue
-					}
-				}
-
-				// Also check src, action, formaction, data attributes for dangerous URIs
-				if attrLocal == "src" || attrLocal == "action" || attrLocal == "formaction" || attrLocal == "data" {
-					if strings.HasPrefix(valTrimmed, "javascript:") ||
-						strings.HasPrefix(valTrimmed, "vbscript:") ||
-						strings.HasPrefix(valTrimmed, "data:text/html") {
-						continue
-					}
-				}
-
-				// Check for style attribute with dangerous content
-				if attrLocal == "style" {
-					if strings.Contains(valTrimmed, "expression(") ||
-						strings.Contains(valTrimmed, "javascript:") ||
-						strings.Contains(valTrimmed, "vbscript:") {
-						continue
-					}
-				}
-
-				clean = append(clean, attr)
-			}
-			t.Attr = clean
-			encoder.EncodeToken(t)
-
-		case xml.EndElement:
-			localLower := strings.ToLower(t.Name.Local)
-			if dangerousElements[localLower] {
-				if dangerousDepth > 0 {
-					dangerousDepth--
-				}
-				continue
-			}
-			if dangerousDepth > 0 {
-				continue
-			}
-			encoder.EncodeToken(t)
-
-		case xml.CharData, xml.Comment, xml.ProcInst, xml.Directive:
-			if dangerousDepth > 0 {
-				continue
-			}
-			encoder.EncodeToken(tok)
-		}
-	}
-
-	encoder.Flush()
-	if buf.Len() == 0 {
-		// If parsing failed completely, return empty SVG rather than
-		// passing through potentially dangerous raw content.
-		return []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
-	}
-	return buf.Bytes()
 }

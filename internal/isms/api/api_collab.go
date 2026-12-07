@@ -3647,12 +3647,35 @@ func (s *Server) handleImplementationProgress(c echo.Context) error {
 }
 
 // handleLogo serves the org's logo from blob store.
+//
+// Without a query it serves the variant the admin uploaded last (see
+// activeLogoVariant), SVG first when nothing says otherwise. ?variant=svg or
+// ?variant=png serves only that file and answers 404 when it is absent; any
+// other value is a 400.
 func (s *Server) handleLogo(c echo.Context) error {
-	return s.serveBrandingFileWithFallback(c, "branding/logo.svg", "branding/logo.png")
+	if v := c.QueryParam("variant"); v != "" {
+		if v != "svg" && v != "png" {
+			return apiError(http.StatusBadRequest, CodeInvalidRequest)
+		}
+		if err := s.serveBrandingFile(c, "branding/logo."+v); err != nil {
+			return c.NoContent(http.StatusNotFound)
+		}
+		return nil
+	}
+	paths := []string{"branding/logo.svg", "branding/logo.png"}
+	if uuid := s.resolveOrgUUID(c); uuid != "" {
+		ctx := c.Request().Context()
+		if org, err := s.db.GetOrganizationByUUID(ctx, uuid); err == nil && s.activeLogoVariant(ctx, org.ID, uuid) == "png" {
+			paths[0], paths[1] = paths[1], paths[0]
+		}
+	}
+	return s.serveBrandingFileWithFallback(c, paths...)
 }
 
+// handleFavicon serves the org's favicon. An upload leaves only one of the
+// three files, so the order only matters for older data.
 func (s *Server) handleFavicon(c echo.Context) error {
-	return s.serveBrandingFileWithFallback(c, "branding/favicon.png", "branding/favicon.ico")
+	return s.serveBrandingFileWithFallback(c, "branding/favicon.svg", "branding/favicon.png", "branding/favicon.ico")
 }
 
 func (s *Server) serveBrandingFileWithFallback(c echo.Context, paths ...string) error {

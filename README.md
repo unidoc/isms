@@ -102,7 +102,7 @@ AI is a first-class participant, not a bolt-on.
 - **Role-based access control** — admin, manager, contributor, reader (per-org). Review assignment grants approve rights.
 - **Agent identity** — `is_agent` flag on users, enforced in policy evaluation and audit trail
 - **AI kill switch** — `ai_enabled` org setting blocks all agent API tokens at middleware level
-- **SVG sanitization** — Regex-based stripping of scripts, event handlers, dangerous URIs on branding uploads
+- **SVG sanitization** — XML-parsing allowlist for branding uploads: only SVG-namespace elements are kept, scripts, event handlers and external references are removed, CSS is kept after sanitising, and files that are not well-formed are rejected
 - **Diagram rendering boundary** — Mermaid source is escaped into inert placeholders, rendered with strict security settings, then sanitized as SVG before insertion
 - **Repo protection** — Path allowlist, size limits, symlink/exec rejection on git push
 - **Audit trail** — Activity log + entity changelog with field-level diffs on all operations

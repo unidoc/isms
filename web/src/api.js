@@ -538,6 +538,7 @@ export const api = {
 
   // Branding
   uploadBranding: (file, type = 'logo') => uploadFile(`${API}/admin/branding/upload`, file, { type }),
+  getBrandingFiles: () => fetchJSON(`${API}/admin/branding/files`),
   deleteBranding: (name) => deleteJSON(`${API}/admin/branding/${encodeURIComponent(name)}`),
   getDocActivity: (docId) => fetchJSON(`${API}/documents/${encodeURIComponent(docId)}/activity`),
 

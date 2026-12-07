@@ -552,3 +552,9 @@ DROP TRIGGER IF EXISTS trust_access_log_no_truncate ON trust_access_log;
 CREATE TRIGGER trust_access_log_no_truncate
     BEFORE TRUNCATE ON trust_access_log
     FOR EACH STATEMENT EXECUTE FUNCTION trust_access_log_no_truncate();
+
+-- #571: which logo variant (svg or png) the web shows when an organization has
+-- both. Set by the branding upload; any other value is ignored when reading.
+INSERT INTO settings (key, description, category, default_value, sensitive) VALUES
+    ('branding_logo_active', 'Logo variant shown on the web when both svg and png are stored (svg or png)', 'branding', NULL, false)
+ON CONFLICT (key) DO NOTHING;

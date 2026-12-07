@@ -512,6 +512,8 @@
     "export_version_ambiguous": "nur version oder version_id angeben, nicht beides",
     "export_version_invalid": "version_id muss eine positive ganze Zahl sein",
     "export_rate_limited": "Exportlimit erreicht, bitte in {count} Min. erneut versuchen",
+    "branding_svg_invalid": "Die SVG-Datei konnte nicht gelesen werden; exportieren Sie sie erneut als einfaches SVG (ohne DTD) und laden Sie sie noch einmal hoch",
+    "branding_logo_format": "Das Logo muss eine PNG- oder SVG-Datei sein",
     "trust_content_exists": "das Trust Center hat bereits einen Eintrag dieser Art — es gibt eine FAQ und eine Neuigkeitenliste",
     "trust_card_limit": "das Trust Center hat bereits {count} Karten, mehr sind nicht möglich",
     "trust_document_has_other_role": "dieses Dokument ist bereits als Karte, FAQ oder Neuigkeitenliste im Trust Center veröffentlicht"

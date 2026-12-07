@@ -512,6 +512,8 @@
     "export_version_ambiguous": "berikan version atau version_id, bukan keduanya",
     "export_version_invalid": "version_id harus berupa bilangan bulat positif",
     "export_rate_limited": "batas ekspor tercapai, coba lagi dalam {count} menit",
+    "branding_svg_invalid": "file SVG tidak dapat dibaca; ekspor ulang sebagai SVG biasa (tanpa DTD) lalu unggah lagi",
+    "branding_logo_format": "logo harus berupa file PNG atau SVG",
     "trust_content_exists": "trust center sudah memiliki item jenis ini — hanya ada satu FAQ dan satu daftar pembaruan",
     "trust_card_limit": "trust center sudah memiliki {count} kartu, jumlah maksimum yang diizinkan",
     "trust_document_has_other_role": "dokumen ini sudah dipublikasikan di trust center sebagai kartu, FAQ, atau pembaruan"

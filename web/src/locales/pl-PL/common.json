@@ -512,6 +512,8 @@
     "export_version_ambiguous": "podaj version albo version_id, nie oba naraz",
     "export_version_invalid": "version_id musi być dodatnią liczbą całkowitą",
     "export_rate_limited": "osiągnięto limit eksportu, spróbuj ponownie za {count} min",
+    "branding_svg_invalid": "nie udało się odczytać pliku SVG; wyeksportuj go ponownie jako zwykły SVG (bez DTD) i prześlij ponownie",
+    "branding_logo_format": "logo musi być plikiem PNG lub SVG",
     "trust_content_exists": "centrum zaufania ma już element tego rodzaju — jest jedno FAQ i jedna lista aktualności",
     "trust_card_limit": "centrum zaufania ma już {count} kart, czyli maksimum",
     "trust_document_has_other_role": "ten dokument jest już opublikowany w centrum zaufania jako karta, FAQ lub aktualności"

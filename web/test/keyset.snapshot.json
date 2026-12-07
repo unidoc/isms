@@ -957,6 +957,8 @@
   "common.error.ai_disabled",
   "common.error.api_key_required",
   "common.error.api_key_wrong_org",
+  "common.error.branding_logo_format",
+  "common.error.branding_svg_invalid",
   "common.error.change_invalid_transition",
   "common.error.change_task_already_live",
   "common.error.comment_has_replies",

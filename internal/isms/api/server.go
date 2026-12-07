@@ -878,6 +878,7 @@ func (s *Server) routes() {
 	admin.PUT("/settings", s.handleAdminUpdateSetting)
 	admin.POST("/branding/upload", s.handleBrandingUpload)
 	admin.DELETE("/branding/:name", s.handleBrandingDelete)
+	admin.GET("/branding/files", s.handleBrandingFiles)
 	admin.GET("/policies", s.handleAdminListPolicies)
 	admin.POST("/policies", s.handleAdminCreatePolicy)
 	admin.PUT("/policies/:id", s.handleAdminUpdatePolicy)

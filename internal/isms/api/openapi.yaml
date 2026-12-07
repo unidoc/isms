@@ -5294,6 +5294,94 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /admin/branding/upload:
+    post:
+      tags: [Admin]
+      summary: Upload the logo or favicon
+      description: >-
+        Admin only. A logo is a PNG or an SVG (up to 2 MB); the PNG and the SVG
+        are kept side by side and the one uploaded last is the one `/branding/logo`
+        serves (the PDF and DOCX exports print the PNG). A favicon is a PNG, SVG
+        or ICO and replaces any other favicon file. An SVG is rewritten to plain
+        SVG: scripts, event handlers, external references and elements outside
+        the SVG namespace are removed, and CSS is kept after removing external
+        loads. Nothing is stored or removed when the upload is refused or the
+        storage write fails. Error bodies carry a `code`: `branding_svg_invalid`
+        (400, the SVG is not a complete, well-formed SVG document; no detail is
+        returned) and `branding_logo_format` (400, an `.ico` logo).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: "PNG, SVG or ICO (ICO for a favicon only)." }
+                type: { type: string, enum: [logo, favicon], default: logo }
+      responses:
+        '200':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, file]
+                properties:
+                  status: { type: string, enum: [uploaded] }
+                  file: { type: string, example: branding/logo.svg }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/branding/files:
+    get:
+      tags: [Admin]
+      summary: List the stored branding files
+      description: >-
+        Admin only. `files` holds the names that exist among `logo.png`,
+        `logo.svg`, `favicon.ico`, `favicon.png` and `favicon.svg`. `active` is
+        the logo variant `/branding/logo` serves without a `variant` parameter,
+        or an empty string when there is no logo.
+      responses:
+        '200':
+          description: Stored files
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, active]
+                properties:
+                  files:
+                    type: array
+                    items: { type: string, enum: [logo.png, logo.svg, favicon.ico, favicon.png, favicon.svg] }
+                  active: { type: string, enum: ['', svg, png] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/branding/{name}:
+    delete:
+      tags: [Admin]
+      summary: Remove a branding file
+      description: >-
+        Admin only. Removing the logo variant the web shows makes `/branding/logo`
+        serve the other variant, when there is one.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [logo.png, logo.svg, favicon.ico, favicon.png, favicon.svg] }
+      responses:
+        '200':
+          description: Removed (also when the file did not exist)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [deleted] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ── Health ──────────────────────────────────────────────────────────────
   /healthz:
     get:
@@ -5316,9 +5404,18 @@ paths:
     get:
       tags: [Health]
       summary: Get organization logo
+      description: >-
+        Without `variant`, serves the variant the admin uploaded last (SVG first
+        when nothing says otherwise). With `variant`, serves only that file.
       security: []
       servers:
         - url: /
+      parameters:
+        - name: variant
+          in: query
+          required: false
+          description: Serve only this file; 404 when it is not stored.
+          schema: { type: string, enum: [svg, png] }
       responses:
         '200':
           description: Logo image
@@ -5327,6 +5424,11 @@ paths:
               schema:
                 type: string
                 format: binary
+            image/svg+xml:
+              schema:
+                type: string
+                format: binary
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404':
           description: No logo configured
 

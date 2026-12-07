@@ -9,7 +9,8 @@
     "incidents": "Atvik",
     "changes": "Breytingar",
     "corrective_actions": "Úrbætur",
-    "suggestions": "Tillögur"
+    "suggestions": "Tillögur",
+    "trust_requests": "Aðgangsbeiðnir"
   },
   "comments": {
     "empty": "Engar opnar athugasemdir þarfnast athygli þinnar",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Beita samt",
     "apply_stale_body": "Færslunni hefur verið breytt síðan þessi tillaga var stofnuð. Beita samt?"
   },
-  "needs_action": "Aðgerða þörf"
+  "needs_action": "Aðgerða þörf",
+  "trust_requests": {
+    "empty": "Engar opnar aðgangsbeiðnir í traustmiðstöð.",
+    "asking": "Biður um: {items}",
+    "review": "Fara yfir"
+  }
 }

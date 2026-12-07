@@ -5,7 +5,8 @@
     "content": "Inhalt",
     "settings": "Einstellungen",
     "visitors": "Besucher",
-    "access": "Zugriffsprotokoll"
+    "access": "Zugriffsprotokoll",
+    "requests": "Anfragen"
   },
   "not_allowed": "Nur Administratoren und Manager können das Trust Center verwalten.",
   "load_error": "Das Trust Center konnte nicht geladen werden: {message}",
@@ -152,7 +153,9 @@
     "erase": "Löschen",
     "erase_title": "Löscht die Daten dieser Person. Ihre Einträge im Zugriffsprotokoll bleiben ohne IP-Adresse erhalten.",
     "erase_confirm": "{email} löschen? Name, Unternehmen, Anmelde-Links, Sitzungen und NDA-Zustimmungen werden gelöscht. Die Einträge im Zugriffsprotokoll bleiben ohne IP-Adresse erhalten. Das kann nicht rückgängig gemacht werden.",
-    "erase_blocked_note": "Die Person ist gesperrt: Das Löschen hebt die Sperre ebenfalls auf, sodass sie sich mit dieser Adresse erneut anmelden könnte."
+    "erase_blocked_note": "Die Person ist gesperrt: Das Löschen hebt die Sperre ebenfalls auf, sodass sie sich mit dieser Adresse erneut anmelden könnte.",
+    "access": "Zugriff",
+    "access_title": "Zeigt die Zugriffsanfragen und Freigaben dieser Person."
   },
   "warnings": {
     "email_not_configured": "E-Mail ist nicht eingerichtet: Besucher können sich nicht anmelden. Als „Mit Anmeldung“ veröffentlichte Dokumente zeigen stattdessen den Sicherheitskontakt.",
@@ -310,11 +313,63 @@
       "blocked": "Gesperrt",
       "unblocked": "Entsperrt",
       "sessions_revoked": "Sitzungen beendet",
-      "erased": "Gelöscht"
+      "erased": "Gelöscht",
+      "requested": "Zugriff angefragt",
+      "approved": "Zugriff genehmigt",
+      "denied": "Zugriff abgelehnt",
+      "revoked": "Zugriff widerrufen",
+      "expired": "Zugriff abgelaufen"
     },
     "kind": {
       "document": "Dokument",
       "certification": "Zertifizierung"
     }
+  },
+  "requests": {
+    "heading": "Zugriffsanfragen",
+    "intro": "Besucher fragen hier eingeschränkte Elemente an. Entscheiden Sie jedes Element einzeln: genehmigen Sie es mit einem Enddatum oder lehnen Sie es ab. Genehmigter Zugriff endet am Enddatum (UTC) oder wenn Sie ihn widerrufen.",
+    "filter_label": "Anfragen anzeigen",
+    "filter_open": "Offen",
+    "filter_all": "Alle",
+    "visitor_chip": "Besucher: {who}",
+    "visitor_chip_id": "Besucher {id}",
+    "clear_visitor": "Alle Besucher anzeigen",
+    "loading": "Anfragen werden geladen...",
+    "empty_open": "Keine offenen Zugriffsanfragen.",
+    "empty_all": "Noch keine Zugriffsanfragen.",
+    "empty_visitor": "Dieser Besucher hat keine Zugriffsanfragen.",
+    "load_more": "Mehr laden",
+    "reason": {
+      "existing_customer": "Bestandskunde",
+      "prospective_customer": "Potenzieller Kunde",
+      "auditor": "Auditor",
+      "other": "Sonstiges"
+    },
+    "decision_label": "Entscheidung für {title}",
+    "approve": "Genehmigen",
+    "deny": "Ablehnen",
+    "undecided": "Unentschieden",
+    "end_date": "Letzter Tag des Zugriffs",
+    "end_date_hint": "Der Zugriff gilt bis zum Ende dieses Tages (UTC).",
+    "no_end_date": "Kein Enddatum",
+    "save": "Entscheidungen speichern",
+    "saving": "Wird gespeichert...",
+    "save_none": "Wählen Sie für mindestens ein Element Genehmigen oder Ablehnen.",
+    "save_end_date": "Geben Sie den letzten Tag des Zugriffs ein oder wählen Sie Kein Enddatum.",
+    "save_error": "Die Entscheidungen konnten nicht gespeichert werden: {message}",
+    "unavailable_note": "Nicht mehr verfügbar. Es kann nur noch abgelehnt werden.",
+    "approved_until": "Genehmigt bis {date}",
+    "approved_no_end": "Genehmigt, kein Enddatum",
+    "decided_tip": "Entschieden von {by} · {time}",
+    "status": {
+      "denied": "Abgelehnt",
+      "revoked": "Widerrufen",
+      "expired": "Abgelaufen",
+      "unavailable": "Nicht mehr verfügbar"
+    },
+    "revoked_tip": "Widerrufen von {by} · {time}",
+    "revoke": "Widerrufen",
+    "revoke_confirm": "Zugriff auf {title} für {email} widerrufen? Der Zugriff endet sofort.",
+    "revoke_error": "Der Zugriff konnte nicht widerrufen werden: {message}"
   }
 }

@@ -194,7 +194,8 @@ func trustPublicError(c echo.Context, err error) error {
 
 // handleTrustPublic serves everything under /api/v1/trust. It is registered
 // for every method so that the only answers are the GET endpoints, the visitor
-// sign-in POST endpoints (#524) and the one 404.
+// sign-in POST endpoints (#524), the NDA acceptance (#525), the access request
+// endpoints (#527) and the one 404.
 func (s *Server) handleTrustPublic(c echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 
@@ -205,15 +206,16 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 	}
 	parts := strings.Split(strings.TrimPrefix(req.URL.Path, trustPublicPrefix+"/"), "/")
 	slug := parts[0]
-	var items, visitorGet, ndaGet bool
+	var items, visitorGet, ndaGet, requestsGet bool
 	var docID, certID, postRoute string
 	switch {
 	case slug == "":
 		return trustPublicNotFound(c)
 	case isPost:
-		// POST is answered for the four visitor routes and the NDA acceptance only.
+		// POST is answered for the four visitor routes, the NDA acceptance and the
+		// access request only.
 		switch r := strings.Join(parts[1:], "/"); r {
-		case "visitor/link", "visitor/link/inspect", "visitor/session", "visitor/sign-out", "nda/accept":
+		case "visitor/link", "visitor/link/inspect", "visitor/session", "visitor/sign-out", "nda/accept", "requests":
 			postRoute = r
 		default:
 			return trustPublicNotFound(c)
@@ -231,6 +233,8 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 		visitorGet = true
 	case len(parts) == 2 && parts[1] == "nda":
 		ndaGet = true
+	case len(parts) == 2 && parts[1] == "requests":
+		requestsGet = true
 	case len(parts) == 3 && parts[1] == "documents" && parts[2] != "":
 		docID = parts[2]
 	case len(parts) == 4 && parts[1] == "certifications" && parts[2] != "" && parts[3] == "file":
@@ -269,6 +273,8 @@ func (s *Server) handleTrustPublic(c echo.Context) error {
 		return s.trustPublicVisitor(c, org, settings)
 	case ndaGet:
 		return s.trustPublicNDAGet(c, org, settings)
+	case requestsGet:
+		return s.trustPublicRequests(c, org)
 	case certID == "" && docID == "" && !items:
 		return s.trustPublicOverview(c, org, settings)
 	}
@@ -334,7 +340,7 @@ func (s *Server) trustPublicOverview(c echo.Context, org *db.Organization, setti
 
 // trustPublicItems answers GET /api/v1/trust/:slug/items. Every visible item is
 // listed for everyone; a certification's file name, size and link are added only
-// when the viewer may read it (trustViewerMayRead). v is the signed-in visitor,
+// when the viewer may read it (trustViewerMayReadItem). v is the signed-in visitor,
 // or nil; the preview always passes nil, so it stays the anonymous view.
 func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trustViewer) error {
 	ctx := c.Request().Context()
@@ -436,7 +442,7 @@ func (s *Server) trustPublicItems(c echo.Context, org *db.Organization, v *trust
 			if cert.ValidUntil != nil {
 				pi.ValidUntil = *cert.ValidUntil
 			}
-			if trustViewerMayRead(cert.Item.AccessLevel, v) {
+			if trustViewerMayReadItem(cert.Item.ID, cert.Item.AccessLevel, v) {
 				pi.URL, pi.FileName, pi.FileSize = cert.URL, cert.FileName, cert.FileSize
 			}
 		}
@@ -564,8 +570,9 @@ func trustOverviewWithheld(items []db.TrustCenterItem, docID string) bool {
 // level? Public is for everyone. Gated needs a signed-in visitor who has met
 // the NDA step: no NDA set, or the current version of the NDA accepted, or an
 // email domain on the NDA skip list; an NDA that is set but cannot be served
-// refuses every visitor. Restricted is for no visitor (an explicit grant comes
-// later) and an unknown level is refused. Every read path (documents,
+// refuses every visitor. Restricted is refused here for everyone: a restricted
+// item is read through trustViewerMayReadItem, which needs the item's id for the
+// visitor's grant. An unknown level is refused. Every read path (documents,
 // certification files and links, and the overview through
 // trustOverviewWithheld) goes through here, so the rule lives in one place.
 // Resolving the NDA can fail; callers check v.Err() after asking and answer 500.
@@ -577,6 +584,22 @@ func trustViewerMayRead(level string, v *trustViewer) bool {
 		return v != nil && v.Visitor != nil && v.satisfied()
 	}
 	return false
+}
+
+// trustViewerMayReadItem is trustViewerMayRead for one published item: public and
+// gated follow the level alone, and a restricted item is readable by a
+// signed-in visitor who holds an active grant for that item and has met the NDA
+// step (the same step a gated item needs). A grant belongs to the published item
+// (itemID), so it ends with an unpublish and a republished document is a new
+// item. Every read path that has the item uses this one; the overview, which is a
+// public element, stays on trustViewerMayRead. Callers check v.Err() after asking.
+func trustViewerMayReadItem(itemID int64, level string, v *trustViewer) bool {
+	if level != db.TrustAccessRestricted {
+		return trustViewerMayRead(level, v)
+	}
+	// The grant is looked at first: a visitor with none never reaches the NDA
+	// step, so nothing is resolved or logged for a read that cannot succeed.
+	return v != nil && v.Visitor != nil && v.granted(itemID) && v.satisfied()
 }
 
 // recordTrustGatedRead appends the access log row for a gated read by a signed-in
@@ -596,7 +619,7 @@ func (s *Server) recordTrustGatedRead(c echo.Context, org *db.Organization, leve
 // trustPublicDocument answers GET /api/v1/trust/:slug/documents/:id. Every case
 // that cannot be served is the same 404: unknown id, another organization's
 // id, a hidden item, a retired or deleted document, no approved version, and an
-// access level the viewer may not read (trustViewerMayRead). v is the signed-in
+// access level the viewer may not read (trustViewerMayReadItem). v is the signed-in
 // visitor, or nil; the preview always passes nil, so it stays the anonymous view.
 func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publicID string, v *trustViewer) error {
 	ctx := c.Request().Context()
@@ -614,7 +637,7 @@ func (s *Server) trustPublicDocument(c echo.Context, org *db.Organization, publi
 			info = docs[it.Reference]
 		}
 	}
-	if info == nil || !trustViewerMayRead(info.Item.AccessLevel, v) {
+	if info == nil || !trustViewerMayReadItem(info.Item.ID, info.Item.AccessLevel, v) {
 		if err := v.Err(); err != nil {
 			return trustPublicError(c, err)
 		}

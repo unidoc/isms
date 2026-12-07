@@ -9,7 +9,8 @@
     "incidents": "Vorfälle",
     "changes": "Änderungen",
     "corrective_actions": "Korrekturmaßnahmen",
-    "suggestions": "Vorschläge"
+    "suggestions": "Vorschläge",
+    "trust_requests": "Trust-Anfragen"
   },
   "comments": {
     "empty": "Keine offenen Kommentare erfordern Ihre Aufmerksamkeit",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Trotzdem anwenden",
     "apply_stale_body": "Das Objekt hat sich geändert, seit dieser Vorschlag erstellt wurde. Trotzdem anwenden?"
   },
-  "needs_action": "Handlungsbedarf"
+  "needs_action": "Handlungsbedarf",
+  "trust_requests": {
+    "empty": "Keine offenen Zugriffsanfragen für das Trust Center.",
+    "asking": "Angefragt: {items}",
+    "review": "Prüfen"
+  }
 }

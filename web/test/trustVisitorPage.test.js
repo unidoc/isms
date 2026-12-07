@@ -60,12 +60,12 @@ const mount = (p, interact, isReady = ready) => renderSfcSettled(Page, p, isRead
 const norm = h => h.replaceAll(/<!--[\s\S]*?-->/g, '').replaceAll(/\s+/g, ' ')
 const type = (el, value) => { el.value = value; el.dispatchEvent(new window.Event('input', { bubbles: true })) }
 
-test('anonymous, sign-in on: header link, gated shows "Sign in to view", restricted shows the contact', async () => {
+test('anonymous, sign-in on: header link, gated shows "Sign in to view", restricted offers a request', async () => {
   const st = stub()
   const html = norm(await mount(props()))
   assert.ok(html.includes('data-trust="sign-in-link"') && html.includes('Already have access? Get a sign-in link'), html)
   assert.ok(html.includes('data-trust="sign-in-to-view"') && html.includes('Sign in to view'), html)
-  assert.ok(html.includes('Contact security@acme.example'), html)
+  assert.ok(html.includes('data-trust="request-access"') && html.includes('Request access') && !html.includes('Contact security@acme.example'), html)
   assert.ok(!html.includes('data-trust="visitor"') && !html.includes('data-trust="sign-in-form"'), html)
   assert.ok(!html.includes(`documents/${GATED}`), 'a locked gated row must not link to its document')
   assert.ok(st.calls.some(c => c.url.endsWith('/visitor')), 'asks who is signed in')
@@ -303,7 +303,7 @@ const certRow = (html, title) => {
   return [...doc.querySelectorAll('[data-trust=certifications] [role=row]')].find(r => r.textContent.includes(title))
 }
 
-test('anonymous: a gated certification asks to sign in, a restricted one shows the contact', async () => {
+test('anonymous: a gated certification asks to sign in, a restricted one offers a request', async () => {
   certStub()
   const html = norm(await mount(props()))
   for (const title of ['Gated Cert', 'Gated Report']) {
@@ -312,7 +312,7 @@ test('anonymous: a gated certification asks to sign in, a restricted one shows t
     assert.ok(!row.querySelector('[data-trust=cert-download], [data-trust=cert-view]'), `${title}: ${row.outerHTML}`)
   }
   const restr = certRow(html, 'Restricted Report')
-  assert.ok(restr && !restr.querySelector('[data-trust=cert-sign-in]') && restr.textContent.includes('Contact security@acme.example'), restr && restr.outerHTML)
+  assert.ok(restr && !restr.querySelector('[data-trust=cert-sign-in]') && restr.querySelector('[data-trust=request-access]') && !restr.textContent.includes('Contact security@acme.example'), restr && restr.outerHTML)
   assert.ok(!html.includes(`certifications/${CG_FILE}`) && !html.includes('registry.example'), html)
 })
 
@@ -324,7 +324,7 @@ test('signed in: a gated certification file downloads and a gated link opens', a
   const link = certRow(html, 'Gated Report').querySelector('[data-trust=cert-view]')
   assert.ok(link && link.getAttribute('href') === 'https://registry.example/cert' && link.getAttribute('rel') === 'noopener noreferrer', html)
   assert.ok(!html.includes('data-trust="cert-sign-in"'), html)
-  assert.ok(certRow(html, 'Restricted Report').textContent.includes('Contact security@acme.example'), html)
+  assert.ok(certRow(html, 'Restricted Report').querySelector('[data-trust=request-access]'), html)
 })
 
 test('sign out reads the list again, so the gated certification file and link go', async () => {

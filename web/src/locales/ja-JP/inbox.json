@@ -9,7 +9,8 @@
     "incidents": "インシデント",
     "changes": "変更",
     "corrective_actions": "是正処置",
-    "suggestions": "提案"
+    "suggestions": "提案",
+    "trust_requests": "トラストリクエスト"
   },
   "comments": {
     "empty": "対応が必要な未処理のコメントはありません",
@@ -152,5 +153,10 @@
     "apply_stale_title": "それでも適用",
     "apply_stale_body": "この提案の作成後にエンティティが変更されました。それでも適用しますか？"
   },
-  "needs_action": "対応が必要"
+  "needs_action": "対応が必要",
+  "trust_requests": {
+    "empty": "未処理のトラストセンターのアクセスリクエストはありません。",
+    "asking": "リクエスト内容: {items}",
+    "review": "確認"
+  }
 }

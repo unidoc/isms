@@ -1,4 +1,4 @@
-// The Visitors tab's History and Erase actions (#526).
+// The Visitors tab's History and Erase actions (#526) and Access action (#527).
 import test from 'node:test'
 import assert from 'node:assert/strict'
 // FIRST, before any import that reaches vue: see support/renderSfc.js.
@@ -114,6 +114,17 @@ test('Erase is red and comes after Block/Unblock', async () => {
   const html = await renderRouted(Section, { ready })
   const doc = new window.DOMParser().parseFromString(html, 'text/html')
   const btns = [...doc.querySelectorAll('[data-trust-visitor="v1@auditco.test"] button')].map(b => b.getAttribute('data-trust'))
-  assert.deepEqual(btns, ['revoke', 'history', 'block', 'erase'])
+  assert.deepEqual(btns, ['revoke', 'access-grants', 'history', 'block', 'erase'])
   assert.ok(doc.querySelector('[data-trust=erase]').className.includes('text-red-400'))
+})
+
+test('Access opens the Requests tab for that visitor, keeping other query keys', async () => {
+  stub()
+  let query
+  await renderRouted(Section, { query: { foo: 'bar' }, ready, interact: async (host, _s, router) => {
+    row(host, 'v1@auditco.test').querySelector('[data-trust=access-grants]').click()
+    await flush()
+    query = { ...router.currentRoute.value.query }
+  } })
+  assert.deepEqual(query, { foo: 'bar', tab: 'requests', visitor_id: '1' })
 })

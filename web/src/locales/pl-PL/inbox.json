@@ -9,7 +9,8 @@
     "incidents": "Incydenty",
     "changes": "Zmiany",
     "corrective_actions": "DK",
-    "suggestions": "Sugestie"
+    "suggestions": "Sugestie",
+    "trust_requests": "Prośby o dostęp"
   },
   "comments": {
     "empty": "Żadne otwarte komentarze nie wymagają Twojej uwagi",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Zastosuj mimo to",
     "apply_stale_body": "Encja została zmieniona od czasu utworzenia tej sugestii. Zastosować mimo to?"
   },
-  "needs_action": "Wymaga działania"
+  "needs_action": "Wymaga działania",
+  "trust_requests": {
+    "empty": "Brak otwartych próśb o dostęp do centrum zaufania.",
+    "asking": "Prosi o: {items}",
+    "review": "Rozpatrz"
+  }
 }

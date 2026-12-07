@@ -185,6 +185,9 @@ type trustViewer struct {
 	current    *trustNDACurrent
 	err        error
 	skipLogged bool
+
+	grantsDone bool
+	grants     map[int64]db.TrustGrant
 }
 
 // newTrustViewer wraps the visitor from the cookie; nil stays nil.
@@ -253,7 +256,28 @@ func (tv *trustViewer) satisfied() bool {
 	return false
 }
 
-// Err is a real failure met while resolving the NDA, which the caller answers
+// granted reports whether the visitor holds an active grant (#527) for the trust
+// center item. The visitor's grants are read once per request, on first use, and
+// the end date is read with them (a grant past it is not returned). A failed
+// lookup is recorded in Err and refuses.
+func (tv *trustViewer) granted(itemID int64) bool {
+	if tv.err != nil {
+		return false
+	}
+	if !tv.grantsDone {
+		tv.grantsDone = true
+		g, err := tv.s.db.ActiveTrustGrants(tv.c.Request().Context(), tv.org.ID, tv.Visitor.ID)
+		if err != nil {
+			tv.err = err
+			return false
+		}
+		tv.grants = g
+	}
+	_, ok := tv.grants[itemID]
+	return ok
+}
+
+// Err is a real failure met while resolving the NDA or the grants, which the caller answers
 // with a 500 instead of a 404. Safe on a nil viewer.
 func (tv *trustViewer) Err() error {
 	if tv == nil {

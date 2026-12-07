@@ -94,9 +94,9 @@ test('both tab panels stay mounted so switching tabs cannot drop unsaved edits',
     await flush()
     after = state()
   })
-  // content, visitors, access log, settings
-  assert.deepEqual(before, [false, true, true, true])
-  assert.deepEqual(after, [true, true, true, false])
+  // content, visitors, requests, access log, settings
+  assert.deepEqual(before, [false, true, true, true, true])
+  assert.deepEqual(after, [true, true, true, true, false])
 })
 
 // ---- warnings (#524) ----
@@ -197,11 +197,11 @@ test('switching tabs reads the settings again', async () => {
   assert.equal(after, before + 1)
 })
 
-test('the tabs are Content, Visitors, Access log, Settings, in that order, and ?tab=access opens the Access log', async () => {
+test('the tabs are Content, Visitors, Requests, Access log, Settings, in that order, and ?tab=access opens the Access log', async () => {
   stub('admin')
   const html = await renderSfcSettled(View, {}, ready, async () => { await flush() })
   const tabs = [...html.matchAll(/data-trust-tab="(\w+)"/g)].map(m => m[1])
-  assert.deepEqual(tabs, ['content', 'visitors', 'access', 'settings'])
+  assert.deepEqual(tabs, ['content', 'visitors', 'requests', 'access', 'settings'])
   assert.ok(html.includes('>Access log<'), html)
 })
 
@@ -213,6 +213,6 @@ test('?tab=access opens the Access log panel and the tab is selected', async () 
     panels = [...host.querySelectorAll('[role="tabpanel"]')].map(p => p.style.display === 'none')
     selected = host.querySelector('[aria-selected="true"]').getAttribute('data-trust-tab')
   } })
-  assert.deepEqual(panels, [true, true, false, true])
+  assert.deepEqual(panels, [true, true, true, false, true])
   assert.equal(selected, 'access')
 })

@@ -72,6 +72,13 @@
       </header>
 
       <main class="flex-1 w-full max-w-4xl mx-auto px-4 py-8 space-y-8">
+        <!-- What happened to the access request the visitor sent (or sent with a
+             sign-in link): said once, until dismissed. -->
+        <div v-if="notice" class="flex items-start gap-3 text-sm text-slate-800 bg-white border border-slate-300 rounded-lg px-3 py-2" role="status" data-trust="request-notice" :data-trust-notice="notice.kind">
+          <p class="flex-1">{{ notice.text }}</p>
+          <button type="button" class="text-slate-500 hover:text-slate-800" data-trust="request-notice-dismiss" :aria-label="$t('trust.public.notice_dismiss')" @click="notice = null">&times;</button> <!-- i18n-ignore: typographic multiplication sign -->
+        </div>
+
         <!-- Document page -->
         <section v-if="docId" data-trust="document-page">
           <a :href="root" class="text-sm font-medium trust-brand-text hover:underline" data-trust="doc-back" @click="go($event, root)">
@@ -102,6 +109,10 @@
               <button type="button" class="font-medium trust-brand-text hover:underline" data-trust="doc-accept-nda" @click="openNDA">{{ $t('trust.public.action_accept_nda') }}</button>
             </p>
             <p v-else-if="ndaLocked(lockedItem)" class="mt-4 text-sm text-slate-600" data-trust="doc-nda-unavailable">{{ $t('trust.public.action_nda_unavailable') }}</p>
+            <p v-else-if="canAskAccess(lockedItem)" class="mt-4 text-sm flex flex-wrap items-center gap-x-3 gap-y-1" data-trust="doc-request">
+              <span v-if="requestNote(lockedItem)" class="text-slate-600" data-trust="request-state" :data-trust-state="reqStatus(lockedItem)">{{ requestNote(lockedItem) }}</span>
+              <button v-if="reqStatus(lockedItem) !== 'pending'" type="button" class="font-medium trust-brand-text hover:underline" data-trust="request-access" @click="openRequest(lockedItem)">{{ requestLabel(lockedItem) }}</button>
+            </p>
             <p v-else class="mt-4 text-sm">
               <a v-if="isEmail(ov.security_contact)" :href="'mailto:' + ov.security_contact" class="font-medium trust-brand-text hover:underline">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</a>
               <span v-else-if="ov.security_contact" class="font-medium">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</span>
@@ -182,9 +193,14 @@
                   <button v-else-if="needsSignIn(c)" type="button" class="font-medium trust-brand-text hover:underline disabled:opacity-70 disabled:no-underline disabled:cursor-default" data-trust="cert-sign-in" :disabled="!visitorFeatures" @click="openSignIn">{{ signInLabel }}</button>
                   <button v-else-if="needsNDA(c)" type="button" class="font-medium trust-brand-text hover:underline" data-trust="cert-accept-nda" @click="openNDA">{{ $t('trust.public.action_accept_nda') }}</button>
                   <span v-else-if="ndaLocked(c)" class="text-slate-500" data-trust="cert-nda-unavailable">{{ $t('trust.public.action_nda_unavailable') }}</span>
+                  <span v-else-if="canAskAccess(c)" class="flex flex-col items-start gap-0.5" data-trust="request-cell">
+                    <span v-if="requestNote(c)" class="text-slate-600" data-trust="request-state" :data-trust-state="reqStatus(c)">{{ requestNote(c) }}</span>
+                    <button v-if="reqStatus(c) !== 'pending'" type="button" class="font-medium trust-brand-text hover:underline" data-trust="request-access" @click="openRequest(c)">{{ requestLabel(c) }}</button>
+                  </span>
                   <a v-else-if="isEmail(ov.security_contact)" :href="'mailto:' + ov.security_contact" class="font-medium trust-brand-text hover:underline" data-trust="contact">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</a>
                   <span v-else-if="ov.security_contact" class="text-slate-700" data-trust="contact">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</span>
                   <span v-else class="text-slate-500" data-trust="on-request">{{ $t('trust.public.action_on_request') }}</span>
+                  <span v-if="grantNote(c)" class="block text-xs text-slate-500" data-trust="grant-note">{{ grantNote(c) }}</span>
                 </div>
               </div>
             </div>
@@ -229,9 +245,14 @@
                   <button v-else-if="needsSignIn(d)" type="button" class="font-medium trust-brand-text hover:underline disabled:opacity-70 disabled:no-underline disabled:cursor-default" data-trust="sign-in-to-view" :disabled="!visitorFeatures" @click="openSignIn">{{ signInLabel }}</button>
                   <button v-else-if="needsNDA(d)" type="button" class="font-medium trust-brand-text hover:underline" data-trust="accept-nda" @click="openNDA">{{ $t('trust.public.action_accept_nda') }}</button>
                   <span v-else-if="ndaLocked(d)" class="text-slate-500" data-trust="nda-unavailable">{{ $t('trust.public.action_nda_unavailable') }}</span>
+                  <span v-else-if="canAskAccess(d)" class="flex flex-col items-start gap-0.5" data-trust="request-cell">
+                    <span v-if="requestNote(d)" class="text-slate-600" data-trust="request-state" :data-trust-state="reqStatus(d)">{{ requestNote(d) }}</span>
+                    <button v-if="reqStatus(d) !== 'pending'" type="button" class="font-medium trust-brand-text hover:underline" data-trust="request-access" @click="openRequest(d)">{{ requestLabel(d) }}</button>
+                  </span>
                   <a v-else-if="isEmail(ov.security_contact)" :href="'mailto:' + ov.security_contact" class="font-medium trust-brand-text hover:underline" data-trust="contact">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</a>
                   <span v-else-if="ov.security_contact" class="text-slate-700" data-trust="contact">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</span>
                   <span v-else class="text-slate-500" data-trust="on-request">{{ $t('trust.public.action_on_request') }}</span>
+                  <span v-if="grantNote(d)" class="block text-xs text-slate-500" data-trust="grant-note">{{ grantNote(d) }}</span>
                 </div>
               </div>
             </div>
@@ -293,6 +314,22 @@
               {{ allUpdates ? $t('trust.public.updates.show_fewer') : $t('trust.public.updates.show_all') }}
             </button>
           </section>
+
+          <!-- What this visitor asked for and where each item stands. -->
+          <section v-if="visitor && myRequests.length" data-trust="my-requests">
+            <h2 class="text-lg font-semibold">{{ $t('trust.public.requests_heading') }}</h2>
+            <ul class="mt-4 space-y-3">
+              <li v-for="r in myRequests" :key="r.id" class="bg-white border border-slate-200 rounded-xl px-4 py-3" data-trust="my-request">
+                <div class="text-xs text-slate-500" data-trust="my-request-date">{{ $t('trust.public.requests_sent_on', { date: fmtDate(r.created_at) }) }} &middot; {{ reasonLabel(r.reason) }}</div> <!-- i18n-ignore: separator entity, not copy -->
+                <ul class="mt-2 space-y-1">
+                  <li v-for="(it, i) in r.items" :key="i" class="flex flex-wrap items-baseline justify-between gap-x-4 text-sm" data-trust="my-request-item" :data-trust-state="effectiveStatus(it)">
+                    <span class="font-medium break-words min-w-0">{{ it.title }}</span>
+                    <span class="text-slate-600">{{ itemStatusText(it) }}</span>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+          </section>
         </template>
       </main>
 
@@ -325,6 +362,73 @@
         </div>
       </div>
 
+      <!-- The access request panel: which restricted items, why, and (when nobody
+           is signed in) who is asking. Never in the manager's preview. -->
+      <div v-if="reqOpen" class="fixed inset-0 z-50 flex items-start justify-center px-4 py-8 overflow-y-auto" data-trust="request-panel" @keydown.esc="closeRequest">
+        <div class="fixed inset-0 bg-slate-900/50" @click="closeRequest" />
+        <div class="relative bg-white text-slate-900 border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg p-6 space-y-4" role="dialog" aria-modal="true" :aria-label="$t('trust.public.request_heading')">
+          <template v-if="reqSent">
+            <h2 class="text-xl font-semibold">{{ $t('trust.public.request_heading') }}</h2>
+            <p class="text-sm text-slate-700" role="status" data-trust="request-sent">{{ $t('trust.public.request_sent', { email: reqEmail.trim() }) }}</p>
+            <div>
+              <button type="button" class="px-4 py-2 rounded-lg text-sm font-medium text-white hover:opacity-90 trust-fill" data-trust="request-close" @click="closeRequest">{{ $t('trust.public.request_close') }}</button>
+            </div>
+          </template>
+          <form v-else novalidate class="space-y-4" data-trust="request-form" @submit.prevent="sendRequest">
+            <div>
+              <h2 class="text-xl font-semibold">{{ $t('trust.public.request_heading') }}</h2>
+              <p class="mt-1 text-sm text-slate-600">{{ $t('trust.public.request_intro') }}</p>
+            </div>
+            <fieldset>
+              <legend class="text-sm font-medium text-slate-700">{{ $t('trust.public.request_items_label') }}</legend>
+              <div class="mt-1 space-y-1 max-h-48 overflow-y-auto">
+                <label v-for="it in restrictedItems" :key="it.id" class="flex items-start gap-2 text-sm" data-trust="request-item">
+                  <input v-model="reqItems" type="checkbox" :value="it.id" class="mt-0.5" :disabled="isTaken(it)" :data-trust-item="it.id" />
+                  <span class="min-w-0 break-words">{{ it.title }}<span v-if="isTaken(it)" class="text-slate-500"> ({{ takenLabel(it) }})</span></span>
+                </label>
+              </div>
+            </fieldset>
+            <div>
+              <label for="trust-request-reason" class="block text-sm font-medium text-slate-700">{{ $t('trust.public.request_reason_label') }}</label>
+              <select id="trust-request-reason" v-model="reqReason" required class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" data-trust="request-reason">
+                <option value="">{{ $t('trust.public.request_reason_choose') }}</option>
+                <option v-for="r in REASONS" :key="r" :value="r">{{ reasonLabel(r) }}</option>
+              </select>
+            </div>
+            <div>
+              <label for="trust-request-message" class="block text-sm font-medium text-slate-700">{{ $t('trust.public.request_message_label') }}</label>
+              <textarea id="trust-request-message" v-model="reqMessage" rows="3" maxlength="2000" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" data-trust="request-message"></textarea>
+              <p class="text-xs text-slate-500 text-right" data-trust="request-count">{{ $t('trust.public.request_message_count', { count: reqMessage.length }) }}</p>
+            </div>
+            <template v-if="!visitor">
+              <div>
+                <label for="trust-request-email" class="block text-sm font-medium text-slate-700">{{ $t('trust.public.sign_in_email') }}</label>
+                <input id="trust-request-email" v-model="reqEmail" type="email" autocomplete="email" required maxlength="320" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" data-trust="request-email" />
+              </div>
+              <div>
+                <label for="trust-request-name" class="block text-sm font-medium text-slate-700">{{ $t('trust.signin.name_label') }}</label>
+                <input id="trust-request-name" v-model="reqName" type="text" autocomplete="name" required maxlength="200" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" data-trust="request-name" />
+              </div>
+              <div>
+                <label for="trust-request-company" class="block text-sm font-medium text-slate-700">{{ $t('trust.signin.company_label') }}</label>
+                <input id="trust-request-company" v-model="reqCompany" type="text" autocomplete="organization" required maxlength="200" class="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900" data-trust="request-company" />
+              </div>
+              <p v-if="privacyUrl" class="text-xs text-slate-500">
+                <a :href="privacyUrl" target="_blank" rel="noopener noreferrer" class="underline hover:text-slate-700">{{ $t('trust.public.sign_in_privacy') }}</a>
+              </p>
+            </template>
+            <p v-if="reqError" class="text-sm text-red-700" role="alert" data-trust="request-error">{{ reqError }}</p>
+            <p v-if="reqContactFallback && ov.security_contact" class="text-sm text-slate-700" data-trust="request-contact">{{ $t('trust.public.action_contact', { contact: ov.security_contact }) }}</p>
+            <div class="flex items-center gap-2">
+              <button type="submit" class="px-4 py-2 rounded-lg text-sm font-medium text-white hover:opacity-90 trust-fill disabled:opacity-60" data-trust="request-submit" :disabled="reqSending">
+                {{ reqSending ? $t('trust.public.request_sending') : $t('trust.public.request_submit') }}
+              </button>
+              <button type="button" class="px-3 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-100" data-trust="request-cancel" @click="closeRequest">{{ $t('trust.public.request_cancel') }}</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <footer class="border-t border-slate-200 bg-white">
         <div class="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between gap-3 text-xs text-slate-500">
           <LocalePicker :persist="false" compact light />
@@ -346,6 +450,7 @@ import { compareTrustItems } from '../utils/trustOrder.js'
 import { enumLabel } from '../composables/useEnumLabel.js'
 import { saveBlob } from '../utils/saveBlob.js'
 import { formatDayUTC, hostOf, safeHref } from '../utils/trustCertifications.js'
+import { takeTrustRequestNotice } from '../utils/trustRequestNotice.js'
 import LocalePicker from './LocalePicker.vue'
 
 const props = defineProps({
@@ -402,12 +507,163 @@ const privacyUrl = computed(() => (/^https?:\/\//i.test(ov.value.privacy_notice_
 // items for every visitor.
 const ndaRequired = computed(() => !!ov.value.nda_required)
 const ndaStatus = computed(() => (visitor.value ? (nda.value && nda.value.status) || 'none' : ''))
-const mayRead = (d) => d.access_level === 'public' || (d.access_level === 'gated' && !!visitor.value && ['none', 'accepted', 'skipped'].includes(ndaStatus.value))
+const NDA_OPEN = ['none', 'accepted', 'skipped']
+// A restricted item reads like a gated one, but only for a visitor whose request
+// for that very item was approved and has not ended.
+const granted = (d) => d.access_level === 'restricted' && !!visitor.value && reqStatus(d) === 'approved'
+const mayRead = (d) => d.access_level === 'public'
+  || (d.access_level === 'gated' && !!visitor.value && NDA_OPEN.includes(ndaStatus.value))
+  || (granted(d) && NDA_OPEN.includes(ndaStatus.value))
 const needsSignIn = (d) => d.access_level === 'gated' && !visitor.value && signInShown.value
-const needsNDA = (d) => d.access_level === 'gated' && visitorFeatures.value && ndaStatus.value === 'required'
-const ndaLocked = (d) => d.access_level === 'gated' && visitorFeatures.value && ndaStatus.value === 'unavailable'
+const needsNDA = (d) => (d.access_level === 'gated' || granted(d)) && visitorFeatures.value && ndaStatus.value === 'required'
+const ndaLocked = (d) => (d.access_level === 'gated' || granted(d)) && visitorFeatures.value && ndaStatus.value === 'unavailable'
 const ndaUnavailableNote = computed(() => visitorFeatures.value && ndaStatus.value === 'unavailable' && items.value.some((i) => i.access_level === 'gated'))
 const signInLabel = computed(() => t(ndaRequired.value ? 'trust.public.action_sign_in_nda' : 'trust.public.action_sign_in'))
+
+// Access requests for restricted items. The request flow needs the same things
+// as sign-in (mail on the server), so where sign-in is not available the contact
+// text stays.
+const REASONS = ['existing_customer', 'prospective_customer', 'auditor', 'other']
+const reasonLabel = (r) => (REASONS.includes(r) ? t(`trust.public.request_reason_${r}`) : r)
+const myRequests = ref([])
+const notice = ref(null)
+const canAskAccess = (d) => d.access_level === 'restricted' && signInAvailable.value
+
+// The state of one item for this visitor, from their requests (newest first): an
+// active grant wins, then a request waiting for a decision, else the latest
+// outcome. A grant whose end instant has passed reads as expired even before the
+// server says so.
+const nowSec = () => Math.floor(Date.now() / 1000)
+function effectiveStatus(it) {
+  if (it.status === 'approved' && it.expires_at != null && it.expires_at <= nowSec()) return 'expired'
+  return it.status
+}
+const itemStates = computed(() => {
+  const best = new Map()
+  const rank = { approved: 3, pending: 2 }
+  for (const r of myRequests.value) {
+    for (const it of r.items || []) {
+      if (!it.item_id) continue
+      const st = effectiveStatus(it)
+      const cur = best.get(it.item_id)
+      if (!cur || (rank[st] || 0) > (rank[cur.status] || 0)) best.set(it.item_id, { status: st, expires_at: it.expires_at })
+    }
+  }
+  return best
+})
+const reqStatus = (d) => (visitor.value && itemStates.value.get(d.id)?.status) || ''
+const isTaken = (d) => ['pending', 'approved'].includes(reqStatus(d))
+const takenLabel = (d) => t(reqStatus(d) === 'approved' ? 'trust.public.request_item_granted' : 'trust.public.request_item_pending')
+// The last day of a grant: the server's end instant is 00:00 UTC of the day after.
+const fmtUntil = (end) => fmtDaySec(end - 86400)
+function fmtDaySec(sec) {
+  try {
+    return new Intl.DateTimeFormat(i18n.global.locale.value, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(sec * 1000))
+  } catch {
+    return new Date(sec * 1000).toISOString().slice(0, 10)
+  }
+}
+function requestNote(d) {
+  const st = reqStatus(d)
+  if (st === 'pending') return t('trust.public.request_pending')
+  if (st === 'denied') return t('trust.public.request_denied')
+  if (st) return t('trust.public.request_not_available')
+  return ''
+}
+const requestLabel = (d) => t(reqStatus(d) ? 'trust.public.request_again' : 'trust.public.request_access')
+function grantNote(d) {
+  if (!granted(d)) return ''
+  const e = itemStates.value.get(d.id).expires_at
+  return e == null ? t('trust.public.grant_no_end') : t('trust.public.grant_until', { date: fmtUntil(e) })
+}
+// What each item of "Your requests" says.
+function itemStatusText(it) {
+  const st = effectiveStatus(it)
+  if (st === 'approved') return it.expires_at == null ? t('trust.public.grant_no_end') : t('trust.public.grant_until', { date: fmtUntil(it.expires_at) })
+  return t(`trust.public.request_status_${st}`)
+}
+
+async function loadMyRequests() {
+  try {
+    const r = await api.trustRequests(props.slug)
+    myRequests.value = Array.isArray(r) ? r : (r && r.requests) || []
+  } catch {
+    myRequests.value = []
+  }
+}
+
+const NOTICE_KEYS = ['created', 'merged', 'already_granted', 'limit', 'not_requestable']
+function setNotice(kind) {
+  notice.value = NOTICE_KEYS.includes(kind) ? { kind, text: t(`trust.public.notice_${kind}`) } : null
+}
+
+// The request panel.
+const reqOpen = ref(false)
+const reqItems = ref([])
+const reqReason = ref('')
+const reqMessage = ref('')
+const reqEmail = ref('')
+const reqName = ref('')
+const reqCompany = ref('')
+const reqSending = ref(false)
+const reqSent = ref(false)
+const reqError = ref('')
+const reqContactFallback = ref(false)
+const restrictedItems = computed(() => items.value.filter((i) => i.access_level === 'restricted' && (i.kind === 'document' || i.kind === 'certification')).sort(compareTrustItems))
+
+function openRequest(d) {
+  if (!signInAvailable.value) return
+  reqItems.value = [d.id]
+  reqReason.value = ''
+  reqMessage.value = ''
+  reqSent.value = false
+  reqError.value = ''
+  reqContactFallback.value = false
+  reqOpen.value = true
+}
+function closeRequest() {
+  reqOpen.value = false
+}
+
+async function sendRequest() {
+  if (reqSending.value) return
+  reqError.value = ''
+  reqContactFallback.value = false
+  const ids = reqItems.value.filter((id) => restrictedItems.value.some((i) => i.id === id && !isTaken(i)))
+  if (!ids.length) { reqError.value = t('trust.public.request_error_items'); return }
+  if (!reqReason.value) { reqError.value = t('trust.public.request_error_reason'); return }
+  const body = { reason: reqReason.value, message: reqMessage.value.trim(), items: ids }
+  if (!visitor.value) {
+    body.email = reqEmail.value.trim()
+    body.name = reqName.value.trim()
+    body.company = reqCompany.value.trim()
+    if (!body.email || !body.name || !body.company) { reqError.value = t('trust.public.request_error_fields'); return }
+  }
+  reqSending.value = true
+  try {
+    const r = await api.trustRequestAccess(props.slug, body)
+    if (visitor.value) {
+      reqOpen.value = false
+      setNotice(r && r.status)
+      await loadMyRequests()
+    } else {
+      reqSent.value = true
+    }
+  } catch (err) {
+    if (err && err.code === 'trust_request_limit') reqError.value = t('trust.public.request_limit', { count: (err.params && err.params.count) || 0 })
+    else if (err && err.code === 'trust_request_item_not_requestable') {
+      reqError.value = t('trust.public.request_not_requestable')
+      await reloadItems()
+      reqItems.value = reqItems.value.filter((id) => restrictedItems.value.some((i) => i.id === id))
+    } else if (err && err.code === 'trust_email_domain_blocked') reqError.value = t('common.error.trust_email_domain_blocked', { value: (err.params && err.params.value) || '' })
+    else if (err && (err.status === 503 || err.code === 'trust_sign_in_unavailable')) { reqError.value = t('trust.public.request_unavailable'); reqContactFallback.value = true }
+    else if (err && err.status === 429) reqError.value = t('trust.public.sign_in_rate_limited')
+    else if (err && err.status === 400) reqError.value = t('trust.public.request_error_invalid')
+    else reqError.value = t('trust.public.request_error')
+  } finally {
+    reqSending.value = false
+  }
+}
 
 // The click-through NDA panel.
 const ndaOpen = ref(false)
@@ -512,6 +768,8 @@ async function loadVisitor() {
     visitor.value = null
     nda.value = null
   }
+  if (visitor.value) await loadMyRequests()
+  else myRequests.value = []
 }
 
 async function signOut() {
@@ -552,6 +810,8 @@ async function visitorStillSignedIn(c) {
   }
   visitor.value = r.visitor
   nda.value = r.nda || null
+  // A restricted item depends on a grant that a manager can revoke meanwhile.
+  if (c.access_level === 'restricted') await loadMyRequests()
   if (mayRead(c)) return true
   // Still signed in but no longer allowed: a new NDA version was approved while
   // the page was open. Show the NDA panel, not the signed-out view.
@@ -757,6 +1017,9 @@ async function load() {
     applyBrandColor(o.branding_color)
     if (o.locales) await applyConfigLocales({ locales: o.locales, default_locale: o.default_locale })
     await loadVisitor()
+    // The visitor came back through the link of an access request.
+    const back = visitorFeatures.value ? takeTrustRequestNotice(props.slug) : ''
+    if (back) setNotice(back)
     state.value = 'ready'
     if (typeof location !== 'undefined' && location.hash === '#sign-in' && signInAvailable.value && !visitor.value) openSignIn()
     await loadDocument()

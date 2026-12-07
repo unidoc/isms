@@ -492,9 +492,10 @@ func (s *Server) serveTrustCertFileAfter(c echo.Context, org *db.Organization, c
 // trustPublicCertificationFile answers a visitor's file request, and the
 // manager preview's: the same checks for both. The certification must be
 // published, not hidden, not past valid_until, have a file, and be at a level
-// the viewer may read (trustViewerMayRead: public for everyone, gated for a
-// signed-in visitor who has met the NDA step); every other case is the same 404. Restricted files are
-// readable by managers only, through the manager route. v is the signed-in
+// the viewer may read (trustViewerMayReadItem: public for everyone, gated for a
+// signed-in visitor who has met the NDA step, restricted for one who also holds
+// an active grant); every other case is the same 404. Managers read any file
+// through the manager route. v is the signed-in
 // visitor, or nil; the preview always passes nil, so it stays the anonymous view.
 func (s *Server) trustPublicCertificationFile(c echo.Context, org *db.Organization, publicID string, v *trustViewer) error {
 	cert, err := s.db.GetServableTrustCertification(c.Request().Context(), org.ID, strings.ToLower(publicID))
@@ -504,7 +505,7 @@ func (s *Server) trustPublicCertificationFile(c echo.Context, org *db.Organizati
 	if err != nil {
 		return trustPublicError(c, err)
 	}
-	if cert.Item == nil || !trustViewerMayRead(cert.Item.AccessLevel, v) || cert.FileKey == "" {
+	if cert.Item == nil || !trustViewerMayReadItem(cert.Item.ID, cert.Item.AccessLevel, v) || cert.FileKey == "" {
 		if err := v.Err(); err != nil {
 			return trustPublicError(c, err)
 		}

@@ -12,21 +12,31 @@
 export function createCfProbe({ cfSession, timeoutMs = 3000, cooldownMs = 30000, now = Date.now }) {
   let tried = false
   let lastRun = 0
+  let inflight = null
   return {
-    shouldRun: () => !tried,
+    // A guard that arrives while a probe is in flight waits for that probe
+    // instead of skipping it: a second 401 pushes /login again while the first
+    // navigation is still awaiting, and vue-router cancels the first one. Both
+    // then store the same token.
+    shouldRun: () => !tried || inflight !== null,
     // Bounded: a hung /auth/cf-session must not stall the first paint, so a
     // timeout reads as "not behind CF Access" (null), like every other failure.
-    async run() {
+    run() {
+      if (inflight) return inflight
       tried = true
       lastRun = now()
-      return Promise.race([
+      inflight = Promise.race([
         cfSession(),
         new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs)),
-      ])
+      ]).finally(() => {
+        inflight = null
+      })
+      return inflight
     },
-    // Call when the session token was cleared by a 401.
+    // Call when the session token was cleared by a 401. Not while a probe is in
+    // flight: that probe is already about to store a token.
     rearm() {
-      if (tried && now() - lastRun >= cooldownMs) tried = false
+      if (tried && inflight === null && now() - lastRun >= cooldownMs) tried = false
     },
   }
 }

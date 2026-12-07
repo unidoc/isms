@@ -36,8 +36,18 @@ function getHeaders() {
   return headers
 }
 
+// A 401 ends the session the request carried, not whatever session is stored
+// when the answer arrives: a token stored while the request was in flight (the
+// Cloudflare Access probe's fresh one) must survive a late 401 for the old one.
+function endSession(sent) {
+  if (getApiToken() !== sent) return
+  clearApiToken()
+  window.dispatchEvent(new Event('isms:unauthorized'))
+}
+
 async function fetchRaw(url) {
   let res
+  const sent = getApiToken()
   try {
     res = await fetch(url, { headers: getHeaders() })
   } catch (e) {
@@ -46,8 +56,7 @@ async function fetchRaw(url) {
     throw err
   }
   if (res.status === 401) {
-    clearApiToken()
-    window.dispatchEvent(new Event('isms:unauthorized'))
+    endSession(sent)
     const err = new Error('Authentication required')
     err.status = 401
     throw err
@@ -106,9 +115,17 @@ async function fetchJSON(url) {
 }
 
 // Wrap fetch to catch abort/network errors separately from HTTP errors
+// The token each response's request was sent with, for checkAuth.
+const sentTokens = new WeakMap()
+
 async function safeFetch(url, opts) {
+  // Callers build the headers (getHeaders) in the same tick, so this is the token
+  // the request carries.
+  const sent = getApiToken()
   try {
-    return await fetch(url, opts)
+    const res = await fetch(url, opts)
+    if (res && typeof res === 'object') sentTokens.set(res, sent)
+    return res
   } catch (e) {
     const err = new Error(e.message || 'Network error')
     err.isNetwork = true
@@ -118,8 +135,7 @@ async function safeFetch(url, opts) {
 
 function checkAuth(res) {
   if (res.status === 401) {
-    clearApiToken()
-    window.dispatchEvent(new Event('isms:unauthorized'))
+    endSession(sentTokens.has(res) ? sentTokens.get(res) : getApiToken())
     const err = new Error('Authentication required')
     err.status = 401
     throw err

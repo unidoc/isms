@@ -55,6 +55,37 @@ test('a hung probe times out as null and counts as run', async () => {
   assert.equal(await p.run(), null)
   assert.equal(p.shouldRun(), false)
   clock.t += 60_000
-  p.rearm() // the session that hung can be retried after a 401
+  p.rearm() // a later 401 (not the hang itself) is what re-arms it
   assert.equal(p.shouldRun(), true)
+})
+
+test('a guard that arrives while the probe is in flight joins it', async () => {
+  let release
+  let calls = 0
+  const { p } = probe({
+    cfSession: () => {
+      calls++
+      return new Promise((resolve) => { release = resolve })
+    },
+    timeoutMs: 1000,
+  })
+  const first = p.run()
+  assert.equal(p.shouldRun(), true) // a second navigation must wait, not skip
+  const second = p.run()
+  release({ token: 'new' })
+  assert.deepEqual(await first, { token: 'new' })
+  assert.deepEqual(await second, { token: 'new' })
+  assert.equal(calls, 1)
+  assert.equal(p.shouldRun(), false)
+})
+
+test('rearm does nothing while a probe is in flight', async () => {
+  let release
+  const { p, clock } = probe({ cfSession: () => new Promise((resolve) => { release = resolve }), timeoutMs: 1000 })
+  const run = p.run()
+  clock.t += 60_000
+  p.rearm()
+  release(null)
+  await run
+  assert.equal(p.shouldRun(), false)
 })

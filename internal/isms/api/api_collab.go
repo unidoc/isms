@@ -3672,8 +3672,10 @@ func (s *Server) handleLogo(c echo.Context) error {
 	return s.serveBrandingFileWithFallback(c, paths...)
 }
 
+// handleFavicon serves the org's favicon. An upload leaves only one of the
+// three files, so the order only matters for older data.
 func (s *Server) handleFavicon(c echo.Context) error {
-	return s.serveBrandingFileWithFallback(c, "branding/favicon.png", "branding/favicon.ico")
+	return s.serveBrandingFileWithFallback(c, "branding/favicon.svg", "branding/favicon.png", "branding/favicon.ico")
 }
 
 func (s *Server) serveBrandingFileWithFallback(c echo.Context, paths ...string) error {

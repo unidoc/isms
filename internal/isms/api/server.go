@@ -1108,10 +1108,13 @@ func (s *Server) handleGetConfig(c echo.Context) error {
 		} else if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/logo.png"); ok {
 			branding["branding_logo"] = "/branding/logo"
 		}
-		if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/favicon.ico"); ok {
-			branding["branding_favicon"] = "/branding/favicon.ico"
-		} else if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/favicon.png"); ok {
-			branding["branding_favicon"] = "/branding/favicon.ico"
+		for _, name := range []string{"favicon.svg", "favicon.png", "favicon.ico"} {
+			if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/"+name); ok {
+				// One path whatever the file: the content type follows the
+				// extension, and the trust domain only lets this path through.
+				branding["branding_favicon"] = "/branding/favicon.ico"
+				break
+			}
 		}
 	}
 	if len(branding) > 0 {

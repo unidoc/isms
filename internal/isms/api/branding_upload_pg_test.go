@@ -442,3 +442,85 @@ func TestBrandingActivityDetailKeepsItsShape(t *testing.T) {
 	}
 	t.Errorf("no branding_uploaded activity with detail %q in %+v", "Uploaded logo as logo.svg", acts)
 }
+
+func (f *brFx) favicon(path string) brResp {
+	f.t.Helper()
+	c, rec := reviewCtxForPath(f.orgID, http.MethodGet, path, "", "reader", f.admin)
+	return f.run(f.s.handleFavicon, c, rec)
+}
+
+func (f *brFx) configFavicon() string {
+	f.t.Helper()
+	c, rec := reviewCtxForPath(f.orgID, http.MethodGet, "/api/v1/config", "", "reader", f.admin)
+	if err := f.s.handleGetConfig(c); err != nil {
+		f.t.Fatal(err)
+	}
+	var b struct {
+		Branding map[string]string `json:"branding"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+		f.t.Fatalf("config %s: %v", rec.Body, err)
+	}
+	return b.Branding["branding_favicon"]
+}
+
+func TestBrandingSVGFaviconIsServed(t *testing.T) {
+	f := newBrFx(t, "brfsvg")
+	if got := f.configFavicon(); got != "" {
+		t.Fatalf("branding_favicon before any upload = %q", got)
+	}
+	f.mustUpload("favicon", "favicon.svg", []byte(issueSVG))
+	svg := f.stored("favicon.svg")
+	if len(svg) == 0 {
+		t.Fatal("favicon.svg not stored")
+	}
+	assertStrictSVG(t, svg)
+	for _, p := range []string{"/favicon.ico", "/branding/favicon.ico"} {
+		r := f.favicon(p)
+		if r.code != http.StatusOK || r.ct != "image/svg+xml" || !bytes.Equal(r.body, svg) {
+			t.Errorf("%s = %d %q (%d bytes), want 200 image/svg+xml with the stored bytes", p, r.code, r.ct, len(r.body))
+		}
+	}
+	if got := f.configFavicon(); got != "/branding/favicon.ico" {
+		t.Errorf("branding_favicon = %q, want /branding/favicon.ico", got)
+	}
+}
+
+func TestBrandingPNGFaviconReplacesTheSVG(t *testing.T) {
+	f := newBrFx(t, "brfpng")
+	f.mustUpload("favicon", "favicon.svg", []byte(issueSVG))
+	f.mustUpload("favicon", "favicon.png", testPNG)
+	if f.stored("favicon.svg") != nil {
+		t.Error("favicon.svg was not removed by the PNG upload")
+	}
+	r := f.favicon("/favicon.ico")
+	if r.code != http.StatusOK || r.ct != "image/png" || !bytes.Equal(r.body, testPNG) {
+		t.Errorf("/favicon.ico = %d %q, want 200 image/png", r.code, r.ct)
+	}
+	if got := f.configFavicon(); got != "/branding/favicon.ico" {
+		t.Errorf("branding_favicon = %q", got)
+	}
+}
+
+func TestBrandingLegacySVGFaviconWinsOverPNG(t *testing.T) {
+	f := newBrFx(t, "brflegacy")
+	ctx := context.Background()
+	if err := f.s.blobs.Put(ctx, f.uuid, "branding/favicon.png", testPNG); err != nil {
+		t.Fatal(err)
+	}
+	svg := []byte(issueSVG)
+	if err := f.s.blobs.Put(ctx, f.uuid, "branding/favicon.svg", svg); err != nil {
+		t.Fatal(err)
+	}
+	r := f.favicon("/favicon.ico")
+	if r.code != http.StatusOK || r.ct != "image/svg+xml" || !bytes.Equal(r.body, svg) {
+		t.Errorf("/favicon.ico = %d %q, want the SVG", r.code, r.ct)
+	}
+}
+
+func TestBrandingFaviconWithNothingStoredIs404(t *testing.T) {
+	f := newBrFx(t, "brf404")
+	if r := f.favicon("/favicon.ico"); r.code != http.StatusNotFound {
+		t.Errorf("/favicon.ico = %d", r.code)
+	}
+}

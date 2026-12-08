@@ -553,6 +553,136 @@ CREATE TRIGGER trust_access_log_no_truncate
     BEFORE TRUNCATE ON trust_access_log
     FOR EACH STATEMENT EXECUTE FUNCTION trust_access_log_no_truncate();
 
+-- #527: access requests for restricted trust center items. A visitor asks for
+-- one or more restricted items; a manager approves or denies each item on its
+-- own, an approval may carry an end date. The request row holds the visitor's
+-- reason and message, so it references the visitor with a composite key and
+-- goes with them when they are erased. Each requested item is a row of its own
+-- (trust_access_request_items): its status is where the decision lives, and the
+-- request's own status is derived from its items, never stored. The item
+-- reference is ON DELETE SET NULL: unpublishing an item orphans the request item
+-- (a grant stops working), and publishing the same document again mints a new
+-- item that no old grant covers. The kind, reference and title are snapshots
+-- taken when the request was made, so the row still reads after that.
+-- expires_at is only meaningful for an approved item (NULL = no end date). It
+-- is checked at read time; a cron only marks the row expired and logs it.
+CREATE TABLE IF NOT EXISTS trust_access_requests (
+    id              BIGSERIAL PRIMARY KEY,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    visitor_id      BIGINT NOT NULL,
+    reason          TEXT NOT NULL,
+    message         TEXT NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE trust_access_requests DROP CONSTRAINT IF EXISTS trust_access_requests_visitor_fk;
+ALTER TABLE trust_access_requests ADD CONSTRAINT trust_access_requests_visitor_fk
+    FOREIGN KEY (organization_id, visitor_id) REFERENCES trust_visitors(organization_id, id) ON DELETE CASCADE;
+ALTER TABLE trust_access_requests DROP CONSTRAINT IF EXISTS trust_access_requests_reason_check;
+ALTER TABLE trust_access_requests ADD CONSTRAINT trust_access_requests_reason_check
+    CHECK (reason IN ('existing_customer','prospective_customer','auditor','other'));
+ALTER TABLE trust_access_requests DROP CONSTRAINT IF EXISTS trust_access_requests_message_check;
+ALTER TABLE trust_access_requests ADD CONSTRAINT trust_access_requests_message_check
+    CHECK (length(message) <= 2000);
+CREATE INDEX IF NOT EXISTS idx_trust_access_requests_org_created
+    ON trust_access_requests(organization_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_trust_access_requests_org_visitor
+    ON trust_access_requests(organization_id, visitor_id);
+
+CREATE TABLE IF NOT EXISTS trust_access_request_items (
+    id              BIGSERIAL PRIMARY KEY,
+    request_id      BIGINT NOT NULL REFERENCES trust_access_requests(id) ON DELETE CASCADE,
+    organization_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    -- Copied from the request: the grant lookup and the one-pending-per-item
+    -- index work on the visitor without a join.
+    visitor_id      BIGINT NOT NULL,
+    item_id         BIGINT REFERENCES trust_center_items(id) ON DELETE SET NULL,
+    item_kind       TEXT NOT NULL DEFAULT '',
+    item_ref        TEXT NOT NULL DEFAULT '',
+    item_title      TEXT NOT NULL DEFAULT '',
+    status          TEXT NOT NULL DEFAULT 'pending',
+    expires_at      TIMESTAMPTZ,
+    decided_by      TEXT,
+    decided_at      TIMESTAMPTZ,
+    revoked_by      TEXT,
+    revoked_at      TIMESTAMPTZ,
+    expired_at      TIMESTAMPTZ
+);
+ALTER TABLE trust_access_request_items DROP CONSTRAINT IF EXISTS trust_access_request_items_status_check;
+ALTER TABLE trust_access_request_items ADD CONSTRAINT trust_access_request_items_status_check
+    CHECK (status IN ('pending','approved','denied','revoked','expired'));
+-- A visitor has at most one pending row per item, across all their requests: a
+-- repeat request for a pending item merges into it.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_trust_access_request_items_pending
+    ON trust_access_request_items(organization_id, visitor_id, item_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_trust_access_request_items_grant
+    ON trust_access_request_items(organization_id, visitor_id, item_id) WHERE status = 'approved';
+CREATE INDEX IF NOT EXISTS idx_trust_access_request_items_request
+    ON trust_access_request_items(request_id);
+CREATE INDEX IF NOT EXISTS idx_trust_access_request_items_item
+    ON trust_access_request_items(item_id) WHERE item_id IS NOT NULL;
+-- The expiry sweep looks for approved rows past their end date.
+CREATE INDEX IF NOT EXISTS idx_trust_access_request_items_expiry
+    ON trust_access_request_items(expires_at) WHERE status = 'approved' AND expires_at IS NOT NULL;
+
+-- A request made before the visitor's address is verified. It lives exactly as
+-- long as the sign-in link it was sent with (the link prune deletes it with the
+-- link) and turns into a real request only when that link is redeemed. It is
+-- never read as a request: nothing lists it and it creates no visitor.
+CREATE TABLE IF NOT EXISTS trust_access_request_drafts (
+    id               BIGSERIAL PRIMARY KEY,
+    organization_id  INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    link_id          BIGINT NOT NULL UNIQUE REFERENCES trust_visitor_links(id) ON DELETE CASCADE,
+    email            TEXT NOT NULL,
+    name             TEXT NOT NULL DEFAULT '',
+    company          TEXT NOT NULL DEFAULT '',
+    reason           TEXT NOT NULL,
+    message          TEXT NOT NULL DEFAULT '',
+    item_public_ids  UUID[] NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE trust_access_request_drafts DROP CONSTRAINT IF EXISTS trust_access_request_drafts_email_check;
+ALTER TABLE trust_access_request_drafts ADD CONSTRAINT trust_access_request_drafts_email_check
+    CHECK (email = lower(email) AND length(email) <= 320);
+ALTER TABLE trust_access_request_drafts DROP CONSTRAINT IF EXISTS trust_access_request_drafts_text_check;
+ALTER TABLE trust_access_request_drafts ADD CONSTRAINT trust_access_request_drafts_text_check
+    CHECK (length(name) <= 200 AND length(company) <= 200 AND length(message) <= 2000);
+ALTER TABLE trust_access_request_drafts DROP CONSTRAINT IF EXISTS trust_access_request_drafts_reason_check;
+ALTER TABLE trust_access_request_drafts ADD CONSTRAINT trust_access_request_drafts_reason_check
+    CHECK (reason IN ('existing_customer','prospective_customer','auditor','other'));
+ALTER TABLE trust_access_request_drafts DROP CONSTRAINT IF EXISTS trust_access_request_drafts_items_check;
+ALTER TABLE trust_access_request_drafts ADD CONSTRAINT trust_access_request_drafts_items_check
+    CHECK (cardinality(item_public_ids) BETWEEN 1 AND 20);
+
+ALTER TABLE trust_access_requests ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies
+                    WHERE tablename = 'trust_access_requests' AND policyname = 'tenant_isolation') THEN
+        CREATE POLICY tenant_isolation ON trust_access_requests
+            USING (organization_id = current_setting('app.current_org_id', true)::INTEGER)
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true)::INTEGER);
+    END IF;
+END $$;
+
+ALTER TABLE trust_access_request_items ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies
+                    WHERE tablename = 'trust_access_request_items' AND policyname = 'tenant_isolation') THEN
+        CREATE POLICY tenant_isolation ON trust_access_request_items
+            USING (organization_id = current_setting('app.current_org_id', true)::INTEGER)
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true)::INTEGER);
+    END IF;
+END $$;
+
+ALTER TABLE trust_access_request_drafts ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_policies
+                    WHERE tablename = 'trust_access_request_drafts' AND policyname = 'tenant_isolation') THEN
+        CREATE POLICY tenant_isolation ON trust_access_request_drafts
+            USING (organization_id = current_setting('app.current_org_id', true)::INTEGER)
+            WITH CHECK (organization_id = current_setting('app.current_org_id', true)::INTEGER);
+    END IF;
+END $$;
+
 -- #571: which logo variant (svg or png) the web shows when an organization has
 -- both. Set by the branding upload; any other value is ignored when reading.
 INSERT INTO settings (key, description, category, default_value, sensitive) VALUES

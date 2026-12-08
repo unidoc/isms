@@ -10,6 +10,7 @@ import Landing from './views/Landing.vue'
 import { isSubdomainMode, orgFromSubdomain, trustHostSlug } from './composables/useCurrentOrg'
 import { buildTrustRoutes, buildTrustHostRoutes } from './trustRoutes'
 import { ssoHashToken } from './utils/ssoHashToken'
+import { createCfProbe } from './utils/cfProbe'
 
 const Dashboard = () => import('./views/Dashboard.vue')
 const Documents = () => import('./views/Documents.vue')
@@ -132,8 +133,16 @@ const router = createRouter({
 // Navigation guard: check auth before each route
 let sessionValidated = false
 // Probe Cloudflare Access SSO at most once per load — if we're not behind CF
-// Access it 401s, and we shouldn't pay that latency on every navigation.
-let cfTried = false
+// Access it 401s, and we shouldn't pay that latency on every navigation. A 401
+// that clears the session token re-arms it (see utils/cfProbe.js), so a user
+// behind CF Access whose token expired is signed in again instead of seeing the
+// login form until they reload.
+const cfProbe = createCfProbe({ cfSession: () => api.cfSession() })
+// Registered here, before App.vue's own listener, so the probe is armed by the
+// time that listener pushes /login and the guard runs.
+if (typeof window !== 'undefined') {
+  window.addEventListener('isms:unauthorized', () => cfProbe.rearm())
+}
 
 router.beforeEach(async (to, from) => {
   // A trust domain serves only the public trust center: no SSO hand-off, no
@@ -178,19 +187,8 @@ router.beforeEach(async (to, from) => {
   // Login.vue's own onMounted separately redirects an already-authenticated
   // visitor away from the form, so landing on /login with a fresh token still
   // resolves correctly without any change needed there.
-  if (!getApiToken() && !cfTried) {
-    cfTried = true
-    // Bounded: cfSession() itself swallows every failure and resolves null, but
-    // the underlying fetch has no timeout of its own, so a hung /auth/cf-session
-    // (an overloaded origin, a proxy black-holing the request) would otherwise
-    // hold up first paint on every public route indefinitely — this probe now
-    // runs there too (review finding F5 on #223). 3s is generous for a same-
-    // deployment round trip and short enough that a hang degrades to "not
-    // behind CF Access" rather than a stalled landing page.
-    const cf = await Promise.race([
-      api.cfSession(),
-      new Promise((resolve) => setTimeout(() => resolve(null), 3000)),
-    ])
+  if (!getApiToken() && cfProbe.shouldRun()) {
+    const cf = await cfProbe.run()
     if (cf?.token) {
       setApiToken(cf.token)
       if (cf.email) localStorage.setItem('isms_user_email', cf.email)

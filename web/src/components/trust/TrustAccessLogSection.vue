@@ -109,8 +109,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-// The actions this release writes; the access request actions come later.
-const ACTIONS = ['signed_in', 'nda_accepted', 'nda_skipped', 'viewed', 'downloaded', 'blocked', 'unblocked', 'sessions_revoked', 'erased']
+const ACTIONS = ['signed_in', 'nda_accepted', 'nda_skipped', 'viewed', 'downloaded', 'blocked', 'unblocked', 'sessions_revoked', 'erased', 'requested', 'approved', 'denied', 'revoked', 'expired']
 const actionLabel = (a) => (ACTIONS.includes(a) ? t('trust_manager.access.action.' + a) : a)
 const PAGE = 100
 

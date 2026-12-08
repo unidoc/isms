@@ -3647,12 +3647,35 @@ func (s *Server) handleImplementationProgress(c echo.Context) error {
 }
 
 // handleLogo serves the org's logo from blob store.
+//
+// Without a query it serves the variant the admin uploaded last (see
+// activeLogoVariant), SVG first when nothing says otherwise. ?variant=svg or
+// ?variant=png serves only that file and answers 404 when it is absent; any
+// other value is a 400.
 func (s *Server) handleLogo(c echo.Context) error {
-	return s.serveBrandingFileWithFallback(c, "branding/logo.svg", "branding/logo.png")
+	if v := c.QueryParam("variant"); v != "" {
+		if v != "svg" && v != "png" {
+			return apiError(http.StatusBadRequest, CodeInvalidRequest)
+		}
+		if err := s.serveBrandingFile(c, "branding/logo."+v); err != nil {
+			return c.NoContent(http.StatusNotFound)
+		}
+		return nil
+	}
+	paths := []string{"branding/logo.svg", "branding/logo.png"}
+	if uuid := s.resolveOrgUUID(c); uuid != "" {
+		ctx := c.Request().Context()
+		if org, err := s.db.GetOrganizationByUUID(ctx, uuid); err == nil && s.activeLogoVariant(ctx, org.ID, uuid) == "png" {
+			paths[0], paths[1] = paths[1], paths[0]
+		}
+	}
+	return s.serveBrandingFileWithFallback(c, paths...)
 }
 
+// handleFavicon serves the org's favicon. An upload leaves only one of the
+// three files, so the order only matters for older data.
 func (s *Server) handleFavicon(c echo.Context) error {
-	return s.serveBrandingFileWithFallback(c, "branding/favicon.png", "branding/favicon.ico")
+	return s.serveBrandingFileWithFallback(c, "branding/favicon.svg", "branding/favicon.png", "branding/favicon.ico")
 }
 
 func (s *Server) serveBrandingFileWithFallback(c echo.Context, paths ...string) error {
@@ -4178,11 +4201,45 @@ func (s *Server) handleAgentPendingActions(c echo.Context) error {
 	// Suggestions I created that are awaiting review
 	mySuggestions, _ := s.db.ListSuggestions(ctx, orgID, db.SuggestionFilters{Status: "open", SuggestedBy: actor, Limit: 20})
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
+	out := map[string]interface{}{
 		"reviews_awaiting_resubmit": authorReviews,
 		"reviews_awaiting_review":   reviewerPending,
 		"my_open_suggestions":       mySuggestions,
-	})
+	}
+
+	// Open access requests for restricted trust center items, for a manager or
+	// admin only. Read-only, and deliberately without the visitor's message: it
+	// is free text a stranger typed, handed to an AI agent. Capped like the
+	// suggestions above.
+	if role, _ := c.Get("user_role").(string); role == "manager" || role == "admin" {
+		reqs, err := s.db.ListTrustAccessRequests(ctx, orgID, db.TrustAccessRequestFilter{OpenOnly: true, Limit: 20})
+		if err != nil {
+			return trustInternalError(c, "listing access requests", err)
+		}
+		pending := make([]agentTrustRequest, 0, len(reqs))
+		for _, r := range reqs {
+			p := agentTrustRequest{ID: r.ID, CreatedAt: r.CreatedAt.Unix(), VisitorEmail: r.VisitorEmail,
+				VisitorCompany: r.VisitorCompany, Reason: r.Reason, Items: []string{}}
+			for _, it := range r.Items {
+				if it.EffectiveStatus == db.TrustItemPending {
+					p.Items = append(p.Items, it.Title)
+				}
+			}
+			pending = append(pending, p)
+		}
+		out["trust_requests"] = pending
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// agentTrustRequest is an open access request as get_pending_actions lists it.
+type agentTrustRequest struct {
+	ID             int64    `json:"id"`
+	CreatedAt      int64    `json:"created_at"`
+	VisitorEmail   string   `json:"visitor_email"`
+	VisitorCompany string   `json:"visitor_company"`
+	Reason         string   `json:"reason"`
+	Items          []string `json:"items"` // titles of the items still pending
 }
 
 // --- Confirm Document Review (lightweight annual review evidence) ---

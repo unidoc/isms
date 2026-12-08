@@ -5,7 +5,8 @@
     "content": "Contenu",
     "settings": "Paramètres",
     "visitors": "Visiteurs",
-    "access": "Journal d'accès"
+    "access": "Journal d'accès",
+    "requests": "Demandes"
   },
   "not_allowed": "Seuls les administrateurs et les gestionnaires peuvent gérer le centre de confiance.",
   "load_error": "Impossible de charger le centre de confiance : {message}",
@@ -152,7 +153,9 @@
     "erase": "Effacer",
     "erase_title": "Efface les données de cette personne. Ses entrées du journal d'accès sont conservées sans l'adresse IP.",
     "erase_confirm": "Effacer {email} ? Son nom, son entreprise, ses liens de connexion, ses sessions et ses acceptations du NDA sont supprimés. Ses entrées du journal d'accès sont conservées sans l'adresse IP. Cette action est irréversible.",
-    "erase_blocked_note": "Cette personne est bloquée : l'effacement supprime aussi le blocage, elle pourrait donc se reconnecter avec cette adresse."
+    "erase_blocked_note": "Cette personne est bloquée : l'effacement supprime aussi le blocage, elle pourrait donc se reconnecter avec cette adresse.",
+    "access": "Accès",
+    "access_title": "Affiche les demandes d'accès et les autorisations de cette personne."
   },
   "warnings": {
     "email_not_configured": "L'e-mail n'est pas configuré : les visiteurs ne peuvent pas se connecter. Les documents avec connexion affichent le contact sécurité à la place.",
@@ -310,11 +313,63 @@
       "blocked": "Bloqué",
       "unblocked": "Débloqué",
       "sessions_revoked": "Sessions révoquées",
-      "erased": "Effacé"
+      "erased": "Effacé",
+      "requested": "A demandé l'accès",
+      "approved": "A approuvé l'accès",
+      "denied": "A refusé l'accès",
+      "revoked": "A révoqué l'accès",
+      "expired": "Accès expiré"
     },
     "kind": {
       "document": "Document",
       "certification": "Certification"
     }
+  },
+  "requests": {
+    "heading": "Demandes d'accès",
+    "intro": "Les visiteurs demandent ici des éléments à accès restreint. Décidez de chaque élément séparément : approuvez-le avec une date de fin ou refusez-le. L'accès approuvé prend fin à la date de fin (UTC) ou lorsque vous le révoquez.",
+    "filter_label": "Afficher les demandes",
+    "filter_open": "Ouvertes",
+    "filter_all": "Toutes",
+    "visitor_chip": "Visiteur : {who}",
+    "visitor_chip_id": "Visiteur {id}",
+    "clear_visitor": "Afficher tous les visiteurs",
+    "loading": "Chargement des demandes...",
+    "empty_open": "Aucune demande d'accès ouverte.",
+    "empty_all": "Aucune demande d'accès pour le moment.",
+    "empty_visitor": "Ce visiteur n'a aucune demande d'accès.",
+    "load_more": "Charger plus",
+    "reason": {
+      "existing_customer": "Client actuel",
+      "prospective_customer": "Client potentiel",
+      "auditor": "Auditeur",
+      "other": "Autre"
+    },
+    "decision_label": "Décision pour {title}",
+    "approve": "Approuver",
+    "deny": "Refuser",
+    "undecided": "Non décidé",
+    "end_date": "Dernier jour d'accès",
+    "end_date_hint": "L'accès est valable jusqu'à la fin de ce jour (UTC).",
+    "no_end_date": "Sans date de fin",
+    "save": "Enregistrer les décisions",
+    "saving": "Enregistrement...",
+    "save_none": "Choisissez Approuver ou Refuser pour au moins un élément.",
+    "save_end_date": "Saisissez le dernier jour d'accès ou choisissez Sans date de fin.",
+    "save_error": "Les décisions n'ont pas pu être enregistrées : {message}",
+    "unavailable_note": "N'est plus disponible. Il ne peut plus être que refusé.",
+    "approved_until": "Approuvé jusqu'au {date}",
+    "approved_no_end": "Approuvé, sans date de fin",
+    "decided_tip": "Décidé par {by} · {time}",
+    "status": {
+      "denied": "Refusé",
+      "revoked": "Révoqué",
+      "expired": "Expiré",
+      "unavailable": "N'est plus disponible"
+    },
+    "revoked_tip": "Révoqué par {by} · {time}",
+    "revoke": "Révoquer",
+    "revoke_confirm": "Révoquer l'accès à {title} pour {email} ? Cette personne perd l'accès immédiatement.",
+    "revoke_error": "L'accès n'a pas pu être révoqué : {message}"
   }
 }

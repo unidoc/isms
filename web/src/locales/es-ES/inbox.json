@@ -9,7 +9,8 @@
     "incidents": "Incidentes",
     "changes": "Cambios",
     "corrective_actions": "ACs",
-    "suggestions": "Sugerencias"
+    "suggestions": "Sugerencias",
+    "trust_requests": "Solicitudes de acceso"
   },
   "comments": {
     "empty": "Ningún comentario abierto requiere su atención",
@@ -152,5 +153,10 @@
     "apply_stale_title": "Aplicar de todos modos",
     "apply_stale_body": "La entidad ha cambiado desde que se creó esta sugerencia. ¿Aplicar de todos modos?"
   },
-  "needs_action": "Requiere acción"
+  "needs_action": "Requiere acción",
+  "trust_requests": {
+    "empty": "No hay solicitudes de acceso abiertas en el centro de confianza.",
+    "asking": "Solicita: {items}",
+    "review": "Revisar"
+  }
 }

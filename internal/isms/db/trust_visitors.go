@@ -170,7 +170,22 @@ func (d *DB) PruneTrustVisitorData(ctx context.Context) error {
 // organization. It reads the owner role's full view; a role restricted by RLS
 // would only see its own organization's rows.
 func (d *DB) CreateTrustVisitorLinkCapped(ctx context.Context, orgID int, email, tokenHash string, ttl time.Duration, caps TrustLinkCaps) (created bool, reason string, err error) {
+	return d.CreateTrustVisitorLinkCappedWithDraft(ctx, orgID, email, tokenHash, ttl, caps, nil)
+}
+
+// CreateTrustVisitorLinkCappedWithDraft is CreateTrustVisitorLinkCapped for a
+// link that carries an access request made before the address was verified
+// (draft, may be nil). The draft is stored in the same transaction as the link
+// and only when the link is: a link a cap refused leaves no draft. The draft is
+// invalid (ErrTrustCenterInvalid) when its reason, message, name, company or
+// item count is.
+func (d *DB) CreateTrustVisitorLinkCappedWithDraft(ctx context.Context, orgID int, email, tokenHash string, ttl time.Duration, caps TrustLinkCaps, draft *TrustAccessDraft) (created bool, reason string, err error) {
 	email = normalizeVisitorEmail(email)
+	if draft != nil {
+		if err := draft.normalize(); err != nil {
+			return false, "", err
+		}
+	}
 	if email == "" || len(email) > 320 {
 		return false, "", trustInvalid("email is empty or longer than 320 characters")
 	}
@@ -225,11 +240,21 @@ func (d *DB) CreateTrustVisitorLinkCapped(ctx context.Context, orgID int, email,
 				return nil
 			}
 		}
-		if _, err := tx.Exec(ctx, `
+		var linkID int64
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO trust_visitor_links (organization_id, email, token_hash, expires_at)
-			VALUES ($1, $2, $3, now() + make_interval(secs => $4))
-		`, orgID, email, tokenHash, ttl.Seconds()); err != nil {
+			VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id
+		`, orgID, email, tokenHash, ttl.Seconds()).Scan(&linkID); err != nil {
 			return err
+		}
+		if draft != nil {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO trust_access_request_drafts
+					(organization_id, link_id, email, name, company, reason, message, item_public_ids)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[])
+			`, orgID, linkID, email, draft.Name, draft.Company, draft.Reason, draft.Message, draft.ItemPublicIDs); err != nil {
+				return err
+			}
 		}
 		created = true
 		return nil
@@ -310,6 +335,26 @@ func (d *DB) PeekTrustVisitorLink(ctx context.Context, orgID int, tokenHash stri
 	return email, v, nil
 }
 
+// PeekTrustVisitorLinkDraft returns the access request draft stored with a valid
+// link (unused, unexpired, this organization), without consuming anything, or nil
+// when the link has none or is not valid.
+func (d *DB) PeekTrustVisitorLinkDraft(ctx context.Context, orgID int, tokenHash string) (*TrustAccessDraft, error) {
+	var dr TrustAccessDraft
+	err := d.pool.QueryRow(ctx, `
+		SELECT dr.name, dr.company, dr.reason, dr.message, dr.item_public_ids::text[]
+		FROM trust_access_request_drafts dr
+		JOIN trust_visitor_links l ON l.id = dr.link_id
+		WHERE l.organization_id = $1 AND l.token_hash = $2 AND l.used_at IS NULL AND l.expires_at > now()
+	`, orgID, tokenHash).Scan(&dr.Name, &dr.Company, &dr.Reason, &dr.Message, &dr.ItemPublicIDs)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &dr, nil
+}
+
 // GetTrustVisitor returns the organization's visitor by id, or
 // ErrTrustVisitorNotFound (also for another organization's visitor).
 func (d *DB) GetTrustVisitor(ctx context.Context, orgID int, id int64) (*TrustVisitor, error) {
@@ -344,29 +389,74 @@ func (d *DB) GetTrustVisitorByEmail(ctx context.Context, orgID int, email string
 // none yet (asked once); a returning visitor's name and company are never
 // overwritten.
 func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, name, company, sessionHash string, sessionTTL time.Duration, ip string) (*TrustVisitor, error) {
+	v, _, err := d.RedeemTrustVisitorLinkWithDraft(ctx, orgID, tokenHash, name, company, sessionHash, sessionTTL, ip, nil)
+	return v, err
+}
+
+// RedeemTrustVisitorLinkWithDraft is RedeemTrustVisitorLink for a link that may
+// carry an access request draft. In the same transaction (lock order: link row,
+// visitor, request rows) the draft's name and company fill the profile when the
+// visitor has none and the redeem was given none, and the draft becomes a
+// request through the usual rules (merge, open limit); it is then deleted. A
+// refusal (blocked visitor, missing profile) rolls everything back and leaves the
+// draft with its link.
+//
+// servable maps the public id of every item the caller found requestable and
+// servable to the title to snapshot; draft items outside it are dropped, and
+// with none left nothing is created. The outcome is nil when the link had no
+// draft.
+func (d *DB) RedeemTrustVisitorLinkWithDraft(ctx context.Context, orgID int, tokenHash, name, company, sessionHash string, sessionTTL time.Duration, ip string, servable map[string]string) (*TrustVisitor, *TrustDraftOutcome, error) {
 	name, company = strings.TrimSpace(name), strings.TrimSpace(company)
 	if utf8.RuneCountInString(name) > 200 {
-		return nil, trustInvalid("name is longer than 200 characters")
+		return nil, nil, trustInvalid("name is longer than 200 characters")
 	}
 	if utf8.RuneCountInString(company) > 200 {
-		return nil, trustInvalid("company is longer than 200 characters")
+		return nil, nil, trustInvalid("company is longer than 200 characters")
+	}
+	if HasControlCharacter(name) || HasControlCharacter(company) {
+		return nil, nil, trustInvalid("name and company must not contain control characters")
 	}
 	if sessionHash == "" {
-		return nil, trustInvalid("session hash is empty")
+		return nil, nil, trustInvalid("session hash is empty")
 	}
 	var out *TrustVisitor
+	var outcome *TrustDraftOutcome
 	err := d.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		outcome = nil
 		var email string
+		var linkID int64
 		err := tx.QueryRow(ctx, `
 			UPDATE trust_visitor_links SET used_at = now()
 			WHERE organization_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > now()
-			RETURNING email
-		`, orgID, tokenHash).Scan(&email)
+			RETURNING email, id
+		`, orgID, tokenHash).Scan(&email, &linkID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrTrustLinkInvalid
 		}
 		if err != nil {
 			return err
+		}
+		// The draft sent with this link: its name and company are the profile of
+		// a visitor who has none, so the request form is not followed by a second
+		// question.
+		var draft *TrustAccessDraft
+		{
+			var dr TrustAccessDraft
+			err := tx.QueryRow(ctx, `
+				SELECT name, company, reason, message, item_public_ids::text[]
+				FROM trust_access_request_drafts WHERE organization_id = $1 AND link_id = $2
+			`, orgID, linkID).Scan(&dr.Name, &dr.Company, &dr.Reason, &dr.Message, &dr.ItemPublicIDs)
+			if err == nil {
+				draft = &dr
+				if name == "" {
+					name = dr.Name
+				}
+				if company == "" {
+					company = dr.Company
+				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 
 		var id int64
@@ -426,6 +516,12 @@ func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, n
 		if err = insertTrustAccessOrFail(ctx, tx, orgID, &TrustAccessEntry{VisitorID: id, Action: TrustLogSignedIn, IP: ip}); err != nil {
 			return err
 		}
+		if draft != nil {
+			// The visitor row is locked (load above), as the request rules need.
+			if outcome, err = convertTrustDraftLocked(ctx, tx, orgID, id, linkID, draft, servable, ip); err != nil {
+				return err
+			}
+		}
 		out, err = scanTrustVisitor(tx.QueryRow(ctx, `
 			SELECT `+trustVisitorColumns+` FROM trust_visitors v
 			WHERE v.organization_id = $1 AND v.id = $2
@@ -433,9 +529,9 @@ func (d *DB) RedeemTrustVisitorLink(ctx context.Context, orgID int, tokenHash, n
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, outcome, nil
 }
 
 // GetTrustVisitorSession resolves a session token hash to its visitor. The

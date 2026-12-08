@@ -71,7 +71,7 @@ test('the first request asks for 100 rows with no filters, and the table shows t
   assert.equal(row.querySelector('[data-trust=e-time]').textContent.trim(), fmt)
 })
 
-test('the filter selects list the visitors, the items the log has (as kind:ref), and the nine actions', async () => {
+test('the filter selects list the visitors, the items the log has (as kind:ref), and the fourteen actions', async () => {
   stub()
   const html = await mount()
   const doc = new window.DOMParser().parseFromString(html, 'text/html')
@@ -80,9 +80,9 @@ test('the filter selects list the visitors, the items the log has (as kind:ref),
   assert.deepEqual(opts('[data-trust=filter-item]'), ['All items', 'ISO cert', 'Pen test'])
   assert.deepEqual([...doc.querySelectorAll('[data-trust=filter-item] option')].map(o => o.value), ['', 'certification:4', 'document:pen-test'])
   const actions = opts('[data-trust=filter-action]')
-  assert.equal(actions.length, 10)
+  assert.equal(actions.length, 15)
   assert.equal(actions[0], 'All actions')
-  assert.ok(!actions.some(a => /request|approve|deny|expire/i.test(a)), actions.join())
+  assert.deepEqual(actions.slice(-5), ['Requested access', 'Approved access', 'Denied access', 'Revoked access', 'Access expired'])
   assert.ok(html.includes('UTC days'))
 })
 

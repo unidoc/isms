@@ -601,6 +601,9 @@ func (s *Server) routes() {
 	api.DELETE("/trust-center/visitors/:id", s.handleEraseTrustVisitor)
 	api.GET("/trust-center/access-log", s.handleListTrustAccessLog)
 	api.GET("/trust-center/access-log/items", s.handleListTrustAccessItems)
+	api.GET("/trust-center/requests", s.handleListTrustRequests)
+	api.POST("/trust-center/requests/:id/decide", s.handleDecideTrustRequest)
+	api.POST("/trust-center/requests/items/:id/revoke", s.handleRevokeTrustGrant)
 	api.GET("/trust-center/items", s.handleListTrustItems)
 	api.PUT("/trust-center/items/order", s.handleReorderTrustItems)
 	api.PATCH("/trust-center/items/:id", s.handlePatchTrustItem)
@@ -878,6 +881,7 @@ func (s *Server) routes() {
 	admin.PUT("/settings", s.handleAdminUpdateSetting)
 	admin.POST("/branding/upload", s.handleBrandingUpload)
 	admin.DELETE("/branding/:name", s.handleBrandingDelete)
+	admin.GET("/branding/files", s.handleBrandingFiles)
 	admin.GET("/policies", s.handleAdminListPolicies)
 	admin.POST("/policies", s.handleAdminCreatePolicy)
 	admin.PUT("/policies/:id", s.handleAdminUpdatePolicy)
@@ -1107,10 +1111,13 @@ func (s *Server) handleGetConfig(c echo.Context) error {
 		} else if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/logo.png"); ok {
 			branding["branding_logo"] = "/branding/logo"
 		}
-		if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/favicon.ico"); ok {
-			branding["branding_favicon"] = "/branding/favicon.ico"
-		} else if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/favicon.png"); ok {
-			branding["branding_favicon"] = "/branding/favicon.ico"
+		for _, name := range []string{"favicon.svg", "favicon.png", "favicon.ico"} {
+			if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/"+name); ok {
+				// One path whatever the file: the content type follows the
+				// extension, and the trust domain only lets this path through.
+				branding["branding_favicon"] = "/branding/favicon.ico"
+				break
+			}
 		}
 	}
 	if len(branding) > 0 {

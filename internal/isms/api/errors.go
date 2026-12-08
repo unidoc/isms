@@ -136,6 +136,11 @@ const (
 	CodeExportVersionInvalid   = "export_version_invalid"
 	CodeExportRateLimited      = "export_rate_limited"
 
+	// Branding upload: the SVG could not be read as a plain SVG document (the
+	// reason is only logged); a logo must be a PNG or an SVG.
+	CodeBrandingSVGInvalid = "branding_svg_invalid"
+	CodeBrandingLogoFormat = "branding_logo_format"
+
 	// Trust center.
 	CodeTrustNoApprovedVersion = "trust_no_approved_version"
 	CodeTrustDocumentRetired   = "trust_document_retired"
@@ -176,6 +181,18 @@ const (
 	// CodeTrustNDAOutdated: the visitor accepted an NDA version that is no longer
 	// the current one; the response carries the current one (#525).
 	CodeTrustNDAOutdated = "trust_nda_outdated"
+	// Access requests (#527): the visitor has the most open requests allowed
+	// (params.count); an item is not a restricted item that can be requested, which
+	// covers an unknown, hidden, unservable and not restricted one alike.
+	CodeTrustRequestLimit              = "trust_request_limit"
+	CodeTrustRequestItemNotRequestable = "trust_request_item_not_requestable"
+	// Deciding access requests (#527): the item was decided already; it is no
+	// longer a published, visible, restricted item (approving it is refused,
+	// denying it is fine); the grant to revoke is not active (never approved,
+	// revoked, or past its end date).
+	CodeTrustRequestItemNotPending  = "trust_request_item_not_pending"
+	CodeTrustRequestItemUnavailable = "trust_request_item_unavailable"
+	CodeTrustGrantNotActive         = "trust_grant_not_active"
 	// Subprocessors (#522): the supplier is terminated or has no data access
 	// (params.value says which); it is already on the list.
 	CodeTrustSubprocessorIneligible       = "trust_subprocessor_ineligible"
@@ -265,6 +282,8 @@ var errorMessages = map[string]string{
 	CodeExportVersionAmbiguous:             "give either version or version_id, not both",
 	CodeExportVersionInvalid:               "version_id must be a positive whole number",
 	CodeExportRateLimited:                  "export limit reached, try again in {count} min",
+	CodeBrandingSVGInvalid:                 "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
+	CodeBrandingLogoFormat:                 "the logo must be a PNG or SVG file",
 	CodeDocumentNotApproved:                "only approved documents can be confirmed — a document that has changed since its approval needs a full review",
 	CodeTrustNoApprovedVersion:             "this document has no approved version to publish",
 	CodeTrustDocumentRetired:               "a retired document cannot be published",
@@ -287,6 +306,12 @@ var errorMessages = map[string]string{
 	CodeTrustVisitorProfileRequired: "enter your name and company to continue",
 	CodeTrustOverviewNotPublic:      "this document is published as gated or restricted, so it cannot be the public overview",
 	CodeTrustNDAOutdated:            "the NDA has changed since you opened it — read the current version and accept it again",
+
+	CodeTrustRequestLimit:              "you already have {count} open access requests — wait for a decision before asking for more",
+	CodeTrustRequestItemNotRequestable: "one of the items cannot be requested",
+	CodeTrustRequestItemNotPending:     "this item was already decided — reload the request",
+	CodeTrustRequestItemUnavailable:    "this item is no longer published as restricted, so it cannot be approved — deny it instead",
+	CodeTrustGrantNotActive:            "this access is not active: it was never approved, or it was revoked or has ended",
 
 	CodeTrustSubprocessorIneligible:       "this supplier cannot be published as a subprocessor ({value})",
 	CodeTrustSubprocessorAlreadyPublished: "this supplier is already published as a subprocessor",

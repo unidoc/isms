@@ -276,6 +276,51 @@ func (m *Mailer) SendTrustSignInLinkBranded(to, link string, b Branding) error {
 	return m.sendAs(to, fmt.Sprintf("%s — Your trust center sign-in link", b.name()), body, b.name())
 }
 
+// TrustRequestDecisionItem is one item of a decision email: Approved with the
+// last day of the access (EndDay, already formatted; empty means no end date), or
+// not approved.
+type TrustRequestDecisionItem struct {
+	Title    string
+	Approved bool
+	EndDay   string
+}
+
+// TrustRequestDecisionMail is the content of SendTrustRequestDecisionBranded.
+// Link is the trust center page, built by the caller from server-known values.
+type TrustRequestDecisionMail struct {
+	Items []TrustRequestDecisionItem
+	Link  string
+}
+
+// SendTrustRequestDecisionBranded tells a trust center visitor what was decided
+// on the items they requested access to, in one mail per decision. It names no
+// manager. Titles come from the visitor's own request and are escaped like every
+// other inserted value; the subject carries only the organization's brand.
+func (m *Mailer) SendTrustRequestDecisionBranded(to string, d TrustRequestDecisionMail, b Branding) error {
+	var list strings.Builder
+	for _, it := range d.Items {
+		result := "not approved"
+		if it.Approved {
+			result = "approved with no end date"
+			if it.EndDay != "" {
+				result = "approved until " + it.EndDay
+			}
+		}
+		fmt.Fprintf(&list, "<li><strong>%s</strong>: %s</li>\n", esc(it.Title), esc(result))
+	}
+	body := fmt.Sprintf(`<div style="font-family: sans-serif; max-width: 500px; margin: 0 auto;">
+<h2>Your access request to the %s trust center</h2>
+<p>A decision has been made on the items you asked for:</p>
+<ul>
+%s</ul>
+<p><a href="%s" style="display: inline-block; padding: 12px 24px; background: %s; color: white; text-decoration: none; border-radius: 6px;">Open the trust center</a></p>
+<p>Or copy this link: %s</p>
+<p style="color: #666; font-size: 12px;">You are receiving this because this email address asked for access to restricted items.</p>
+</div>`, esc(b.name()), list.String(), esc(d.Link), esc(b.color()), esc(d.Link))
+
+	return m.sendAs(to, fmt.Sprintf("%s — Your access request", b.name()), body, b.name())
+}
+
 // SendEmailChangeVerification sends a confirmation link to the *new* address a
 // user wants to switch to. Clicking it swaps the account's email over.
 func (m *Mailer) SendEmailChangeVerification(to, name, baseURL, token string) error {

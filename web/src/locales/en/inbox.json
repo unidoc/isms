@@ -9,7 +9,8 @@
     "incidents": "Incidents",
     "changes": "Changes",
     "corrective_actions": "CAs",
-    "suggestions": "Suggestions"
+    "suggestions": "Suggestions",
+    "trust_requests": "Trust requests"
   },
   "comments": {
     "empty": "No open comments need your attention",
@@ -153,5 +154,10 @@
     "apply_stale_title": "Apply anyway",
     "apply_stale_body": "Entity has changed since this suggestion was created. Apply anyway?"
   },
-  "needs_action": "Action needed"
+  "needs_action": "Action needed",
+  "trust_requests": {
+    "empty": "No open trust center access requests.",
+    "asking": "Asking for: {items}",
+    "review": "Review"
+  }
 }

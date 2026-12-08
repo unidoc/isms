@@ -398,30 +398,7 @@
             </i18n-t>
             </div>
           </div>
-          <div>
-            <label class="block text-xs text-slate-500 mb-1">{{ t('admin.branding.logo') }}</label>
-            <div class="flex items-center gap-3 mb-2">
-              <label class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs text-slate-300 cursor-pointer transition-colors">
-                {{ t('admin.branding.upload') }}
-                <input type="file" accept=".png,.svg" class="hidden" @change="uploadBrandingFile($event, 'logo')" />
-              </label>
-              <span v-if="uploadMsg.logo" class="text-[10px]" :class="uploadErr.logo ? 'text-red-400' : 'text-emerald-400'">{{ uploadMsg.logo }}</span>
-            </div>
-            <div class="text-[10px] text-slate-600">{{ t('admin.branding.logo_hint') }}</div>
-            <div v-if="logoPreviewUrl" class="mt-3 p-4 bg-slate-800/50 border border-slate-700 rounded-lg">
-              <div class="text-[10px] text-slate-600 mb-2">{{ t('admin.branding.preview') }}</div>
-              <div class="flex items-center gap-6">
-                <div>
-                  <div class="text-[9px] text-slate-600 mb-1">{{ t('admin.branding.preview_sidebar') }}</div>
-                  <div class="bg-slate-900 rounded-lg p-2 inline-block"><img :src="logoPreviewUrl" alt="" class="h-9 w-auto max-w-[8rem] object-contain" @error="logoPreviewUrl = ''" /></div>
-                </div>
-                <div>
-                  <div class="text-[9px] text-slate-600 mb-1">{{ t('admin.branding.preview_login') }}</div>
-                  <div class="bg-slate-900 rounded-lg p-2 inline-block"><img :src="logoPreviewUrl" alt="" class="h-14 w-auto max-w-[12rem] object-contain" @error="logoPreviewUrl = ''" /></div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <BrandingLogoFiles @changed="loadBranding" />
           <div>
             <label class="block text-xs text-slate-500 mb-1">{{ t('admin.branding.favicon') }}</label>
             <div class="flex items-center gap-3 mb-2">
@@ -815,6 +792,8 @@ import { useCurrentOrg } from '../composables/useCurrentOrg.js'
 import { useLocale } from '../composables/useLocale'
 import { formatDate } from '../composables/useFormat.js'
 import InviteLinkBox from '../components/InviteLinkBox.vue'
+import BrandingLogoFiles from '../components/BrandingLogoFiles.vue'
+import { HIDDEN_SETTING_KEYS } from '../composables/settingKeys.js'
 import { inviteButtonTypes } from '../utils/invite.js'
 import { enumLabel } from '../composables/useEnumLabel.js'
 import { renderApiError } from '../composables/useApiError.js'
@@ -977,32 +956,31 @@ const brandingError = ref(false)
 const { loadBranding } = useSession()
 const uploadMsg = ref({})
 const uploadErr = ref({})
-const logoPreviewUrl = ref('')
 const faviconPreviewUrl = ref('')
 
 async function uploadBrandingFile(event, type) {
-  const file = event.target.files?.[0]
+  const input = event.target
+  const file = input.files?.[0]
   if (!file) return
   uploadMsg.value = { ...uploadMsg.value, [type]: '' }
   uploadErr.value = { ...uploadErr.value, [type]: false }
-  if (file.size > 2 * 1024 * 1024) {
-    uploadMsg.value = { ...uploadMsg.value, [type]: t('admin.branding.error_too_large') }
-    uploadErr.value = { ...uploadErr.value, [type]: true }
-    return
-  }
   try {
+    if (file.size > 2 * 1024 * 1024) {
+      uploadMsg.value = { ...uploadMsg.value, [type]: t('admin.branding.error_too_large') }
+      uploadErr.value = { ...uploadErr.value, [type]: true }
+      return
+    }
     await api.uploadBranding(file, type)
-    uploadMsg.value = { ...uploadMsg.value, [type]: type === 'favicon' ? t('admin.branding.favicon_uploaded') : t('admin.branding.logo_uploaded') }
+    uploadMsg.value = { ...uploadMsg.value, [type]: t('admin.branding.favicon_uploaded') }
     uploadErr.value = { ...uploadErr.value, [type]: false }
-    const stamp = Date.now()
-    if (type === 'logo') logoPreviewUrl.value = '/branding/logo?t=' + stamp
-    if (type === 'favicon') faviconPreviewUrl.value = '/branding/favicon.ico?t=' + stamp
+    faviconPreviewUrl.value = '/branding/favicon.ico?t=' + Date.now()
     await loadBranding()
   } catch (e) {
     uploadMsg.value = { ...uploadMsg.value, [type]: renderApiError(e) || t('admin.branding.error_upload') }
     uploadErr.value = { ...uploadErr.value, [type]: true }
+  } finally {
+    input.value = '' // picking the same file again must fire a change
   }
-  event.target.value = ''
 }
 
 const showPoweredByToggle = computed({
@@ -1303,10 +1281,6 @@ const BRANDING_SETTING_KEYS = new Set([
   'branding_name', 'branding_color', 'branding_footer',
   'show_powered_by', 'terms_url', 'privacy_url',
 ])
-
-// Edited by dedicated UI (the Risk Categories editor in the Risk group) — hide
-// from the generic list so it does not render as a raw JSON text field.
-const HIDDEN_SETTING_KEYS = new Set(['risk_categories', 'risk_custom_fields'])
 
 // A closed set of categories the server groups settings by, each with its own
 // message key. An unknown category falls back to its own name rather than
@@ -1688,7 +1662,6 @@ function loadBrandingFromSettings() {
     }
   }
   // Check if assets already exist
-  logoPreviewUrl.value = '/branding/logo?t=' + Date.now()
   faviconPreviewUrl.value = '/branding/favicon.ico?t=' + Date.now()
 }
 

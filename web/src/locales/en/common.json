@@ -505,6 +505,11 @@
     "trust_visitor_profile_required": "enter your name and company to continue",
     "trust_overview_not_public": "this document is published as gated or restricted, so it cannot be the public overview",
     "trust_nda_outdated": "the NDA has changed since you opened it — read the current version and accept it again",
+    "trust_request_limit": "you already have {count} open access requests — wait for a decision before asking for more",
+    "trust_request_item_not_requestable": "one of the items cannot be requested",
+    "trust_request_item_not_pending": "this item was already decided — reload the request",
+    "trust_request_item_unavailable": "this item is no longer published as restricted, so it cannot be approved — deny it instead",
+    "trust_grant_not_active": "this access is not active: it was never approved, or it was revoked or has ended",
     "ai_disabled": "AI features are disabled for this organization",
     "unsupported_locale": "unsupported locale",
     "internal_error": "internal server error (request id {ref})",
@@ -521,7 +526,9 @@
     "export_failed": "export failed",
     "export_version_ambiguous": "give either version or version_id, not both",
     "export_version_invalid": "version_id must be a positive whole number",
-    "export_rate_limited": "export limit reached, try again in {count} min"
+    "export_rate_limited": "export limit reached, try again in {count} min",
+    "branding_svg_invalid": "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
+    "branding_logo_format": "the logo must be a PNG or SVG file"
   },
   "region": {
     "global": "Global",

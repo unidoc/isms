@@ -45,6 +45,8 @@
                 <button type="button" data-trust="revoke" :disabled="v.active_sessions === 0 || busyId === v.id"
                   :title="$t('trust_manager.visitors.revoke_title')" @click="revoke(v)"
                   class="text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed">{{ $t('trust_manager.visitors.revoke') }}</button>
+                <button type="button" data-trust="access-grants" :title="$t('trust_manager.visitors.access_title')" @click="showAccess(v)"
+                  class="text-slate-300 hover:text-white">{{ $t('trust_manager.visitors.access') }}</button>
                 <button type="button" data-trust="history" :title="$t('trust_manager.visitors.history_title')" @click="showHistory(v)"
                   class="text-slate-300 hover:text-white">{{ $t('trust_manager.visitors.history') }}</button>
                 <button v-if="!v.blocked" type="button" data-trust="block" :disabled="busyId === v.id"
@@ -146,6 +148,9 @@ const setBlocked = (v, blocked) => act(v, async () => {
 
 // Opens the Access log tab filtered to this visitor.
 const showHistory = (v) => router?.replace({ query: { ...route?.query, tab: 'access', visitor_id: String(v.id) } })
+
+// Opens the Requests tab filtered to this visitor, where their grants are revoked.
+const showAccess = (v) => router?.replace({ query: { ...route?.query, tab: 'requests', visitor_id: String(v.id) } })
 
 // Erasing deletes the person's data; their log entries stay, without the ip. A
 // blocked visitor can be erased too (the block goes with them), so that is said.

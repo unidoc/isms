@@ -292,7 +292,7 @@ func toolDefinitions() []mcpTool {
 	tools = append(tools,
 		mcpTool{
 			Name:        "get_pending_actions",
-			Description: "Get actions this agent should take next. Returns reviews awaiting resubmit (you are author, status is changes_requested), reviews awaiting your re-review (you are reviewer, assignment is pending), and agent-actionable notifications. Actor-scoped to the authenticated API token user.",
+			Description: "Get actions this agent should take next. Returns reviews awaiting resubmit (you are author, status is changes_requested), reviews awaiting your re-review (you are reviewer, assignment is pending), agent-actionable notifications, and, for a manager or admin token, the open trust center access requests (`trust_requests`: id, created_at, visitor_email, visitor_company, reason, item titles; never the visitor's message). Read-only. Actor-scoped to the authenticated API token user.",
 			InputSchema: jsonSchema(map[string]prop{}, nil),
 		},
 	)

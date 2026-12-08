@@ -40,7 +40,7 @@ def test_access_log_tab_shows_the_empty_state_and_the_filters(admin_page):
     expect(admin_page.locator('[data-trust="access-utc-hint"]')).to_contain_text("UTC")
     # The Visitors tab and the Settings tab are still there, in order.
     tabs = admin_page.locator("[data-trust-tab]").evaluate_all("els => els.map(e => e.getAttribute('data-trust-tab'))")
-    assert tabs == ["content", "visitors", "access", "settings"]
+    assert tabs == ["content", "visitors", "requests", "access", "settings"]
 
 
 def test_the_access_tab_opens_from_the_url(admin_page):

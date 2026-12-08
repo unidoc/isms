@@ -55,6 +55,9 @@
         <div v-show="tab === 'visitors'" role="tabpanel">
           <TrustVisitorsSection />
         </div>
+        <div v-show="tab === 'requests'" role="tabpanel">
+          <TrustRequestsSection :active="tab === 'requests'" />
+        </div>
         <div v-show="tab === 'access'" role="tabpanel">
           <TrustAccessLogSection :active="tab === 'access'" />
         </div>
@@ -81,6 +84,7 @@ import TrustSubprocessorsSection from '../components/trust/TrustSubprocessorsSec
 import TrustSettingsForm from '../components/trust/TrustSettingsForm.vue'
 import TrustAccessLogSection from '../components/trust/TrustAccessLogSection.vue'
 import TrustVisitorsSection from '../components/trust/TrustVisitorsSection.vue'
+import TrustRequestsSection from '../components/trust/TrustRequestsSection.vue'
 import { formatDate } from '../composables/useFormat.js'
 
 // The trust center manager screen: a thin shell (header, tabs) around section
@@ -91,7 +95,7 @@ const router = useRouter()
 const { orgSlug, subdomainMode } = useCurrentOrg()
 
 const { t } = useI18n()
-const tabs = ['content', 'visitors', 'access', 'settings']
+const tabs = ['content', 'visitors', 'requests', 'access', 'settings']
 const tabLabel = (tb) => t('trust_manager.tabs.' + tb)
 const tabFromQuery = (v) => (tabs.includes(v) ? v : 'content')
 const tab = ref(tabFromQuery(route?.query?.tab))

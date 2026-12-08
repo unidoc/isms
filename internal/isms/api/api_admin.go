@@ -1,13 +1,14 @@
 package api
 
 import (
-	"bytes"
-	"encoding/xml"
+	"context"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -501,6 +502,9 @@ func (s *Server) handleBrandingUpload(c echo.Context) error {
 	if !allowedExts[ext] {
 		return echo.NewHTTPError(http.StatusBadRequest, "only PNG, SVG, and ICO files are allowed")
 	}
+	if assetType == "logo" && ext == ".ico" {
+		return apiError(http.StatusBadRequest, CodeBrandingLogoFormat)
+	}
 
 	src, err := file.Open()
 	if err != nil {
@@ -513,7 +517,12 @@ func (s *Server) handleBrandingUpload(c echo.Context) error {
 	}
 
 	if ext == ".svg" {
-		content = sanitizeSVG(content)
+		content, err = sanitizeSVG(content)
+		if err != nil {
+			// The reason is for the log only; the client gets a fixed message.
+			log.Printf("branding upload: org %d: SVG %s rejected: %v", orgID, assetType, err)
+			return apiError(http.StatusBadRequest, CodeBrandingSVGInvalid)
+		}
 	}
 	if ext == ".png" {
 		if len(content) < 8 || string(content[:4]) != "\x89PNG" {
@@ -524,15 +533,25 @@ func (s *Server) handleBrandingUpload(c echo.Context) error {
 	targetName := assetType + ext
 	filePath := "branding/" + targetName
 
-	// Remove other variants of this asset type (e.g. switching PNG↔SVG)
-	for _, oldExt := range []string{".png", ".svg", ".ico"} {
-		if oldExt != ext {
-			_ = s.blobs.Delete(ctx, org.UUID, "branding/"+assetType+oldExt)
-		}
-	}
-
 	if err := s.blobs.Put(ctx, org.UUID, filePath, content); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "storing branding file: "+err.Error())
+	}
+
+	// Only after the new file is stored: a failed Put leaves the old files and
+	// the setting as they were.
+	if assetType == "logo" {
+		// PNG and SVG are kept side by side (the exports print the PNG); the
+		// latest upload is the one the web shows.
+		if err := s.db.SetOrgSetting(ctx, orgID, brandingLogoActiveSetting, strings.TrimPrefix(ext, ".")); err != nil {
+			return echo.NewHTTPError(http.StatusInternalServerError, "storing branding setting: "+err.Error())
+		}
+	} else {
+		// The favicon keeps one file: remove the other variants.
+		for _, oldExt := range []string{".png", ".svg", ".ico"} {
+			if oldExt != ext {
+				_ = s.blobs.Delete(ctx, org.UUID, "branding/"+assetType+oldExt)
+			}
+		}
 	}
 
 	actor := getUserEmail(c)
@@ -545,6 +564,55 @@ func (s *Server) handleBrandingUpload(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{
 		"status": "uploaded",
 		"file":   filePath,
+	})
+}
+
+// brandingLogoActiveSetting names the logo variant (svg or png) the web shows
+// when both are stored.
+const brandingLogoActiveSetting = "branding_logo_active"
+
+// brandingFileNames are the files an admin can list and delete.
+var brandingFileNames = []string{"logo.png", "logo.svg", "favicon.ico", "favicon.png", "favicon.svg"}
+
+// activeLogoVariant returns the logo variant /branding/logo serves without a
+// variant parameter: the stored setting when it is svg or png and that file
+// exists (any other value counts as unset), else the first of svg, png that
+// exists, else "".
+func (s *Server) activeLogoVariant(ctx context.Context, orgID int, orgUUID string) string {
+	if v, err := s.db.GetOrgSetting(ctx, orgID, brandingLogoActiveSetting); err == nil && (v == "svg" || v == "png") {
+		if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/logo."+v); ok {
+			return v
+		}
+	}
+	for _, v := range []string{"svg", "png"} {
+		if ok, _ := s.blobs.Exists(ctx, orgUUID, "branding/logo."+v); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// handleBrandingFiles lists the branding files that are stored and the logo
+// variant the web shows.
+func (s *Server) handleBrandingFiles(c echo.Context) error {
+	if err := requireRole(c, "admin"); err != nil {
+		return err
+	}
+	orgID := getOrgID(c)
+	ctx := c.Request().Context()
+	org, err := s.db.GetOrganization(ctx, orgID)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, "organization not found")
+	}
+	files := []string{}
+	for _, name := range brandingFileNames {
+		if ok, _ := s.blobs.Exists(ctx, org.UUID, "branding/"+name); ok {
+			files = append(files, name)
+		}
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"files":  files,
+		"active": s.activeLogoVariant(ctx, orgID, org.UUID),
 	})
 }
 
@@ -562,17 +630,21 @@ func (s *Server) handleBrandingDelete(c echo.Context) error {
 	}
 
 	name := c.Param("name")
-	allowedNames := map[string]bool{
-		"logo.png": true, "logo.svg": true,
-		"favicon.ico": true, "favicon.png": true, "favicon.svg": true,
-	}
-	if !allowedNames[name] {
+	if !slices.Contains(brandingFileNames, name) {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid branding file name")
 	}
 
 	filePath := "branding/" + name
 	if err := s.blobs.Delete(ctx, org.UUID, filePath); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "deleting branding file: "+err.Error())
+	}
+	if variant, ok := strings.CutPrefix(name, "logo."); ok {
+		// Removing the file the web shows hands the logo to the other variant.
+		if cur, _ := s.db.GetOrgSetting(ctx, orgID, brandingLogoActiveSetting); cur == variant {
+			if err := s.db.DeleteOrgSetting(ctx, orgID, brandingLogoActiveSetting); err != nil {
+				return echo.NewHTTPError(http.StatusInternalServerError, "clearing branding setting: "+err.Error())
+			}
+		}
 	}
 
 	actor := getUserEmail(c)
@@ -583,124 +655,4 @@ func (s *Server) handleBrandingDelete(c echo.Context) error {
 	})
 
 	return c.JSON(http.StatusOK, map[string]string{"status": "deleted"})
-}
-
-// sanitizeSVG strips dangerous content from SVG files using XML parsing.
-// It removes dangerous elements (script, foreignObject, etc.) and attributes
-// (event handlers, javascript: URIs) by walking the parsed XML tree.
-func sanitizeSVG(content []byte) []byte {
-	decoder := xml.NewDecoder(bytes.NewReader(content))
-	// Preserve original encoding and don't enforce strict namespace rules,
-	// since SVGs in the wild are often loose with namespaces.
-	decoder.Strict = false
-	decoder.AutoClose = xml.HTMLAutoClose
-	decoder.Entity = xml.HTMLEntity
-
-	var buf bytes.Buffer
-	encoder := xml.NewEncoder(&buf)
-
-	// Dangerous element names (lowercase for comparison).
-	dangerousElements := map[string]bool{
-		"script":        true,
-		"style":         true,
-		"foreignobject": true,
-		"iframe":        true,
-		"object":        true,
-		"embed":         true,
-		"applet":        true,
-	}
-
-	// Track depth inside dangerous elements so we skip their entire subtree.
-	dangerousDepth := 0
-
-	for {
-		tok, err := decoder.Token()
-		if err != nil {
-			break // EOF or parse error — emit what we have
-		}
-
-		switch t := tok.(type) {
-		case xml.StartElement:
-			localLower := strings.ToLower(t.Name.Local)
-			if dangerousElements[localLower] {
-				dangerousDepth++
-				continue
-			}
-			if dangerousDepth > 0 {
-				continue
-			}
-
-			// Filter attributes
-			clean := make([]xml.Attr, 0, len(t.Attr))
-			for _, attr := range t.Attr {
-				attrLocal := strings.ToLower(attr.Name.Local)
-
-				// Remove event handler attributes (on*)
-				if strings.HasPrefix(attrLocal, "on") {
-					continue
-				}
-
-				// Check for dangerous URI values in href-like attributes.
-				// xlink:href is parsed by encoding/xml as Space="http://www.w3.org/1999/xlink" Local="href".
-				valTrimmed := strings.TrimSpace(strings.ToLower(attr.Value))
-				isHref := attrLocal == "href"
-				if isHref {
-					if strings.HasPrefix(valTrimmed, "javascript:") ||
-						strings.HasPrefix(valTrimmed, "vbscript:") ||
-						strings.HasPrefix(valTrimmed, "data:") {
-						continue
-					}
-				}
-
-				// Also check src, action, formaction, data attributes for dangerous URIs
-				if attrLocal == "src" || attrLocal == "action" || attrLocal == "formaction" || attrLocal == "data" {
-					if strings.HasPrefix(valTrimmed, "javascript:") ||
-						strings.HasPrefix(valTrimmed, "vbscript:") ||
-						strings.HasPrefix(valTrimmed, "data:text/html") {
-						continue
-					}
-				}
-
-				// Check for style attribute with dangerous content
-				if attrLocal == "style" {
-					if strings.Contains(valTrimmed, "expression(") ||
-						strings.Contains(valTrimmed, "javascript:") ||
-						strings.Contains(valTrimmed, "vbscript:") {
-						continue
-					}
-				}
-
-				clean = append(clean, attr)
-			}
-			t.Attr = clean
-			encoder.EncodeToken(t)
-
-		case xml.EndElement:
-			localLower := strings.ToLower(t.Name.Local)
-			if dangerousElements[localLower] {
-				if dangerousDepth > 0 {
-					dangerousDepth--
-				}
-				continue
-			}
-			if dangerousDepth > 0 {
-				continue
-			}
-			encoder.EncodeToken(t)
-
-		case xml.CharData, xml.Comment, xml.ProcInst, xml.Directive:
-			if dangerousDepth > 0 {
-				continue
-			}
-			encoder.EncodeToken(tok)
-		}
-	}
-
-	encoder.Flush()
-	if buf.Len() == 0 {
-		// If parsing failed completely, return empty SVG rather than
-		// passing through potentially dangerous raw content.
-		return []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
-	}
-	return buf.Bytes()
 }

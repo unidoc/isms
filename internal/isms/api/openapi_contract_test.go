@@ -380,6 +380,21 @@ var contractTable = []contractEntry{
 		shapes: []contractShape{shape(tReq(trustVisitorSession{}), "api_trust_visitor.go trustVisitorResponse: c.JSON(200, trustVisitorSession{...})")},
 	},
 	{
+		component: "TrustAccessRequest",
+		//   trust_requests.go trustPublicRequests: c.JSON(200, out) out is []trustRequestJSON; trustRequestCreate: c.JSON(201, {"request": trustRequestJSON})
+		shapes: []contractShape{shape(tReq(trustRequestJSON{}), "trust_requests.go trustPublicRequests: element of out, trustRequestJSON")},
+	},
+	{
+		component: "TrustAccessRequestManager",
+		//   trust_requests_manager.go handleListTrustRequests: element of page.Requests; handleDecideTrustRequest: c.JSON(200, trustMgrRequestView(got))
+		shapes: []contractShape{shape(tReq(trustMgrRequestJSON{}), "trust_requests_manager.go handleDecideTrustRequest: c.JSON(200, trustMgrRequestView(got)), trustMgrRequestJSON")},
+	},
+	{
+		component: "TrustAccessRequestItemManager",
+		//   trust_requests_manager.go handleRevokeTrustGrant: c.JSON(200, trustMgrItemView(it)); also the element of items of the request
+		shapes: []contractShape{shape(tReq(trustMgrRequestItemJSON{}), "trust_requests_manager.go handleRevokeTrustGrant: c.JSON(200, trustMgrItemView(it)), trustMgrRequestItemJSON")},
+	},
+	{
 		component: "TrustCenterItem",
 		//   api_trust_public.go:186 handleTrustPublic: c.JSON(200, out) out is []trustPublicItem (never nil)
 		shapes: []contractShape{
@@ -617,6 +632,12 @@ var neverNullByComponent = map[string]map[string]string{
 	"TrustCenterSettings": {
 		"default_blocked_email_domains": "trustSettingsResponse always sets it from db.TrustBuiltinBlockedEmailDomains(), a non-empty list",
 		"nda_skip_domains":              "trustSettingsResponse always sets it to a non-nil copy of the stored list (the column is NOT NULL DEFAULT '{}')",
+	},
+	"TrustAccessRequestManager": {
+		"items": "trustMgrRequestView starts Items as an empty slice (make([]trustMgrRequestItemJSON, 0, ...))",
+	},
+	"TrustAccessRequest": {
+		"items": "trustRequestView starts Items as an empty slice (make([]trustRequestItemJSON, 0, ...))",
 	},
 	"TrustAccessLogPage": {
 		"entries": "handleListTrustAccessLog starts page.Entries as an empty slice (trustAccessPageJSON{Entries: []trustAccessEntryJSON{}})",

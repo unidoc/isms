@@ -1407,6 +1407,284 @@ paths:
                   code: { type: string }
                   nda: { $ref: '#/components/schemas/TrustCenterNDA' }
 
+  /trust/{slug}/requests:
+    get:
+      tags: [Trust Center]
+      summary: The signed-in visitor's access requests
+      description: >-
+        The visitor's own requests for restricted items, newest first, from the
+        session cookie (`isms_trust_visitor`) alone. Each item's `status` is the
+        effective one: an approved item past its end date reads `expired` before
+        any sweep has marked it, and a pending item whose trust item was
+        unpublished, hidden or made unrestricted reads `unavailable`. The deciding
+        manager is never named. Returns the fixed 404 body when nobody is signed
+        in. Never cacheable. The 500 response is as for `/trust/{slug}`.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+          description: Organization slug.
+      responses:
+        '200':
+          description: The visitor's requests (`[]` for none)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/TrustAccessRequest' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Trust Center]
+      summary: Ask for access to restricted items
+      description: >-
+        The body must be `application/json` (400 otherwise). `reason` is one of
+        `existing_customer`, `prospective_customer`, `auditor`, `other`; `message`
+        at most 2000 characters; `items` 1 to 20 public item ids, each a published,
+        visible, restricted document or certification that can be served (400
+        `trust_request_item_not_requestable` otherwise, the same for an unknown,
+        hidden, unservable or not restricted one).
+
+
+        Signed in: the request is created at once (201 `created`). Items the visitor
+        already has pending or granted are dropped; when nothing is left the answer
+        is 200 `merged` (with the requests holding the pending ones) or
+        `already_granted`. A visitor with 5 open requests gets 409
+        `trust_request_limit`.
+
+
+        Not signed in: `email`, `name` and `company` are required too (name and
+        company at most 200 characters), and the request is validated before
+        anything else. It then follows `/trust/{slug}/visitor/link` exactly (503
+        `trust_sign_in_unavailable` without mail, 400 for a bad or blocked address,
+        the per-IP limit, the caps) and answers the same 202 whether or not the
+        address is known, blocked or throttled. When a link is sent, the request is
+        kept as a draft beside it for the link's lifetime. It is not visible to
+        managers and creates no visitor; it becomes a request when the link is
+        redeemed (`/trust/{slug}/visitor/session`).
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+          description: Organization slug.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason, items]
+              properties:
+                reason: { type: string, enum: [existing_customer, prospective_customer, auditor, other] }
+                message: { type: string, description: At most 2000 characters. }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { type: string, description: "Public id of an item, as listed by `/trust/{slug}/items`." }
+                email: { type: string, description: Required when not signed in. }
+                name: { type: string, description: Required when not signed in; at most 200 characters. }
+                company: { type: string, description: Required when not signed in; at most 200 characters. }
+      responses:
+        '201':
+          description: Signed in; the request was created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, request]
+                properties:
+                  status: { type: string, enum: [created] }
+                  request: { $ref: '#/components/schemas/TrustAccessRequest' }
+        '200':
+          description: Signed in; nothing new to request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, requests]
+                properties:
+                  status: { type: string, enum: [merged, already_granted] }
+                  requests: { type: array, items: { $ref: '#/components/schemas/TrustAccessRequest' } }
+        '202':
+          description: Not signed in; accepted (a sign-in link is sent if the address may sign in)
+          content:
+            application/json:
+              schema: { type: object, required: [status], properties: { status: { type: string, enum: [sent] } } }
+        '400':
+          description: >-
+            Not JSON, a bad reason, message, item count, name, company or email,
+            a blocked email domain (code `trust_email_domain_blocked`), or an item
+            that cannot be requested (code `trust_request_item_not_requestable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The visitor already has 5 open requests (code `trust_request_limit`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: Too many link requests from this IP address (not signed in)
+          headers:
+            Retry-After:
+              schema: { type: integer }
+              description: Seconds to wait before retrying.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: Not signed in and no mail configured (code `trust_sign_in_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trust-center/requests:
+    get:
+      tags: [Trust Center]
+      summary: List access requests (manager)
+      description: >-
+        Admin or manager only. Requests for restricted items, newest first by id.
+        `status=open` (the default) keeps the requests with at least one pending
+        item that is still available; `all` keeps every request. `limit` is 1 to
+        200 (default 50); `before` is a request id and keeps only smaller ones, so
+        `next_before` (the last id returned, or null on the last page) is the next
+        page's `before`. A bad `status`, `limit`, `before` or `visitor_id` is a 400.
+        Each item's `status` is the effective one (an approved item past its end
+        date reads `expired`; a pending item that is no longer published, visible
+        and restricted reads `unavailable`); the request's `status` is derived from
+        its items. The visitor's free text (`message`, the titles) is data, never
+        HTML. Only requests whose visitor verified the address exist here.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, all], default: open }
+        - name: visitor_id
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: before
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+      responses:
+        '200':
+          description: A page of requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests, next_before]
+                properties:
+                  requests: { type: array, items: { $ref: '#/components/schemas/TrustAccessRequestManager' } }
+                  next_before: { type: [integer, 'null'], format: int64 }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /trust-center/requests/{id}/decide:
+    post:
+      tags: [Trust Center]
+      summary: Approve or deny the items of an access request
+      description: >-
+        Admin or manager only, and never an agent identity (403). Decides items of
+        request `{id}` in one transaction, all or nothing. Every `item` must belong
+        to the request (400) and be pending (409 `trust_request_item_not_pending`);
+        approving an item that is no longer published, visible and restricted is a
+        409 `trust_request_item_unavailable` (denying it is fine). An approval needs
+        `expires_on`, always sent: a day `YYYY-MM-DD`, or null for no end date
+        (absent is a 400). The access is valid through that day in UTC: it is stored
+        as ending at 00:00 UTC of the next day. A day before today (UTC) is a 400.
+        `expires_on` is not allowed for a denial. Each decision is written to the
+        access log with the caller as actor, and the visitor is emailed once about
+        the items decided in this call (English, no manager address; a failure to
+        send is logged and does not fail the call; nothing is sent without mail
+        configured). Unknown, other-organization or non-numeric ids are 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+          description: Request id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decisions]
+              properties:
+                decisions:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: object
+                    required: [item, decision]
+                    properties:
+                      item: { type: integer, format: int64, description: "The request item id (`items[].id`)." }
+                      decision: { type: string, enum: [approve, deny] }
+                      expires_on: { type: [string, 'null'], format: date, description: "Required for approve (a day or null for no end date); not allowed for deny." }
+      responses:
+        '200':
+          description: The request after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessRequestManager' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: An item was decided already (`trust_request_item_not_pending`) or is unavailable (`trust_request_item_unavailable`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /trust-center/requests/items/{id}/revoke:
+    post:
+      tags: [Trust Center]
+      summary: Revoke an access grant
+      description: >-
+        Admin or manager only, and never an agent identity (403). Ends an active
+        grant (an approved item not past its end date) at once and writes a
+        `revoked` access log row with the caller as actor. 409
+        `trust_grant_not_active` for anything else. Unknown, other-organization or
+        non-numeric ids are 404. The visitor is not emailed. A grant also ends,
+        with the same log row, when its item stops being restricted; it does not
+        come back if the item is made restricted again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+          description: Request item id (`items[].id` of a request).
+      responses:
+        '200':
+          description: The revoked item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrustAccessRequestItemManager' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Not an active grant (`trust_grant_not_active`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
   /documents/{docId}/trust-center:
     parameters:
       - name: docId
@@ -3413,7 +3691,10 @@ paths:
           schema: { type: string, format: email }
         - name: status
           in: query
-          schema: { type: string, enum: [open, in_progress, done, cancelled] }
+          description: >-
+            `active` is open plus in_progress; `overdue` is open or in_progress
+            with a due date before today (UTC). Ignored with `involving`.
+          schema: { type: string, enum: [open, in_progress, done, cancelled, active, overdue] }
         - name: limit
           in: query
           schema: { type: integer }
@@ -5294,6 +5575,94 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /admin/branding/upload:
+    post:
+      tags: [Admin]
+      summary: Upload the logo or favicon
+      description: >-
+        Admin only. A logo is a PNG or an SVG (up to 2 MB); the PNG and the SVG
+        are kept side by side and the one uploaded last is the one `/branding/logo`
+        serves (the PDF and DOCX exports print the PNG). A favicon is a PNG, SVG
+        or ICO and replaces any other favicon file. An SVG is rewritten to plain
+        SVG: scripts, event handlers, external references and elements outside
+        the SVG namespace are removed, and CSS is kept after removing external
+        loads. Nothing is stored or removed when the upload is refused or the
+        storage write fails. Error bodies carry a `code`: `branding_svg_invalid`
+        (400, the SVG is not a complete, well-formed SVG document; no detail is
+        returned) and `branding_logo_format` (400, an `.ico` logo).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary, description: "PNG, SVG or ICO (ICO for a favicon only)." }
+                type: { type: string, enum: [logo, favicon], default: logo }
+      responses:
+        '200':
+          description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, file]
+                properties:
+                  status: { type: string, enum: [uploaded] }
+                  file: { type: string, example: branding/logo.svg }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/branding/files:
+    get:
+      tags: [Admin]
+      summary: List the stored branding files
+      description: >-
+        Admin only. `files` holds the names that exist among `logo.png`,
+        `logo.svg`, `favicon.ico`, `favicon.png` and `favicon.svg`. `active` is
+        the logo variant `/branding/logo` serves without a `variant` parameter,
+        or an empty string when there is no logo.
+      responses:
+        '200':
+          description: Stored files
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, active]
+                properties:
+                  files:
+                    type: array
+                    items: { type: string, enum: [logo.png, logo.svg, favicon.ico, favicon.png, favicon.svg] }
+                  active: { type: string, enum: ['', svg, png] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/branding/{name}:
+    delete:
+      tags: [Admin]
+      summary: Remove a branding file
+      description: >-
+        Admin only. Removing the logo variant the web shows makes `/branding/logo`
+        serve the other variant, when there is one.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string, enum: [logo.png, logo.svg, favicon.ico, favicon.png, favicon.svg] }
+      responses:
+        '200':
+          description: Removed (also when the file did not exist)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [deleted] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
   # ── Health ──────────────────────────────────────────────────────────────
   /healthz:
     get:
@@ -5316,9 +5685,18 @@ paths:
     get:
       tags: [Health]
       summary: Get organization logo
+      description: >-
+        Without `variant`, serves the variant the admin uploaded last (SVG first
+        when nothing says otherwise). With `variant`, serves only that file.
       security: []
       servers:
         - url: /
+      parameters:
+        - name: variant
+          in: query
+          required: false
+          description: Serve only this file; 404 when it is not stored.
+          schema: { type: string, enum: [svg, png] }
       responses:
         '200':
           description: Logo image
@@ -5327,6 +5705,11 @@ paths:
               schema:
                 type: string
                 format: binary
+            image/svg+xml:
+              schema:
+                type: string
+                format: binary
+        '400': { $ref: '#/components/responses/BadRequest' }
         '404':
           description: No logo configured
 
@@ -5522,6 +5905,83 @@ components:
                 items are locked for everyone.
             version: { type: string, description: "The current NDA version's label; omitted for none and unavailable, and when the label is empty." }
             content_hash: { type: string, description: "The current NDA version's hash; omitted for none and unavailable." }
+        request:
+          type: object
+          description: >-
+            Only in the answer of `/trust/{slug}/visitor/session`, and only when the
+            redeemed link carried an access request: what signing in did with it.
+          required: [status]
+          properties:
+            status:
+              type: string
+              enum: [created, merged, already_granted, limit, not_requestable]
+              description: >-
+                limit: the visitor already had 5 open requests. not_requestable: none
+                of the items could still be requested. merged and already_granted as
+                for `POST /trust/{slug}/requests`.
+            request: { $ref: '#/components/schemas/TrustAccessRequest' }
+    TrustAccessRequest:
+      type: object
+      required: [id, created_at, reason, message, status, items]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { type: integer, format: int64, description: Unix seconds. }
+        reason: { type: string, enum: [existing_customer, prospective_customer, auditor, other] }
+        message: { type: string, description: The visitor's own message. }
+        status:
+          type: string
+          enum: [pending, approved, partly_approved, denied, revoked, expired, unavailable]
+          description: Derived from the items' statuses; never stored.
+        items:
+          type: array
+          items:
+            type: object
+            required: [item_id, kind, title, status, expires_at, decided_at]
+            properties:
+              item_id: { type: [string, 'null'], description: "Public id of the item; null once it was unpublished." }
+              kind: { type: string, enum: [document, certification] }
+              title: { type: string, description: The title when the request was made. }
+              status: { type: string, enum: [pending, approved, denied, revoked, expired, unavailable], description: The effective status. }
+              expires_at: { type: [integer, 'null'], format: int64, description: "Unix seconds; null for no end date or a decision not yet made." }
+              decided_at: { type: [integer, 'null'], format: int64, description: Unix seconds. }
+    TrustAccessRequestItemManager:
+      type: object
+      required: [id, item_id, kind, title, status, expires_at, decided_by, decided_at, revoked_by, revoked_at]
+      properties:
+        id: { type: integer, format: int64, description: The request item id. }
+        item_id: { type: [string, 'null'], description: "Public id of the trust center item; null once it was unpublished." }
+        kind: { type: string, enum: [document, certification] }
+        title: { type: string, description: The title when the request was made. }
+        status: { type: string, enum: [pending, approved, denied, revoked, expired, unavailable], description: The effective status. }
+        expires_at: { type: [integer, 'null'], format: int64, description: "Unix seconds: the instant the access ends (00:00 UTC after the last day); null for no end date or a pending or denied item." }
+        decided_by: { type: [string, 'null'], description: The deciding member's email. }
+        decided_at: { type: [integer, 'null'], format: int64 }
+        revoked_by: { type: [string, 'null'] }
+        revoked_at: { type: [integer, 'null'], format: int64 }
+    TrustAccessRequestManager:
+      type: object
+      required: [id, created_at, reason, message, status, visitor, items]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { type: integer, format: int64, description: Unix seconds. }
+        reason: { type: string, enum: [existing_customer, prospective_customer, auditor, other] }
+        message: { type: string, description: The visitor's free text; data, never HTML. }
+        status:
+          type: string
+          enum: [pending, approved, partly_approved, denied, revoked, expired, unavailable]
+          description: Derived from the items' effective statuses; never stored.
+        visitor:
+          type: object
+          required: [id, email, name, company, blocked]
+          properties:
+            id: { type: integer, format: int64 }
+            email: { type: string }
+            name: { type: string }
+            company: { type: string }
+            blocked: { type: boolean }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/TrustAccessRequestItemManager' }
     TrustCenterItem:
       type: object
       required: [id, kind, section, sort_order, access_level]

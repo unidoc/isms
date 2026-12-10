@@ -786,9 +786,6 @@ func (r *pdfRender) cellPara(c Cell, head bool, al creator.CellHorizontalAlignme
 	return p
 }
 
-// cellContent is the drawable for a cell of the given width in points: a
-// paragraph for a pipe cell or a cell holding one paragraph, else a Division of
-// its blocks at the cell's size.
 // minTextWidth is the narrowest text column, in points, that blocks are drawn
 // in; a cell narrower than its blocks need is drawn as a wrapping paragraph.
 const minTextWidth = 30.0
@@ -822,6 +819,10 @@ func widthNeeded(bs []Block) float64 {
 	return need
 }
 
+// cellContent is the drawable for a cell of the given width in points: a
+// paragraph for a pipe cell or a cell holding one paragraph, else a Division of
+// its blocks at the cell's size. A cell too narrow for its blocks is drawn as a
+// wrapping paragraph instead.
 func (r *pdfRender) cellContent(c Cell, head bool, al creator.CellHorizontalAlignment, width float64) creator.VectorDrawable {
 	one := len(c.Blocks) == 0
 	if len(c.Blocks) == 1 {

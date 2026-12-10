@@ -369,3 +369,156 @@ func TestKeyedRenderHTMLTable(t *testing.T) {
 		}
 	}
 }
+
+func writeKeyedOut(t *testing.T, name string, b []byte) {
+	t.Helper()
+	if out := os.Getenv("ISMS_TEST_EXPORT_OUT"); out != "" {
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(out, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Merged cells and block cells in a real PDF: the text is all there, a colspan
+// cell's text runs across both of its columns without reaching the third, and
+// a rowspan cell is as tall as the rows it covers.
+func TestKeyedRenderSpannedTable(t *testing.T) {
+	needKey(t)
+	const wideText = "wide cell text that is long enough to need more than the first column"
+	html := `<table><tbody>` +
+		`<tr><th>HeadA</th><th>HeadB</th><th>HeadC</th></tr>` +
+		`<tr><td><p>one1</p><p>two2</p><ul><li>bulx1</li><li>buly2</li></ul></td><td>b1x</td><td>c1x</td></tr>` +
+		`<tr><td colspan="2">` + wideText + `</td><td rowspan="2"><p>tall1</p><p>tall2</p><p>tall3</p><p>tall4</p></td></tr>` +
+		`<tr><td>left3</td><td>mid3</td></tr>` +
+		`</tbody></table>`
+	bs, err := Parse([]byte(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: bs}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeKeyedOut(t, "spanned.pdf", b)
+	p := parsePDF(t, b)
+	all := strings.Join(p.pages, "\n")
+	for _, w := range []string{"HeadA", "HeadB", "HeadC", "one1", "two2", "bulx1", "buly2", "b1x", "c1x", "tall1", "tall4", "left3", "mid3"} {
+		if strings.Count(all, w) != 1 {
+			t.Errorf("%q appears %d times, want 1", w, strings.Count(all, w))
+		}
+	}
+	for _, bad := range []string{"<table", "<td", "<th", "colspan"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("markup %q in the PDF", bad)
+		}
+	}
+	box := func(s string) model.PdfRectangle {
+		bb, ok := p.bbox(s)
+		if !ok {
+			t.Fatalf("no box for %q", s)
+		}
+		return bb
+	}
+	headB, headC := box("HeadB"), box("HeadC")
+	// The wide text is longer than column 1, so only a merged cell lets it go
+	// past where column 2 starts; it stops before column 3.
+	wide := box(wideText)
+	if wide.Urx <= headB.Llx {
+		t.Errorf("colspan text ends at %.0f, not past column 2 (starts %.0f): it was not merged", wide.Urx, headB.Llx)
+	}
+	if wide.Urx >= headC.Llx {
+		t.Errorf("colspan text ends at %.0f, reaching column 3 (starts %.0f)", wide.Urx, headC.Llx)
+	}
+	// The rowspan cell has four lines, and the row under the wide cell starts
+	// beside them: left3 sits above the last of them. Unmerged, the wide row
+	// would be four lines tall and left3 would sit below them.
+	left3, tall4, tall1 := box("left3"), box("tall4"), box("tall1")
+	if left3.Lly <= tall4.Lly {
+		t.Errorf("left3 (y %.0f) is not beside the rowspan cell's text (last line y %.0f)", left3.Lly, tall4.Lly)
+	}
+	if left3.Lly >= wide.Lly {
+		t.Errorf("left3 (y %.0f) is not below the wide cell (y %.0f)", left3.Lly, wide.Lly)
+	}
+	if tall1.Llx < headC.Llx-1 {
+		t.Errorf("the rowspan cell is not in column 3")
+	}
+}
+
+// A long table with merged and block cells across page breaks: no error, the
+// header on every page the table spans, every cell's text once.
+func TestKeyedRenderLongSpannedTable(t *testing.T) {
+	needKey(t)
+	var sb strings.Builder
+	sb.WriteString(`<table><tbody><tr><th>Item</th><th>Detail</th><th>Notes</th></tr>`)
+	var want []string
+	add := func(s ...string) { want = append(want, s...) }
+	for i := 1; i <= 80; i++ {
+		a, bcell, c := fmt.Sprintf("R%03da", i), fmt.Sprintf("R%03db", i), fmt.Sprintf("R%03dc", i)
+		switch {
+		case i == 29 || i == 39 || i == 49: // rowspan 3 in the first column; the first break falls after row 30
+			fmt.Fprintf(&sb, `<tr><td rowspan="3">SPAN%d</td><td>%s</td><td>%s</td></tr>`, i, bcell, c)
+			add(fmt.Sprintf("SPAN%d", i), bcell, c)
+		case i == 30 || i == 31 || i == 40 || i == 41 || i == 50 || i == 51:
+			fmt.Fprintf(&sb, `<tr><td>%s</td><td>%s</td></tr>`, bcell, c)
+			add(bcell, c)
+		case i == 28 || i == 45 || i == 53: // block cell
+			fmt.Fprintf(&sb, `<tr><td>%s</td><td><p>BLK%dp1</p><p>BLK%dp2</p><ul><li>BLK%dl1</li><li>BLK%dl2</li></ul></td><td>%s</td></tr>`, a, i, i, i, i, c)
+			add(a, fmt.Sprintf("BLK%dp1", i), fmt.Sprintf("BLK%dp2", i), fmt.Sprintf("BLK%dl1", i), fmt.Sprintf("BLK%dl2", i), c)
+		case i == 60: // a tall multi-paragraph cell
+			fmt.Fprintf(&sb, `<tr><td>%s</td><td>`, a)
+			for k := 1; k <= 12; k++ {
+				fmt.Fprintf(&sb, `<p>LONG%02d some words to make the paragraph wrap inside its cell</p>`, k)
+				add(fmt.Sprintf("LONG%02d", k))
+			}
+			fmt.Fprintf(&sb, `</td><td>%s</td></tr>`, c)
+			add(a, c)
+		default:
+			fmt.Fprintf(&sb, `<tr><td>%s</td><td>%s</td><td>%s</td></tr>`, a, bcell, c)
+			add(a, bcell, c)
+		}
+	}
+	sb.WriteString(`</tbody></table>`)
+	bs, err := Parse([]byte(sb.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: bs}
+	r, err := buildPDF(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.c.Errors) > 0 {
+		t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
+	}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeKeyedOut(t, "long-spanned.pdf", b)
+	p := parsePDF(t, b)
+	all := strings.Join(p.pages, "\n")
+	for _, w := range want {
+		if n := strings.Count(all, w); n != 1 {
+			t.Errorf("%q appears %d times, want 1", w, n)
+		}
+	}
+	tablePages := 0
+	for _, pg := range p.pages {
+		if strings.Contains(pg, "R0") {
+			tablePages++
+			for _, h := range []string{"Item", "Detail", "Notes"} {
+				if !strings.Contains(pg, h) {
+					t.Errorf("a table page lacks the header cell %q", h)
+				}
+			}
+		}
+	}
+	if tablePages < 2 {
+		t.Errorf("the table spans %d pages, want at least 2", tablePages)
+	}
+	t.Logf("pages: %d, table pages: %d", len(p.pages), tablePages)
+}

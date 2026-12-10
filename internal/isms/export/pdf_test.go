@@ -223,3 +223,136 @@ func TestLayoutHTMLTable(t *testing.T) {
 		t.Errorf("headerless table: %d cols, header %v", nt.Cols(), nt.HasHeader())
 	}
 }
+
+// ---- spanned cells and block cells ------------------------------------------
+
+// htmlTableDrawable parses an HTML table and returns its drawn table.
+func htmlTableDrawable(t *testing.T, html string) *creator.Table {
+	t.Helper()
+	bs, err := Parse([]byte(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := buildWith(t, "", &ExportDoc{Meta: richDoc("approved").Meta, Blocks: bs})
+	vs := r.blocks(bs, ctx{})
+	if len(vs) != 1 {
+		t.Fatalf("drawables = %d, want 1 table", len(vs))
+	}
+	tb, ok := vs[0].(*creator.Table)
+	if !ok {
+		t.Fatalf("drawable is %T, want a table", vs[0])
+	}
+	if len(r.c.Errors) > 0 {
+		t.Errorf("layout errors, first: %v", r.c.Errors[0])
+	}
+	return tb
+}
+
+// cellAt finds the drawn cell at (row, col), zero-based (the library counts from 1).
+func cellAt(tb *creator.Table, row, col int) *creator.TableCell {
+	for _, c := range tb.GetCells() {
+		if r, k := c.GetPosition(); r == row+1 && k == col+1 {
+			return c
+		}
+	}
+	return nil
+}
+
+const spanFixture = `<table><tbody>` +
+	`<tr><th>A</th><th>B</th><th>C</th></tr>` +
+	`<tr><td><p>one</p><p>two</p><ul><li>x</li><li>y</li></ul></td><td>b1</td><td>c1</td></tr>` +
+	`<tr><td colspan="2">wide</td><td rowspan="2">tall</td></tr>` +
+	`<tr><td>l3</td><td>m3</td></tr>` +
+	`</tbody></table>`
+
+func TestLayoutSpannedAndBlockCells(t *testing.T) {
+	tb := htmlTableDrawable(t, spanFixture)
+	if tb.Cols() != 3 {
+		t.Errorf("cols = %d", tb.Cols())
+	}
+	// 3 header + 3 + 2 (wide, tall) + 2 = 10 drawn cells: covered slots are skipped.
+	if n := len(tb.GetCells()); n != 10 {
+		t.Errorf("drawn cells = %d, want 10", n)
+	}
+	wide := cellAt(tb, 2, 0)
+	if wide == nil || wide.GetColspan() != 2 || wide.GetRowspan() != 1 {
+		t.Errorf("wide cell is not 2x1 (found: %v)", wide != nil)
+	}
+	tall := cellAt(tb, 2, 2)
+	if tall == nil || tall.GetRowspan() != 2 || tall.GetColspan() != 1 {
+		t.Errorf("tall cell is not 1x2 (found: %v)", tall != nil)
+	}
+	if c := cellAt(tb, 3, 0); c == nil {
+		t.Error("the row below the wide cell has no cell at column 0")
+	}
+	if c := cellAt(tb, 3, 1); c == nil {
+		t.Error("the row below the wide cell has no cell at column 1")
+	}
+	if cellAt(tb, 3, 2) != nil {
+		t.Error("the slot under the rowspan cell is drawn")
+	}
+	multi := cellAt(tb, 1, 0)
+	if multi == nil {
+		t.Fatal("no multi-block cell")
+	}
+	if _, ok := multi.GetContent().(*creator.Division); !ok {
+		t.Errorf("a multi-block cell holds %T, want a Division", multi.GetContent())
+	}
+	if _, ok := cellAt(tb, 1, 1).GetContent().(*creator.StyledParagraph); !ok {
+		t.Errorf("a one-paragraph cell holds %T, want a StyledParagraph", cellAt(tb, 1, 1).GetContent())
+	}
+}
+
+func TestLayoutHeaderCellNeverSpansRows(t *testing.T) {
+	tb := htmlTableDrawable(t, `<table><tbody><tr><th rowspan="2">H</th><th>I</th></tr><tr><td>a</td><td>b</td></tr></tbody></table>`)
+	for _, c := range tb.GetCells() {
+		if c.GetRowspan() != 1 {
+			r, k := c.GetPosition()
+			t.Errorf("cell (%d,%d) rowspan = %d, want 1", r-1, k-1, c.GetRowspan())
+		}
+	}
+	// 3 columns: H, I and the padding in the header; the body row has its own
+	// empty cell under H.
+	if n := len(tb.GetCells()); n != 6 {
+		t.Errorf("drawn cells = %d, want 6", n)
+	}
+	if cellAt(tb, 1, 0) == nil {
+		t.Error("no drawn cell under the header cell")
+	}
+	if tb.Rows() != 2 {
+		t.Errorf("rows = %d", tb.Rows())
+	}
+}
+
+func TestLayoutEmptyCellIsDrawn(t *testing.T) {
+	tb := htmlTableDrawable(t, `<table><tbody><tr><td><p></p></td><td>x</td></tr><tr><td>y</td><td></td></tr></tbody></table>`)
+	if n := len(tb.GetCells()); n != 4 {
+		t.Errorf("drawn cells = %d, want 4 (empty cells included)", n)
+	}
+}
+
+func TestColumnWidthsWithSpans(t *testing.T) {
+	long := Cell{Inlines: []Inline{Text{Text: strings.Repeat("x", 40)}}}
+	long.ColSpan = 2
+	tb := Table{Cols: 3, Rows: [][]Cell{{long, {}, {Inlines: []Inline{Text{Text: "s"}}}}}}
+	w := columnWidths(tb, 3)
+	var sum float64
+	for _, v := range w {
+		sum += v
+	}
+	if sum < 0.999 || sum > 1.001 {
+		t.Errorf("sum = %v", sum)
+	}
+	if w[0] != w[1] {
+		t.Errorf("a spanned cell's text is charged to one column: %v", w)
+	}
+	if w[0] > 0.55 || w[0] < w[2] {
+		t.Errorf("widths = %v", w)
+	}
+	// Pipe tables have no spans: 10 and 20 characters give 1/3 and 2/3.
+	bs, _ := Parse([]byte("| aaaaaaaaaa | b |\n|--|--|\n| c | dddddddddddddddddddd |"))
+	pw := columnWidths(bs[0].(Table), 2)
+	if d := pw[0] - 1.0/3; d > 0.001 || d < -0.001 {
+		t.Errorf("pipe widths = %v, want 1/3 and 2/3", pw)
+	}
+}

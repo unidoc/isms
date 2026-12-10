@@ -125,6 +125,59 @@ func (t Table) cols() int {
 	return 1
 }
 
+// slot is one grid position of a table, as the renderers draw it.
+type slot struct {
+	Cell
+	Covered bool // taken by the span of a cell above or to the left: draw nothing
+	Cols    int  // effective column span of the cell, at least 1
+	Rows    int  // effective row span, at least 1
+}
+
+// slots returns the grid, the header row first when there is one, every row
+// padded to cols() slots. A cell's spans are clamped to the grid, and a header
+// cell never spans rows: the header repeats on each page, so a body row below
+// it keeps its own (empty) cell there. A genuinely empty cell is not Covered;
+// only a slot inside another cell's span is. Both renderers use this one rule.
+func (t Table) slots() [][]slot {
+	cols := t.cols()
+	var rows [][]Cell
+	if len(t.Header) > 0 {
+		rows = append(rows, t.Header)
+	}
+	rows = append(rows, t.Rows...)
+	out := make([][]slot, len(rows))
+	for r := range out {
+		out[r] = make([]slot, cols)
+		for c := range out[r] {
+			out[r][c].Cols, out[r][c].Rows = 1, 1
+			if c < len(rows[r]) {
+				out[r][c].Cell = rows[r][c]
+			}
+		}
+	}
+	for r := range out {
+		for c := range out[r] {
+			s := &out[r][c]
+			if s.Covered {
+				continue
+			}
+			s.Cols = max(1, min(s.ColSpan, cols-c))
+			s.Rows = max(1, min(s.RowSpan, len(out)-r))
+			if r == 0 && len(t.Header) > 0 {
+				s.Rows = 1
+			}
+			for rr := r; rr < r+s.Rows; rr++ {
+				for cc := c; cc < c+s.Cols; cc++ {
+					if rr != r || cc != c {
+						out[rr][cc].Covered = true
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
 // cellInlines returns the cell's content as one inline list: Inlines for a pipe
 // cell; for a cell with Blocks, the blocks' text with a hard line break between
 // blocks, list items marked "• " (ordered "1. ") and code kept as text. The

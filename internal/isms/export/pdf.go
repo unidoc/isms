@@ -429,6 +429,30 @@ func (r *pdfRender) revisions() {
 type ctx struct {
 	indent float64 // left indent in points
 	inList bool    // inside a list item: only what a list can hold is drawn natively
+	// Set inside a table cell, where blocks are drawn at the cell's size.
+	width float64 // width in points the block sits in; 0 is the page width
+	size  float64 // body text size; 0 is baseSize
+	bold  bool    // body text is bold (a header cell)
+}
+
+// avail is the width in points of the container the block sits in.
+func (r *pdfRender) avail(cx ctx) float64 {
+	if cx.width > 0 {
+		return cx.width
+	}
+	return r.w
+}
+
+// body is the running inline style of body text at this position.
+func (r *pdfRender) body(cx ctx) inl {
+	s := inl{face: r.f.regular, size: baseSize, col: colText}
+	if cx.size > 0 {
+		s.size = cx.size
+	}
+	if cx.bold {
+		s.face, s.bold = r.f.bold, true
+	}
+	return s
 }
 
 // margined is what every drawable of this renderer can do.
@@ -476,7 +500,7 @@ func (r *pdfRender) heading(h Heading, cx ctx) *creator.StyledParagraph {
 
 func (r *pdfRender) paragraph(pb Paragraph, cx ctx) *creator.StyledParagraph {
 	p := r.para()
-	r.inlines(p, pb.Inlines, inl{face: r.f.regular, size: baseSize, col: colText})
+	r.inlines(p, pb.Inlines, r.body(cx))
 	p.SetMargins(cx.indent, 0, 0, paraGap)
 	return p
 }
@@ -585,7 +609,8 @@ func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
 	if n == 0 && l.Ordered {
 		n = 1
 	}
-	inner := ctx{indent: cx.indent + indentMM*creator.PPMM, inList: true}
+	inner := cx
+	inner.indent, inner.inList = cx.indent+indentMM*creator.PPMM, true
 	for _, it := range l.Items {
 		marker := "\u2022"
 		if l.Ordered {
@@ -602,12 +627,12 @@ func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
 		first := r.para()
 		if len(rest) > 0 {
 			if p, ok := rest[0].(Paragraph); ok {
-				r.inlines(first, p.Inlines, inl{face: r.f.regular, size: baseSize, col: colText})
+				r.inlines(first, p.Inlines, r.body(cx))
 				rest = rest[1:]
 			}
 		}
 		if len(first.GetChunks()) == 0 {
-			r.text(first, r.f.regular, " ", baseSize, colText)
+			r.text(first, r.f.regular, " ", r.body(cx).size, colText)
 		}
 		out = append(out, r.listRow(marker, first, cx))
 		out = append(out, r.blocks(rest, inner)...)
@@ -618,10 +643,10 @@ func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
 // listRow is one list item's first line: marker and text.
 func (r *pdfRender) listRow(marker string, text *creator.StyledParagraph, cx ctx) *creator.Table {
 	t := r.c.NewTable(2)
-	frac := listMarkerMM * creator.PPMM / (r.w - cx.indent)
+	frac := listMarkerMM * creator.PPMM / (r.avail(cx) - cx.indent)
 	_ = t.SetColumnWidths(frac, 1-frac)
 	t.SetMargins(cx.indent, 0, 0, 0)
-	mp := r.textPara(marker, r.f.regular, baseSize, colText)
+	mp := r.textPara(marker, r.body(cx).face, r.body(cx).size, colText)
 	mc := t.NewCell()
 	mp.SetMargins(0, 0, 0, 2)
 	mc.SetIndent(0)
@@ -645,6 +670,10 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 		r.text(p, r.f.mono, lang, 6.5, colGrey)
 		_ = div.Add(p)
 	}
+	codeSize := 8.5
+	if cx.size > 0 {
+		codeSize = cx.size * 8.5 / baseSize
+	}
 	for _, line := range strings.Split(cb.Text, "\n") {
 		p := r.c.NewStyledParagraph()
 		p.SetLineHeight(1.25)
@@ -661,18 +690,21 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 			line = nb
 		}
 		ch := p.Append(line)
-		ch.Style.Font, ch.Style.FontSize, ch.Style.Color = r.f.mono.font, 8.5, colText
+		ch.Style.Font, ch.Style.FontSize, ch.Style.Color = r.f.mono.font, codeSize, colText
 		_ = div.Add(p)
 	}
 	return div
 }
 
 // table is a bordered table with a shaded bold header row that repeats on every
-// page the table spans.
+// page the table spans. A cell with a column or row span is one merged cell; a
+// cell holding more than one paragraph (or a list, code, a quote) draws those
+// blocks at the cell's width and size.
 func (r *pdfRender) table(tb Table, cx ctx) *creator.Table {
 	cols := tb.cols()
 	t := r.c.NewTable(cols)
-	_ = t.SetColumnWidths(columnWidths(tb, cols)...)
+	widths := columnWidths(tb, cols)
+	_ = t.SetColumnWidths(widths...)
 	t.SetMargins(cx.indent, 0, 2, paraGap+2)
 	al := func(i int) creator.CellHorizontalAlignment {
 		if i < len(tb.Align) {
@@ -685,38 +717,119 @@ func (r *pdfRender) table(tb Table, cx ctx) *creator.Table {
 		}
 		return creator.CellHorizontalAlignmentLeft
 	}
-	row := func(cells []Cell, head bool) {
-		for i := 0; i < cols; i++ {
-			var c Cell
-			if i < len(cells) {
-				c = cells[i]
+	tableW := r.avail(cx) - cx.indent
+	for ri, row := range tb.slots() {
+		head := ri == 0 && len(tb.Header) > 0
+		for i, sl := range row {
+			// A covered slot is taken by a spanning cell; the table skips it when
+			// the next cell is added, so nothing is added for it.
+			if sl.Covered {
+				continue
 			}
-			p := r.para()
-			st := inl{face: r.f.regular, size: 9.5, col: colText}
 			var bg creator.Color
 			if head {
-				st.bold = true
-				st.face = r.f.bold
 				bg = colHead
 			}
-			r.inlines(p, cellInlines(c), st)
-			if len(p.GetChunks()) == 0 {
-				r.text(p, r.f.regular, " ", 9.5, colText)
+			var c *creator.TableCell
+			if sl.Cols > 1 || sl.Rows > 1 {
+				c = t.MultiCell(sl.Rows, sl.Cols)
+			} else {
+				c = t.NewCell()
 			}
-			p.SetTextAlignment(textAlign(al(i)))
+			w := 0.0
+			for _, v := range widths[i : i+sl.Cols] {
+				w += v
+			}
+			content := r.cellContent(sl.Cell, head, al(i), (w*tableW)-cellMarginX-2)
+			p, isPara := content.(*creator.StyledParagraph)
+			if isPara {
+				p.SetMargins(3, 3, 2, 2)
+			}
+			if err := c.SetContent(content); err != nil {
+				log.Printf("export: table cell: %v", err)
+				fp := r.cellPara(sl.Cell, head, al(i))
+				fp.SetMargins(3, 3, 2, 2)
+				_ = c.SetContent(fp)
+			}
 			// Alignment is the paragraph's; the cell stays left. Both together hid
 			// right-aligned text.
-			r.cell(t, p, creator.CellHorizontalAlignmentLeft, bg, true)
+			c.SetHorizontalAlignment(creator.CellHorizontalAlignmentLeft)
+			if bg != nil {
+				c.SetBackgroundColor(bg)
+			}
+			c.SetBorder(creator.CellBorderSideAll, creator.CellBorderStyleSingle, 0.5)
+			c.SetBorderColor(colBorder)
 		}
 	}
 	if len(tb.Header) > 0 {
-		row(tb.Header, true)
 		_ = t.SetHeaderRows(1, 1)
 	}
-	for _, rw := range tb.Rows {
-		row(rw, false)
-	}
 	return t
+}
+
+// cellMarginX is the left and right margin inside a table cell.
+const cellMarginX = 6.0
+
+// cellPara is a cell's content as one paragraph, flattening any blocks.
+func (r *pdfRender) cellPara(c Cell, head bool, al creator.CellHorizontalAlignment) *creator.StyledParagraph {
+	p := r.para()
+	st := inl{face: r.f.regular, size: 9.5, col: colText}
+	if head {
+		st.bold = true
+		st.face = r.f.bold
+	}
+	r.inlines(p, cellInlines(c), st)
+	if len(p.GetChunks()) == 0 {
+		r.text(p, r.f.regular, " ", 9.5, colText)
+	}
+	p.SetTextAlignment(textAlign(al))
+	return p
+}
+
+// cellContent is the drawable for a cell of the given width in points: a
+// paragraph for a pipe cell or a cell holding one paragraph, else a Division of
+// its blocks at the cell's size.
+func (r *pdfRender) cellContent(c Cell, head bool, al creator.CellHorizontalAlignment, width float64) creator.VectorDrawable {
+	one := len(c.Blocks) == 0
+	if len(c.Blocks) == 1 {
+		_, one = c.Blocks[0].(Paragraph)
+	}
+	if one {
+		return r.cellPara(c, head, al)
+	}
+	cx := ctx{width: width, size: 9.5, bold: head}
+	vs := r.blocks(c.Blocks, cx)
+	if len(vs) == 0 {
+		return r.cellPara(c, head, al)
+	}
+	div := r.c.NewDivision()
+	div.SetMargins(3, 3, 2, 2)
+	for i, v := range vs {
+		if i == len(vs)-1 {
+			trimBottom(v)
+		}
+		if err := div.Add(v); err != nil {
+			log.Printf("export: table cell block: %v", err)
+			return r.cellPara(c, head, al)
+		}
+	}
+	return div
+}
+
+// trimBottom drops the space after a cell's last block, so a cell with blocks
+// is no taller than a one-paragraph cell.
+func trimBottom(v creator.VectorDrawable) {
+	switch v := v.(type) {
+	case *creator.StyledParagraph:
+		l, r, t, _ := v.GetMargins()
+		v.SetMargins(l, r, t, 0)
+	case *creator.Division:
+		l, r, t, _ := v.Margins()
+		v.SetMargins(l, r, t, 0)
+	case *creator.Table:
+		l, r, t, _ := v.GetMargins()
+		v.SetMargins(l, r, t, 0)
+	}
 }
 
 func textAlign(a creator.CellHorizontalAlignment) creator.TextAlignment {
@@ -730,29 +843,37 @@ func textAlign(a creator.CellHorizontalAlignment) creator.TextAlignment {
 }
 
 // columnWidths weights columns by their longest text (bounded), so a narrow ID
-// column is not as wide as a description column. The result sums to 1.
+// column is not as wide as a description column. A spanned cell's text is spread
+// over the columns it covers, and a covered slot counts for nothing. The result
+// sums to 1.
 func columnWidths(tb Table, cols int) []float64 {
 	w := make([]float64, cols)
 	for i := range w {
 		w[i] = 8
 	}
-	measure := func(cells []Cell) {
-		for i := 0; i < cols && i < len(cells); i++ {
-			n := float64(len([]rune(plainText(cellInlines(cells[i])))))
+	limit := 200 // body rows measured
+	if len(tb.Header) > 0 {
+		limit++
+	}
+	for ri, row := range tb.slots() {
+		if ri >= limit {
+			break
+		}
+		for i, s := range row {
+			if s.Covered || i >= cols {
+				continue
+			}
+			n := float64(len([]rune(plainText(cellInlines(s.Cell)))))
 			if n > 48 {
 				n = 48
 			}
-			if n > w[i] {
-				w[i] = n
+			n /= float64(s.Cols)
+			for k := i; k < i+s.Cols && k < cols; k++ {
+				if n > w[k] {
+					w[k] = n
+				}
 			}
 		}
-	}
-	measure(tb.Header)
-	for i, rw := range tb.Rows {
-		if i >= 200 {
-			break
-		}
-		measure(rw)
 	}
 	var sum float64
 	for _, v := range w {
@@ -767,9 +888,14 @@ func columnWidths(tb Table, cols int) []float64 {
 // quote draws each child with a grey bar on its left and grey text.
 func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
 	var out []creator.VectorDrawable
-	for _, v := range r.blocks(q.Blocks, ctx{indent: 0, inList: cx.inList}) {
+	inner := cx
+	inner.indent = 0
+	if cx.width > 0 { // inside a table cell: the bar and the text's left margin
+		inner.width = cx.width - cx.indent - 9
+	}
+	for _, v := range r.blocks(q.Blocks, inner) {
 		t := r.c.NewTable(2)
-		barW := 3.0 / (r.w - cx.indent)
+		barW := 3.0 / (r.avail(cx) - cx.indent)
 		_ = t.SetColumnWidths(barW, 1-barW)
 		t.SetMargins(cx.indent, 0, 0, 0)
 		bar := t.NewCell()

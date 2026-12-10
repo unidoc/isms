@@ -461,10 +461,7 @@ func (r *docxRender) tableBlock(tb Table) {
 	if r.pageBreak {
 		r.spacer(0) // a table cannot carry a page break itself
 	}
-	cols := len(tb.Header)
-	if cols == 0 {
-		cols = 1
-	}
+	cols := tb.cols()
 	widths := columnWidths(tb, cols)
 	t := r.table()
 	jc := func(i int) wml.ST_Jc {
@@ -491,7 +488,7 @@ func (r *docxRender) tableBlock(tb Table) {
 			}
 			p := r.cell(tr.AddCell(), widths[i]*100, head)
 			p.SetAlignment(jc(i))
-			r.inlines(p, c.Inlines, dxStyle{size: 9.5, bold: head})
+			r.inlines(p, cellInlines(c), dxStyle{size: 9.5, bold: head})
 		}
 	}
 	if len(tb.Header) > 0 {

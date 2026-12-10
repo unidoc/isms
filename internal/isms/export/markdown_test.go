@@ -10,6 +10,7 @@ import (
 // dump renders blocks as a compact string so cases stay one line each.
 //
 //	H2[..] P[..] UL[item..] OL3[..] CODE(lang)"text" TABLE{h:..|..;a:l,r;r:..} Q[..] HR
+//	a cell with blocks (HTML table) is {blocks} and ends @CxR when it spans; c:N is Cols
 //	inlines: "text" with flags {b i s c}, L(href)[..], BR (hard) br (soft), IMG(alt|src)
 func dump(bs []Block) string {
 	var parts []string
@@ -47,7 +48,13 @@ func dump(bs []Block) string {
 			for i, r := range b.Rows {
 				rows[i] = dumpCells(r)
 			}
-			parts = append(parts, fmt.Sprintf("TABLE{h:%s;a:%s;r:%s}", dumpCells(b.Header), strings.Join(al, ","), strings.Join(rows, "/")))
+			// Cols is shown for HTML tables only (they have no alignments), so the
+			// pipe-table expectations stay as they were.
+			cols := ""
+			if len(b.Align) == 0 {
+				cols = fmt.Sprintf(";c:%d", b.Cols)
+			}
+			parts = append(parts, fmt.Sprintf("TABLE{h:%s;a:%s;r:%s%s}", dumpCells(b.Header), strings.Join(al, ","), strings.Join(rows, "/"), cols))
 		case Quote:
 			parts = append(parts, "Q["+dump(b.Blocks)+"]")
 		case Rule:
@@ -63,6 +70,12 @@ func dumpCells(cs []Cell) string {
 	out := make([]string, len(cs))
 	for i, c := range cs {
 		out[i] = dumpIn(c.Inlines)
+		if len(c.Blocks) > 0 {
+			out[i] = "{" + dump(c.Blocks) + "}"
+		}
+		if c.ColSpan > 1 || c.RowSpan > 1 {
+			out[i] += fmt.Sprintf("@%dx%d", max(c.ColSpan, 1), max(c.RowSpan, 1))
+		}
 	}
 	return strings.Join(out, "|")
 }
@@ -301,5 +314,223 @@ func TestParseNeverFetches(t *testing.T) {
 	img := bs[0].(Paragraph).Inlines[0].(Image)
 	if img.Alt != "a" || img.Src != "http://127.0.0.1:1/x.png" {
 		t.Errorf("image = %+v", img)
+	}
+}
+
+const tiptapTable = `<table style="min-width: 75px"><colgroup><col style="min-width: 25px"><col style="min-width: 25px"><col style="min-width: 25px"></colgroup><tbody><tr><th colspan="1" rowspan="1"><p>H1</p></th><th colspan="1" rowspan="1"><p>H2</p></th><th colspan="1" rowspan="1"><p>H3</p></th></tr><tr><td colspan="1" rowspan="1"><p>a</p></td><td colspan="1" rowspan="1"><p></p></td><td colspan="1" rowspan="1"><p>c</p></td></tr></tbody></table>`
+
+const olderTable = `<table><colgroup><col style="width: 200px"><col style="width: 200px"><col style="width: 200px"></colgroup><tbody><tr><th colwidth="200"><p><span style="color: rgb(0,0,0)">Internal Issue</span></p></th><th colwidth="200"><p><span style="color: rgb(0,0,0)">Overview</span></p></th><th colwidth="200"><p><span style="color: rgb(0,0,0)">Risk Ref. on Risk Register</span></p></th></tr><tr><td colwidth="200"><p>Issue 1</p></td><td colwidth="200"><p>Overview text</p></td><td colwidth="200"><p>R-1</p></td></tr></tbody></table>`
+
+// tbl wraps rows in a one-line tbody table.
+func tbl(rows string) string { return "<table><tbody>" + rows + "</tbody></table>" }
+
+// An HTML table (what the editor stores) becomes a Table; the HTML is read
+// through a fixed allowlist, so no tag adds styling, links or images.
+func TestParseHTMLTable(t *testing.T) {
+	cases := []struct{ name, md, want string }{
+		{"tiptap default", "intro\n\n" + tiptapTable + "\n\nafter",
+			`P["intro"] TABLE{h:{P["H1"]}|{P["H2"]}|{P["H3"]};a:;r:{P["a"]}||{P["c"]};c:3} P["after"]`},
+		{"older shape with colwidth and span style", olderTable,
+			`TABLE{h:{P["Internal Issue"]}|{P["Overview"]}|{P["Risk Ref. on Risk Register"]};a:;r:{P["Issue 1"]}|{P["Overview text"]}|{P["R-1"]};c:3}`},
+		{"first row td: no header, widest row sets columns",
+			tbl("<tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td><td>e</td></tr>"),
+			`TABLE{h:;a:;r:{P["a"]}|{P["b"]}|/{P["c"]}|{P["d"]}|{P["e"]};c:3}`},
+		{"first row mixed th and td: no header, th bold",
+			tbl("<tr><th>h</th><td>d</td></tr><tr><td>x</td><td>y</td></tr>"),
+			`TABLE{h:;a:;r:{P["h"{b}]}|{P["d"]}/{P["x"]}|{P["y"]};c:2}`},
+		{"th below the first row is a bold cell",
+			tbl("<tr><th>H</th></tr><tr><th>r</th></tr>"),
+			`TABLE{h:{P["H"]};a:;r:{P["r"{b}]};c:1}`},
+		{"colspan sums, short rows padded",
+			tbl(`<tr><td colspan="2">a</td><td>b</td></tr><tr><td>c</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}@2x1||{P["b"]}/{P["c"]}||;c:3}`},
+		{"rowspan occupies the slots below",
+			tbl(`<tr><td rowspan="2">a</td><td>b</td></tr><tr><td>c</td></tr><tr><td>d</td><td>e</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}@1x2|{P["b"]}/|{P["c"]}/{P["d"]}|{P["e"]};c:2}`},
+		{"rowspan and colspan, later cells skip occupied slots",
+			tbl(`<tr><td rowspan="2" colspan="2">a</td><td>b</td></tr><tr><td>c</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}@2x2||{P["b"]}/||{P["c"]};c:3}`},
+		{"invalid and huge spans",
+			tbl(`<tr><td colspan="x" rowspan="-3">a</td><td colspan="9999">b</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}|{P["b"]}@50x1|` + strings.Repeat("|", 48) + `;c:51}`},
+		{"rowspan past the last row is clamped",
+			tbl(`<tr><td rowspan="5">a</td><td>b</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}|{P["b"]};c:2}`},
+		{"two paragraphs, break, styles",
+			tbl(`<tr><td><p>one</p><p>two</p></td><td><p>a<br>b</p></td><td><p><strong>b</strong> <b>B</b> <em>i</em> <i>I</i> <s>s</s> <del>d</del> <strike>k</strike> <code>c</code></p></td></tr>`),
+			`TABLE{h:;a:;r:{P["one"] P["two"]}|{P["a" BR "b"]}|{P["b"{b} " " "B"{b} " " "i"{i} " " "I"{i} " " "s"{s} " " "d"{s} " " "k"{s} " " "c"{c}]};c:3}`},
+		{"nested styles",
+			tbl(`<tr><td><p><strong><em>x</em></strong></p></td></tr>`),
+			`TABLE{h:;a:;r:{P["x"{bi}]};c:1}`},
+		{"lists", tbl(`<tr><td><ul><li><p>x</p></li><li><p>y</p><ul><li><p>z</p></li></ul></li></ul><ol start="3"><li>n</li></ol></td></tr>`),
+			`TABLE{h:;a:;r:{UL[<P["x"]><P["y"] UL[<P["z"]>]>] OL3[<P["n"]>]};c:1}`},
+		{"loose text in a cell is one paragraph", tbl(`<tr><td>a <b>b</b> c</td></tr>`),
+			`TABLE{h:;a:;r:{P["a " "b"{b} " c"]};c:1}`},
+		{"link is text only, image is its alt",
+			tbl(`<tr><td><p><a href="https://x">t</a> <img alt="A" src="http://evil.example/x.png"></p></td></tr>`),
+			`TABLE{h:;a:;r:{P["t A"]};c:1}`},
+		{"headings, quote, pre, hr",
+			tbl(`<tr><td><h2>H</h2><blockquote><p>q</p></blockquote><pre><code>a  b
+c</code></pre><hr><p>z</p></td></tr>`),
+			`TABLE{h:;a:;r:{P["H"{b}] Q[P["q"]] CODE()"a  b\nc" HR P["z"]};c:1}`},
+		{"entities decoded, never tags",
+			tbl(`<tr><td><p>a &amp; b &lt;b&gt;x&lt;/b&gt; &copy;</p></td></tr>`),
+			`TABLE{h:;a:;r:{P["a & b <b>x</b> ©"]};c:1}`},
+		{"unknown tags dropped, text kept",
+			tbl(`<tr><td><p><span style="color:red">a</span><mark>b</mark><u>c</u><font color="red">d</font></p></td></tr>`),
+			`TABLE{h:;a:;r:{P["abcd"]};c:1}`},
+		{"script and style content dropped",
+			tbl(`<tr><td><p>a<script>alert(1)</script><style>p{x:y}</style>b</p></td></tr>`),
+			`TABLE{h:;a:;r:{P["ab"]};c:1}`},
+		{"attributes never matter",
+			tbl(`<tr><td class="x" data-a="1" style="font-weight:bold"><p onclick="x()" style="color:red">a</p></td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]};c:1}`},
+		{"nested table flattened to its cell texts",
+			tbl(`<tr><td><p>out</p><table><tbody><tr><td>i1</td><td><b>i2</b></td></tr><tr><td>i3</td></tr></tbody></table></td></tr>`),
+			`TABLE{h:;a:;r:{P["out"] P["i1"] P["i2"{b}] P["i3"]};c:1}`},
+		{"caption before the table",
+			`<table><caption>Cap</caption><tbody><tr><td>a</td></tr></tbody></table>`,
+			`P["Cap"] TABLE{h:;a:;r:{P["a"]};c:1}`},
+		{"thead tbody tfoot in order",
+			`<table><thead><tr><th>H</th></tr></thead><tbody><tr><td>b</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>`,
+			`TABLE{h:{P["H"]};a:;r:{P["b"]}/{P["f"]};c:1}`},
+		{"upper case tags", `<TABLE><TBODY><TR><TD>a</TD></TR></TBODY></TABLE>`,
+			`TABLE{h:;a:;r:{P["a"]};c:1}`},
+		{"pretty printed equals one line",
+			"<table>\n  <colgroup>\n    <col>\n  </colgroup>\n  <tbody>\n    <tr>\n      <th>\n        H1\n      </th>\n      <th>H2</th>\n    </tr>\n    <tr>\n      <td>\n        <p>a\n   b</p>\n      </td>\n      <td> x <b>y</b>  z </td>\n    </tr>\n  </tbody>\n</table>",
+			`TABLE{h:{P["H1"]}|{P["H2"]};a:;r:{P["a b"]}|{P["x " "y"{b} " z"]};c:2}`},
+		{"empty table has no rows", `<table></table>`, `TABLE{h:;a:;r:;c:0}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bs, err := Parse([]byte(c.md))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := dump(bs); got != c.want {
+				t.Errorf("md:   %q\ngot:  %s\nwant: %s", c.md, got, c.want)
+			}
+		})
+	}
+}
+
+// Only a complete, well-formed single table is converted; anything else is the
+// source text, as before.
+func TestParseHTMLNotATableStaysText(t *testing.T) {
+	cases := []struct{ name, md string }{
+		{"div", `<div>x</div>`},
+		{"table then paragraph", `<table><tbody><tr><td>a</td></tr></tbody></table><p>after</p>`},
+		{"two tables in one block", tbl("<tr><td>a</td></tr>") + "\n" + tbl("<tr><td>b</td></tr>")},
+		{"unclosed", `<table><tr><td>a`},
+		{"unclosed but ends with close tag", `<table><tr><td>a</table>`},
+		{"stray text", `<table>stray<tr><td>a</td></tr></table>`},
+		{"mis-nested", `<table><tbody><tr><td>a</tr></td></tbody></table>`},
+		{"tr outside", `<table><tr><td>a</td></tr></tbody></table>`},
+		{"prefix is not table", `<tablex><tr><td>a</td></tr></tablex></table>`},
+		{"comment after", tbl("<tr><td>a</td></tr>") + `<!-- x -->`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bs, err := Parse([]byte(c.md))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bs) != 1 {
+				t.Fatalf("blocks = %s", dump(bs))
+			}
+			p, ok := bs[0].(Paragraph)
+			if !ok {
+				t.Fatalf("got %s, want the source as a paragraph", dump(bs))
+			}
+			if got := plainText(p.Inlines); got != c.md {
+				t.Errorf("text = %q, want the source %q", got, c.md)
+			}
+		})
+	}
+	t.Run("split by a blank line", func(t *testing.T) {
+		md := "<table><tbody><tr><td><pre><code>a\n\nb</code></pre></td></tr></tbody></table>"
+		bs, err := Parse([]byte(md))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(bs) != 2 {
+			t.Fatalf("blocks = %s", dump(bs))
+		}
+		for _, b := range bs {
+			if _, ok := b.(Paragraph); !ok {
+				t.Errorf("half a table became %T, want text", b)
+			}
+		}
+		var sb strings.Builder
+		for _, b := range bs {
+			sb.WriteString(plainText(b.(Paragraph).Inlines))
+		}
+		if !strings.Contains(sb.String(), "<table>") || !strings.Contains(sb.String(), "</table>") {
+			t.Errorf("text = %q", sb.String())
+		}
+	})
+	t.Run("text before the table", func(t *testing.T) {
+		bs, _ := Parse([]byte("x <table><tbody><tr><td>a</td></tr></tbody></table>"))
+		for _, b := range bs {
+			if _, ok := b.(Table); ok {
+				t.Errorf("got a table: %s", dump(bs))
+			}
+		}
+	})
+}
+
+// No HTML inside a table can add a link, an image or styling beyond the fixed
+// allowlist.
+func TestParseHTMLTableNoLinksImagesOrStyling(t *testing.T) {
+	bs, err := Parse([]byte(tbl(`<tr><td><p><a href="javascript:x">l</a><img src="http://e/x.png" alt="i"><span style="font-weight:bold">s</span><u>u</u></p></td></tr>`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var walk func([]Block)
+	walk = func(bs []Block) {
+		for _, b := range bs {
+			switch b := b.(type) {
+			case Paragraph:
+				for _, in := range b.Inlines {
+					switch in := in.(type) {
+					case Link, Image:
+						t.Errorf("table HTML produced %T", in)
+					case Text:
+						if in.Bold || in.Italic || in.Strike || in.Code {
+							t.Errorf("styled text %+v", in)
+						}
+					}
+				}
+			case Table:
+				for _, r := range b.Rows {
+					for _, c := range r {
+						walk(c.Blocks)
+					}
+				}
+			}
+		}
+	}
+	walk(bs)
+}
+
+func TestParsePipeTableSetsCols(t *testing.T) {
+	bs, _ := Parse([]byte("| a | b | c |\n|---|---|---|\n| 1 |"))
+	if tb := bs[0].(Table); tb.Cols != 3 {
+		t.Errorf("Cols = %d, want 3", tb.Cols)
+	}
+}
+
+func TestCellInlinesFlattensBlocks(t *testing.T) {
+	bs, _ := Parse([]byte(tbl(`<tr><td><p>a</p><ul><li>x</li><li>y</li></ul><ol start="2"><li>n</li></ol><pre><code>c1
+c2</code></pre></td></tr>`)))
+	c := bs[0].(Table).Rows[0][0]
+	got := dumpIn(cellInlines(c))
+	want := `"a" BR "• " "x" BR "• " "y" BR "2. " "n" BR "c1"{c} BR "c2"{c}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	pc := Cell{Inlines: []Inline{Text{Text: "p"}}}
+	if dumpIn(cellInlines(pc)) != `"p"` {
+		t.Error("a pipe cell must read as its Inlines")
 	}
 }

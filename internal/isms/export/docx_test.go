@@ -391,3 +391,34 @@ func TestDOCXWatermarkShapes(t *testing.T) {
 		}
 	}
 }
+
+// An editor table (HTML in the markdown) is a real table in the DOCX, not its
+// markup as text.
+func TestBuildDOCXHTMLTable(t *testing.T) {
+	bs, err := Parse([]byte(tiptapTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := buildDOCX(&ExportDoc{Meta: richDoc("approved").Meta, Blocks: bs})
+	if strings.Contains(xmlOf(t, doc.X().Body), "&lt;t") {
+		t.Error("the document holds table markup as text")
+	}
+	tabs := doc.Tables() // the cover and the revision list come first
+	if len(tabs) < 1 {
+		t.Fatal("no table")
+	}
+	rows := tabs[len(tabs)-1].Rows()
+	if len(rows) != 2 || len(rows[0].Cells()) != 3 || len(rows[1].Cells()) != 3 {
+		t.Fatalf("grid is not 2 rows of 3 cells")
+	}
+	for i, want := range []string{"H1", "H2", "H3"} {
+		if got := cellText(rows[0].Cells()[i]); got != want {
+			t.Errorf("header cell %d = %q, want %q", i, got, want)
+		}
+	}
+	for i, want := range []string{"a", "", "c"} {
+		if got := cellText(rows[1].Cells()[i]); got != want {
+			t.Errorf("cell %d = %q, want %q", i, got, want)
+		}
+	}
+}

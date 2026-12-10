@@ -23,8 +23,10 @@ var md = goldmark.New(
 //
 // Raw HTML (blocks and inline tags) is never interpreted: it becomes plain
 // text holding its source, so "<b>x</b>" prints literally and a tag can never
-// add formatting, a link or an image. Images keep only alt and src; Parse does
-// no I/O.
+// add formatting, a link or an image. The one exception is an HTML block that
+// is exactly one complete table (the editor stores its tables that way): it is
+// read through a fixed allowlist into the table model and can never add links,
+// images or styling. Images keep only alt and src; Parse does no I/O.
 func Parse(body []byte) ([]Block, error) {
 	src := bytes.ReplaceAll(body, []byte("\r\n"), []byte("\n"))
 	src = bytes.ReplaceAll(src, []byte("\r"), []byte("\n"))
@@ -42,6 +44,10 @@ type style struct{ bold, italic, strike bool }
 func (w *walker) blocks(parent ast.Node) []Block {
 	var out []Block
 	for n := parent.FirstChild(); n != nil; n = n.NextSibling() {
+		if h, ok := n.(*ast.HTMLBlock); ok {
+			out = append(out, w.htmlBlock(h)...)
+			continue
+		}
 		if b := w.block(n); b != nil {
 			out = append(out, b)
 		}
@@ -65,15 +71,6 @@ func (w *walker) block(n ast.Node) Block {
 		return CodeBlock{Lang: string(n.Language(w.src)), Text: w.lines(n)}
 	case *ast.CodeBlock:
 		return CodeBlock{Text: w.lines(n)}
-	case *ast.HTMLBlock:
-		var sb strings.Builder
-		sb.WriteString(w.lines(n))
-		if n.ClosureLine.Len() > 0 {
-			sb.WriteString("\n")
-			sb.Write(n.ClosureLine.Value(w.src))
-		}
-		t := strings.TrimRight(sb.String(), "\n")
-		return Paragraph{Inlines: []Inline{Text{Text: t}}}
 	case *ast.List:
 		l := List{Ordered: n.IsOrdered(), Start: n.Start}
 		if !l.Ordered {
@@ -87,6 +84,23 @@ func (w *walker) block(n ast.Node) Block {
 		return w.table(n)
 	}
 	return nil
+}
+
+// htmlBlock is a raw HTML block: a complete table (the editor's output) becomes
+// a Table, read through a fixed allowlist (see htmltable.go); any other HTML is
+// its source as plain text.
+func (w *walker) htmlBlock(n *ast.HTMLBlock) []Block {
+	var sb strings.Builder
+	sb.WriteString(w.lines(n))
+	if n.ClosureLine.Len() > 0 {
+		sb.WriteString("\n")
+		sb.Write(n.ClosureLine.Value(w.src))
+	}
+	t := strings.TrimRight(sb.String(), "\n")
+	if bs, ok := htmlTable(t); ok {
+		return bs
+	}
+	return []Block{Paragraph{Inlines: []Inline{Text{Text: t}}}}
 }
 
 func (w *walker) item(n ast.Node) ListItem {
@@ -128,6 +142,7 @@ func (w *walker) table(t *extast.Table) Table {
 		}
 	}
 	cols := len(out.Align)
+	out.Cols = cols
 	pad := func(cs []Cell) []Cell {
 		for len(cs) < cols {
 			cs = append(cs, Cell{})

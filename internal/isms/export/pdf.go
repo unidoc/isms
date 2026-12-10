@@ -670,10 +670,7 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 // table is a bordered table with a shaded bold header row that repeats on every
 // page the table spans.
 func (r *pdfRender) table(tb Table, cx ctx) *creator.Table {
-	cols := len(tb.Header)
-	if cols == 0 {
-		cols = 1
-	}
+	cols := tb.cols()
 	t := r.c.NewTable(cols)
 	_ = t.SetColumnWidths(columnWidths(tb, cols)...)
 	t.SetMargins(cx.indent, 0, 2, paraGap+2)
@@ -702,7 +699,7 @@ func (r *pdfRender) table(tb Table, cx ctx) *creator.Table {
 				st.face = r.f.bold
 				bg = colHead
 			}
-			r.inlines(p, c.Inlines, st)
+			r.inlines(p, cellInlines(c), st)
 			if len(p.GetChunks()) == 0 {
 				r.text(p, r.f.regular, " ", 9.5, colText)
 			}
@@ -741,7 +738,7 @@ func columnWidths(tb Table, cols int) []float64 {
 	}
 	measure := func(cells []Cell) {
 		for i := 0; i < cols && i < len(cells); i++ {
-			n := float64(len([]rune(plainText(cells[i].Inlines))))
+			n := float64(len([]rune(plainText(cellInlines(cells[i])))))
 			if n > 48 {
 				n = 48
 			}

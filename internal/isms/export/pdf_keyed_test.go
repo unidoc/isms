@@ -1,9 +1,15 @@
 package export
 
-// Key-gated PDF tests. They render real documents, so they need a metered
-// UniDoc key (each render costs one credit) and are skipped without one:
+// Key-gated PDF tests. They render real documents, so they need a UniDoc key
+// and are skipped without one. Either a metered key (each render costs one
+// credit):
 //
 //	ISMS_TEST_UNIDOC_API_KEY=... go test ./internal/isms/export -run Keyed
+//
+// or an offline key read from a file (no credits):
+//
+//	ISMS_TEST_UNIDOC_LICENSE_KEY_FILE=<path> ISMS_TEST_UNIDOC_CUSTOMER_NAME=... \
+//		go test ./internal/isms/export -run Keyed
 //
 // ISMS_TEST_EXPORT_OUT=<dir> also writes the four PDFs for a visual check.
 
@@ -16,15 +22,35 @@ import (
 	"testing"
 
 	docxlic "github.com/unidoc/unioffice/v2/common/license"
+	"github.com/unidoc/unioffice/v2/document"
 	pdflic "github.com/unidoc/unipdf/v5/common/license"
 	"github.com/unidoc/unipdf/v5/core"
 	"github.com/unidoc/unipdf/v5/extractor"
 	"github.com/unidoc/unipdf/v5/model"
 )
 
-var keyedReady bool
+var (
+	keyedReady   bool
+	keyedMetered bool // the metered key licensed both libraries (an offline key keeps no state)
+)
 
 func TestMain(m *testing.M) {
+	if file := os.Getenv("ISMS_TEST_UNIDOC_LICENSE_KEY_FILE"); file != "" {
+		// An offline key. Neither the key nor the file name is ever printed.
+		b, err := os.ReadFile(file)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "key-gated export tests: licensing failed: the key file is not readable")
+		} else {
+			key, name := strings.TrimSpace(string(b)), os.Getenv("ISMS_TEST_UNIDOC_CUSTOMER_NAME")
+			errPDF := pdflic.SetLicenseKey(key, name)
+			errDOCX := docxlic.SetLicenseKey(key, name)
+			if errPDF != nil || errDOCX != nil {
+				fmt.Fprintln(os.Stderr, "key-gated export tests: licensing failed:", errPDF, errDOCX)
+			} else {
+				keyedReady = true
+			}
+		}
+	}
 	if key := os.Getenv("ISMS_TEST_UNIDOC_API_KEY"); key != "" {
 		// Both libraries are licensed: the PDF and the DOCX tests share this package.
 		errPDF := pdflic.SetMeteredKey(key)
@@ -32,7 +58,7 @@ func TestMain(m *testing.M) {
 		if errPDF != nil || errDOCX != nil {
 			fmt.Fprintln(os.Stderr, "key-gated export tests: licensing failed:", errPDF, errDOCX)
 		} else {
-			keyedReady = true
+			keyedReady, keyedMetered = true, true
 		}
 	}
 	os.Exit(m.Run())
@@ -41,7 +67,7 @@ func TestMain(m *testing.M) {
 func needKey(t *testing.T) {
 	t.Helper()
 	if !keyedReady {
-		t.Skip("ISMS_TEST_UNIDOC_API_KEY is not set (or did not license)")
+		t.Skip("neither ISMS_TEST_UNIDOC_API_KEY nor ISMS_TEST_UNIDOC_LICENSE_KEY_FILE is set (or it did not license)")
 	}
 }
 
@@ -289,5 +315,57 @@ func TestKeyedRenderPDF(t *testing.T) {
 				t.Error("non-clickable link text must still be printed")
 			}
 		})
+	}
+}
+
+// A table written by the editor (HTML in the markdown) comes out as a table in
+// both formats: the cell text is there and no markup is.
+func TestKeyedRenderHTMLTable(t *testing.T) {
+	needKey(t)
+	bs, err := Parse([]byte(tiptapTable + "\n\n" + olderTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: bs}
+	want := []string{"H1", "H2", "H3", "Internal Issue", "Risk Ref. on Risk Register", "Issue 1", "Overview text", "R-1"}
+	bad := []string{"<table", "<td", "<th", "colspan", "style="}
+
+	pdf, err := Render("pdf", d)
+	if err != nil {
+		t.Fatalf("Render pdf: %v", err)
+	}
+	var texts []string
+	texts = append(texts, parsePDF(t, pdf).pages...)
+
+	dx, err := Render("docx", d)
+	if err != nil {
+		t.Fatalf("Render docx: %v", err)
+	}
+	doc, err := document.Read(bytes.NewReader(dx), int64(len(dx)))
+	if err != nil {
+		t.Fatalf("reading the DOCX back: %v", err)
+	}
+	var sb strings.Builder
+	for _, tb := range doc.Tables() {
+		for _, r := range tb.Rows() {
+			for _, c := range r.Cells() {
+				sb.WriteString(cellText(c) + "\n")
+			}
+		}
+	}
+	for _, p := range doc.Paragraphs() {
+		sb.WriteString(paraText(p) + "\n")
+	}
+	for name, all := range map[string]string{"pdf": strings.Join(texts, "\n"), "docx": sb.String()} {
+		for _, w := range want {
+			if !strings.Contains(all, w) {
+				t.Errorf("%s lacks %q", name, w)
+			}
+		}
+		for _, b := range bad {
+			if strings.Contains(all, b) {
+				t.Errorf("%s has markup %q", name, b)
+			}
+		}
 	}
 }

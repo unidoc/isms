@@ -192,3 +192,34 @@ func TestDraftHeaderLineOnEveryPage(t *testing.T) {
 		}
 	}
 }
+
+// An editor table (HTML in the markdown) is drawn as a table of its own size,
+// not printed as markup. The extracted text is checked in the keyed test.
+func TestLayoutHTMLTable(t *testing.T) {
+	bs, err := Parse([]byte(tiptapTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: bs}
+	r := buildWith(t, "", d)
+	if len(r.c.Errors) > 0 {
+		t.Errorf("layout errors, first: %v", r.c.Errors[0])
+	}
+	vs := r.blocks(d.Blocks, ctx{})
+	if len(vs) != 1 {
+		t.Fatalf("drawables = %d, want 1 table", len(vs))
+	}
+	tb, ok := vs[0].(*creator.Table)
+	if !ok {
+		t.Fatalf("drawable is %T, want a table", vs[0])
+	}
+	if tb.Cols() != 3 || tb.Rows() != 2 || !tb.HasHeader() {
+		t.Errorf("table is %d cols x %d rows, header %v; want 3 x 2 with a header", tb.Cols(), tb.Rows(), tb.HasHeader())
+	}
+	// A table with no header row keeps all its columns.
+	nb, _ := Parse([]byte(tbl("<tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td><td>e</td></tr>")))
+	nr := buildWith(t, "", &ExportDoc{Blocks: nb})
+	if nt := nr.blocks(nb, ctx{})[0].(*creator.Table); nt.Cols() != 3 || nt.HasHeader() {
+		t.Errorf("headerless table: %d cols, header %v", nt.Cols(), nt.HasHeader())
+	}
+}

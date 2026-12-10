@@ -143,6 +143,9 @@ func buildTable(t *html.Node) ([]Block, bool) {
 		}
 	}
 	walkRows(t)
+	if len(rows) == 0 {
+		return nil, false // nothing to draw: the source stays as text
+	}
 
 	// Occupancy grid: a cell takes the first free slot of its row, and its
 	// column and row spans mark the slots it covers as taken.
@@ -252,6 +255,22 @@ type flow struct {
 	runs   []Inline
 	space  bool // the last run ended in a space, or there is none yet
 	fresh  bool // set once any inline was added (so "start of paragraph" holds)
+	// The text run being built is held here and added to runs when the style
+	// changes or the paragraph ends, so many small text nodes cost linear time.
+	pend    strings.Builder
+	pendSt  Text
+	hasPend bool
+}
+
+// commit moves the pending text run into runs.
+func (f *flow) commit() {
+	if f.hasPend {
+		t := f.pendSt
+		t.Text = f.pend.String()
+		f.runs = append(f.runs, t)
+		f.pend.Reset()
+		f.hasPend = false
+	}
 }
 
 func (f *flow) done() []Block {
@@ -263,6 +282,7 @@ func (f *flow) done() []Block {
 // trimmed, and a paragraph with no text at all (the editor's empty <p></p>) is
 // dropped.
 func (f *flow) flush() {
+	f.commit()
 	runs := f.runs
 	f.runs, f.space, f.fresh = nil, false, false
 	for len(runs) > 0 {
@@ -314,15 +334,12 @@ func (f *flow) add(s string, st hstyle, verbatim bool) {
 	}
 	f.fresh = true
 	f.space = strings.HasSuffix(s, " ")
-	t := Text{Text: s, Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code}
-	if n := len(f.runs); n > 0 {
-		if prev, ok := f.runs[n-1].(Text); ok && sameStyle(prev, t) {
-			prev.Text += t.Text
-			f.runs[n-1] = prev
-			return
-		}
+	t := Text{Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code}
+	if f.hasPend && !sameStyle(f.pendSt, t) {
+		f.commit()
 	}
-	f.runs = append(f.runs, t)
+	f.pendSt, f.hasPend = t, true
+	f.pend.WriteString(s)
 }
 
 func collapseSpace(s string) string {
@@ -365,9 +382,13 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 	switch n.DataAtom {
 	case atom.Script, atom.Style:
 		// Never interpreted and never printed.
-	case atom.P, atom.Div, atom.Td, atom.Th, atom.Tr, atom.Tbody, atom.Thead, atom.Tfoot, atom.Table, atom.Caption:
+	case atom.P, atom.Div, atom.Td, atom.Th, atom.Tr, atom.Tbody, atom.Thead, atom.Tfoot, atom.Table, atom.Caption,
+		atom.Address, atom.Article, atom.Aside, atom.Dd, atom.Details, atom.Dl, atom.Dt, atom.Fieldset, atom.Figcaption,
+		atom.Figure, atom.Footer, atom.Form, atom.Header, atom.Hgroup, atom.Legend, atom.Li, atom.Main, atom.Menu,
+		atom.Nav, atom.Section, atom.Summary:
 		// A block: ends the paragraph before and after. A nested table lands
-		// here, so it is flattened into its cells' paragraphs.
+		// here, so it is flattened into its cells' paragraphs; the HTML block
+		// elements that are not otherwise read keep their words apart.
 		f.flush()
 		f.children(n, st, depth)
 		f.flush()
@@ -390,16 +411,37 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 				}
 			}
 		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			if c.Type == html.ElementNode && c.DataAtom == atom.Li {
-				var lf flow
-				lf.children(c, st, depth)
-				l.Items = append(l.Items, ListItem{Blocks: lf.done()})
+		// Items become the list; anything else inside it (text, paragraphs) is
+		// kept, in order, around the list's pieces.
+		var items []ListItem
+		start := l.Start
+		emit := func() {
+			if len(items) > 0 {
+				part := l
+				part.Start, part.Items = start, items
+				if l.Ordered {
+					start += len(items)
+				}
+				f.blocks = append(f.blocks, part)
+				items = nil
 			}
 		}
-		if len(l.Items) > 0 {
-			f.blocks = append(f.blocks, l)
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if c.Type == html.ElementNode && c.DataAtom == atom.Li {
+				f.flush()
+				var lf flow
+				lf.children(c, st, depth)
+				items = append(items, ListItem{Blocks: lf.done()})
+				continue
+			}
+			if c.Type != html.ElementNode && strings.Trim(c.Data, " \t\n\f\r") == "" || c.Type == html.CommentNode {
+				continue
+			}
+			emit()
+			f.node(c, st, depth)
 		}
+		f.flush()
+		emit()
 	case atom.Blockquote:
 		f.flush()
 		var qf flow
@@ -414,6 +456,7 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 		f.flush()
 		f.blocks = append(f.blocks, Rule{})
 	case atom.Br:
+		f.commit()
 		f.runs = append(f.runs, LineBreak{Hard: true})
 		f.space, f.fresh = true, true
 	case atom.Img:
@@ -444,7 +487,9 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 	}
 }
 
-// textOf is the text content of a node, scripts and styles excluded.
+// textOf is the text content of a node as plain text: scripts and styles are
+// left out, an img gives its alt, a br a line feed, and a block element is set
+// off by line feeds so its words do not run into its neighbours'.
 func textOf(n *html.Node) string {
 	var sb strings.Builder
 	var walk func(*html.Node)
@@ -452,13 +497,42 @@ func textOf(n *html.Node) string {
 		switch {
 		case n.Type == html.TextNode:
 			sb.WriteString(n.Data)
-		case n.Type == html.ElementNode && (n.DataAtom == atom.Script || n.DataAtom == atom.Style):
+		case n.Type != html.ElementNode:
+		case n.DataAtom == atom.Script || n.DataAtom == atom.Style:
+		case n.DataAtom == atom.Br:
+			sb.WriteString("\n")
+		case n.DataAtom == atom.Img:
+			for _, a := range n.Attr {
+				if a.Key == "alt" {
+					sb.WriteString(a.Val)
+				}
+			}
 		default:
+			blk := isBlockAtom(n.DataAtom)
+			if blk {
+				sb.WriteString("\n")
+			}
 			for c := n.FirstChild; c != nil; c = c.NextSibling {
 				walk(c)
+			}
+			if blk {
+				sb.WriteString("\n")
 			}
 		}
 	}
 	walk(n)
 	return sb.String()
+}
+
+// isBlockAtom reports the elements that start and end a line of text.
+func isBlockAtom(a atom.Atom) bool {
+	switch a {
+	case atom.P, atom.Div, atom.Td, atom.Th, atom.Tr, atom.Tbody, atom.Thead, atom.Tfoot, atom.Table, atom.Caption,
+		atom.Address, atom.Article, atom.Aside, atom.Dd, atom.Details, atom.Dl, atom.Dt, atom.Fieldset, atom.Figcaption,
+		atom.Figure, atom.Footer, atom.Form, atom.Header, atom.Hgroup, atom.Legend, atom.Li, atom.Main, atom.Menu,
+		atom.Nav, atom.Section, atom.Summary, atom.H1, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6,
+		atom.Ul, atom.Ol, atom.Blockquote, atom.Hr:
+		return true
+	}
+	return false
 }

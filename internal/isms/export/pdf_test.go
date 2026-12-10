@@ -378,3 +378,45 @@ func TestLayoutOverlappingSpansDoNotOverlap(t *testing.T) {
 		}
 	}
 }
+
+// A list or quote in a cell too narrow for it never gets a negative or oversized
+// column fraction, and the cell falls back to a wrapping paragraph.
+func TestLayoutNarrowCellsNeverOverflow(t *testing.T) {
+	r := buildWith(t, "", &ExportDoc{})
+	list := List{Items: []ListItem{{Blocks: []Block{para(txt("Alpha beta gamma delta"))}}}}
+	quote := Quote{Blocks: []Block{para(txt("quoted text"))}}
+	for _, w := range []float64{5, 12.95, 40} {
+		for _, v := range r.blocks([]Block{list, quote}, ctx{width: w, size: 9.5}) {
+			tb, ok := v.(*creator.Table)
+			if !ok {
+				continue
+			}
+			var sum float64
+			for _, f := range tb.GetColumnWidths() {
+				if f <= 0 || f >= 1 {
+					t.Errorf("width %.1f: column fraction %v outside (0,1)", w, f)
+				}
+				sum += f
+			}
+			if sum < 0.999 || sum > 1.001 {
+				t.Errorf("width %.1f: fractions sum to %v", w, sum)
+			}
+		}
+	}
+	// 12 columns: the list cell is about 13 pt wide, so it is drawn as a paragraph.
+	var sb strings.Builder
+	sb.WriteString(`<table><tbody><tr><td><ul><li>Alpha beta gamma delta</li></ul></td>`)
+	for i := 0; i < 11; i++ {
+		sb.WriteString(`<td>word word word word word word word word word word word word</td>`)
+	}
+	sb.WriteString(`</tr></tbody></table>`)
+	tb := htmlTableDrawable(t, sb.String())
+	if _, ok := cellAt(tb, 0, 0).GetContent().(*creator.StyledParagraph); !ok {
+		t.Errorf("a narrow list cell holds %T, want a wrapping StyledParagraph", cellAt(tb, 0, 0).GetContent())
+	}
+	// A roomy cell keeps its blocks.
+	wide := htmlTableDrawable(t, `<table><tbody><tr><td><ul><li>a</li></ul></td><td>b</td></tr></tbody></table>`)
+	if _, ok := cellAt(wide, 0, 0).GetContent().(*creator.Division); !ok {
+		t.Errorf("a roomy list cell holds %T, want a Division", cellAt(wide, 0, 0).GetContent())
+	}
+}

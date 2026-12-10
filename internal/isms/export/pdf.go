@@ -643,7 +643,7 @@ func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
 // listRow is one list item's first line: marker and text.
 func (r *pdfRender) listRow(marker string, text *creator.StyledParagraph, cx ctx) *creator.Table {
 	t := r.c.NewTable(2)
-	frac := listMarkerMM * creator.PPMM / (r.avail(cx) - cx.indent)
+	frac := clampFrac(listMarkerMM * creator.PPMM / (r.avail(cx) - cx.indent))
 	_ = t.SetColumnWidths(frac, 1-frac)
 	t.SetMargins(cx.indent, 0, 0, 0)
 	mp := r.textPara(marker, r.body(cx).face, r.body(cx).size, colText)
@@ -789,6 +789,39 @@ func (r *pdfRender) cellPara(c Cell, head bool, al creator.CellHorizontalAlignme
 // cellContent is the drawable for a cell of the given width in points: a
 // paragraph for a pipe cell or a cell holding one paragraph, else a Division of
 // its blocks at the cell's size.
+// minTextWidth is the narrowest text column, in points, that blocks are drawn
+// in; a cell narrower than its blocks need is drawn as a wrapping paragraph.
+const minTextWidth = 30.0
+
+// clampFrac keeps a marker or bar column's share of its row inside (0, 1), so a
+// narrow container never gets a negative or oversized column.
+func clampFrac(f float64) float64 {
+	if f != f || f <= 0 {
+		return 0.01
+	}
+	return min(f, 0.6)
+}
+
+// widthNeeded is the width in points the blocks need to be drawn natively: a
+// list needs its marker column, an indent per level and some text, a quote its
+// bar. Paragraphs and code wrap at any width.
+func widthNeeded(bs []Block) float64 {
+	need := 0.0
+	for _, b := range bs {
+		switch b := b.(type) {
+		case List:
+			inner := 0.0
+			for _, it := range b.Items {
+				inner = max(inner, widthNeeded(it.Blocks))
+			}
+			need = max(need, listMarkerMM*creator.PPMM+max(minTextWidth, inner+indentMM*creator.PPMM))
+		case Quote:
+			need = max(need, 9+max(minTextWidth, widthNeeded(b.Blocks)))
+		}
+	}
+	return need
+}
+
 func (r *pdfRender) cellContent(c Cell, head bool, al creator.CellHorizontalAlignment, width float64) creator.VectorDrawable {
 	one := len(c.Blocks) == 0
 	if len(c.Blocks) == 1 {
@@ -796,6 +829,9 @@ func (r *pdfRender) cellContent(c Cell, head bool, al creator.CellHorizontalAlig
 	}
 	if one {
 		return r.cellPara(c, head, al)
+	}
+	if width < widthNeeded(c.Blocks) {
+		return r.cellPara(c, head, al) // too narrow for the blocks: wrap as text
 	}
 	cx := ctx{width: width, size: 9.5, bold: head}
 	vs := r.blocks(c.Blocks, cx)
@@ -891,11 +927,11 @@ func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
 	inner := cx
 	inner.indent = 0
 	if cx.width > 0 { // inside a table cell: the bar and the text's left margin
-		inner.width = cx.width - cx.indent - 9
+		inner.width = max(cx.width-cx.indent-9, minTextWidth)
 	}
 	for _, v := range r.blocks(q.Blocks, inner) {
 		t := r.c.NewTable(2)
-		barW := 3.0 / (r.avail(cx) - cx.indent)
+		barW := clampFrac(3.0 / (r.avail(cx) - cx.indent))
 		_ = t.SetColumnWidths(barW, 1-barW)
 		t.SetMargins(cx.indent, 0, 0, 0)
 		bar := t.NewCell()

@@ -595,3 +595,48 @@ func TestKeyedRenderTablePageBreaks(t *testing.T) {
 		})
 	}
 }
+
+// A list in a narrow column stays inside its cell: it is wrapped as text when
+// the cell is too narrow for a bullet and a text column.
+func TestKeyedRenderNarrowBlockCells(t *testing.T) {
+	needKey(t)
+	for _, n := range []int{12, 6} {
+		t.Run(fmt.Sprintf("%d-columns", n), func(t *testing.T) {
+			var sb strings.Builder
+			sb.WriteString(`<table><tbody><tr><td><ul><li>Alpha beta gamma delta</li></ul></td>`)
+			for i := 1; i < n; i++ {
+				fmt.Fprintf(&sb, `<td>N%dstart word word word word word word word word word word word word</td>`, i)
+			}
+			sb.WriteString(`</tr></tbody></table>`)
+			bs, err := Parse([]byte(sb.String()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: bs}
+			b, err := Render("pdf", d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeKeyedOut(t, fmt.Sprintf("narrow-%d.pdf", n), b)
+			p := parsePDF(t, b)
+			all := strings.Join(p.pages, "\n")
+			for i := 1; i < n && i < 10; i++ { // longer names wrap in a 12-column table
+				if w := fmt.Sprintf("N%dstart", i); !strings.Contains(all, w) {
+					t.Errorf("%q is missing (its cell was overprinted or lost)", w)
+				}
+			}
+			if n == 6 {
+				// The cell is too narrow for a list, so it is wrapped text; either way it
+				// stays left of the next cell.
+				delta, ok1 := p.bbox("delta")
+				next, ok2 := p.bbox("N1start")
+				if !ok1 || !ok2 {
+					t.Fatal("list text or the next cell not found")
+				}
+				if delta.Urx > next.Llx {
+					t.Errorf("the list text ends at %.0f, past the next cell's start at %.0f", delta.Urx, next.Llx)
+				}
+			}
+		})
+	}
+}

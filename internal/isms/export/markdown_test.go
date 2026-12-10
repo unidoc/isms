@@ -409,7 +409,20 @@ c</code></pre><hr><p>z</p></td></tr>`),
 		{"colspan with nothing above is kept",
 			tbl(`<tr><td colspan="3">w</td></tr><tr><td>a</td><td>b</td><td>c</td></tr>`),
 			`TABLE{h:;a:;r:{P["w"]}@3x1||/{P["a"]}|{P["b"]}|{P["c"]};c:3}`},
-		{"empty table has no rows", `<table></table>`, `TABLE{h:;a:;r:;c:0}`},
+		{"list content outside li is kept, in order",
+			tbl(`<tr><td><ul><p>lostP</p>lostText<li>y</li></ul></td><td><ul>onlytext</ul></td></tr>`),
+			`TABLE{h:;a:;r:{P["lostP"] P["lostText"] UL[<P["y"]>]}|{P["onlytext"]};c:2}`},
+		{"text after list items", tbl(`<tr><td><ul><li>a</li>tail<li>b</li></ul></td></tr>`),
+			`TABLE{h:;a:;r:{UL[<P["a"]>] P["tail"] UL[<P["b"]>]};c:1}`},
+		{"definition list does not glue", tbl(`<tr><td><dl><dt>t</dt><dd>d</dd></dl></td></tr>`),
+			`TABLE{h:;a:;r:{P["t"] P["d"]};c:1}`},
+		{"details does not glue", tbl(`<tr><td><details><summary>s</summary>d</details></td></tr>`),
+			`TABLE{h:;a:;r:{P["s"] P["d"]};c:1}`},
+		{"br inside pre keeps the break", tbl(`<tr><td><pre>a<br>b</pre></td></tr>`),
+			`TABLE{h:;a:;r:{CODE()"a\nb"};c:1}`},
+		{"text past the depth limit keeps alt and separators",
+			tbl(`<tr><td>` + strings.Repeat("<div>", 150) + `<p>one</p><p>two</p><img alt="ALT"><br>three` + strings.Repeat("</div>", 150) + `</td></tr>`),
+			`TABLE{h:;a:;r:{P["one two ALT three"]};c:1}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -437,6 +450,8 @@ func TestParseHTMLNotATableStaysText(t *testing.T) {
 		{"mis-nested", `<table><tbody><tr><td>a</tr></td></tbody></table>`},
 		{"tr outside", `<table><tr><td>a</td></tr></tbody></table>`},
 		{"prefix is not table", `<tablex><tr><td>a</td></tr></tablex></table>`},
+		{"no rows", `<table></table>`},
+		{"caption only", `<table><caption>c</caption></table>`},
 		{"comment after", tbl("<tr><td>a</td></tr>") + `<!-- x -->`},
 	}
 	for _, c := range cases {
@@ -576,5 +591,28 @@ func TestParseHTMLTableHugeGridRefusedEarly(t *testing.T) {
 	// 50 x 2000 grid it asks for cost about 13 MB more before this was bounded.
 	if d := after.TotalAlloc - before.TotalAlloc; d > 8<<20 {
 		t.Errorf("Parse allocated %d MB for a refused table", d>>20)
+	}
+}
+
+// Many same-style text nodes in one cell parse in linear time: 200k <span>a</span>
+// took seconds when each node copied the whole run. The bound is absolute and
+// generous (linear is about a tenth of it, quadratic several times over).
+func TestParseHTMLTableManyTextNodesIsLinear(t *testing.T) {
+	src := "<table><tbody><tr><td>" + strings.Repeat("<span>a</span>", 200_000) + "</td></tr></tbody></table>"
+	start := time.Now()
+	bs, err := Parse([]byte(src))
+	el := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, ok := bs[0].(Table)
+	if !ok {
+		t.Fatalf("got %T", bs[0])
+	}
+	if got := plainText(cellInlines(tb.Rows[0][0])); len(got) != 200_000 {
+		t.Errorf("text length = %d, want 200000", len(got))
+	}
+	if el > 2*time.Second {
+		t.Errorf("Parse took %s", el)
 	}
 }

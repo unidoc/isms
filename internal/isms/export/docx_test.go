@@ -422,3 +422,139 @@ func TestBuildDOCXHTMLTable(t *testing.T) {
 		}
 	}
 }
+
+// ---- spanned cells and block cells -------------------------------------------
+
+// lastTable builds an HTML table into a document and returns its table (the
+// cover and revision list come first).
+func lastTable(t *testing.T, html string) (document.Table, *document.Document) {
+	t.Helper()
+	bs, err := Parse([]byte(html))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := buildDOCX(&ExportDoc{Meta: richDoc("approved").Meta, Blocks: bs})
+	tabs := doc.Tables()
+	return tabs[len(tabs)-1], doc
+}
+
+func cellXML(t *testing.T, c document.Cell) string { return xmlOf(t, c.X()) }
+
+func TestBuildDOCXSpannedAndBlockCells(t *testing.T) {
+	tb, doc := lastTable(t, spanFixture)
+	rows := tb.Rows()
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4", len(rows))
+	}
+	for i, want := range []int{3, 3, 2, 3} { // wide cell takes 2 columns; row 3 has a continuation cell
+		if got := len(rows[i].Cells()); got != want {
+			t.Errorf("row %d has %d cells, want %d", i, got, want)
+		}
+	}
+	// (a) the wide cell
+	wide := cellXML(t, rows[2].Cells()[0])
+	if !strings.Contains(wide, `<w:gridSpan w:val="2">`) || !strings.Contains(cellText(rows[2].Cells()[0]), "wide") {
+		t.Errorf("wide cell: %s", wide)
+	}
+	// (b) the tall cell restarts a merge, the cell under it continues it
+	tall := cellXML(t, rows[2].Cells()[1])
+	if !strings.Contains(tall, `<w:vMerge w:val="restart">`) || !strings.Contains(cellText(rows[2].Cells()[1]), "tall") {
+		t.Errorf("tall cell: %s", tall)
+	}
+	cont := rows[3].Cells()
+	if len(cont) != 3 || !strings.Contains(cellXML(t, cont[2]), `<w:vMerge`) || strings.Contains(cellXML(t, cont[2]), `w:val="restart"`) {
+		t.Errorf("row under the rowspan cell: %d cells; last: %s", len(cont), cellXML(t, cont[len(cont)-1]))
+	}
+	if cellText(cont[0]) != "l3" || cellText(cont[1]) != "m3" {
+		t.Errorf("row 3 = %q %q", cellText(cont[0]), cellText(cont[1]))
+	}
+	if strings.Contains(cellXML(t, cont[0]), "vMerge") {
+		t.Error("a plain cell carries vMerge")
+	}
+	// (c) the multi-block cell
+	multi := rows[1].Cells()[0]
+	ps := multi.Paragraphs()
+	if len(ps) != 4 {
+		t.Fatalf("multi-block cell has %d paragraphs, want 4 (two paragraphs, two list items)", len(ps))
+	}
+	if paraText(ps[0]) != "one" || paraText(ps[1]) != "two" || paraText(ps[2]) != "x" || paraText(ps[3]) != "y" {
+		t.Errorf("paragraphs: %q %q %q %q", paraText(ps[0]), paraText(ps[1]), paraText(ps[2]), paraText(ps[3]))
+	}
+	if x := xmlOf(t, ps[2].X()); !strings.Contains(x, "<w:numPr>") {
+		t.Errorf("list paragraph has no numbering: %s", x)
+	}
+	if x := xmlOf(t, ps[0].X()); strings.Contains(x, "<w:numPr>") {
+		t.Error("a plain paragraph is numbered")
+	}
+	// every cell ends in a paragraph (Word needs it)
+	for _, row := range rows {
+		for _, c := range row.Cells() {
+			if x := cellXML(t, c); !strings.HasSuffix(x, "</w:p></CT_Tc>") {
+				t.Errorf("a cell does not end in a paragraph: %s", x)
+			}
+		}
+	}
+	// the grid has one entry per column
+	if g := tb.X().TblGrid; g == nil || len(g.GridCol) != 3 {
+		t.Errorf("grid columns = %v", g)
+	}
+	_ = doc
+}
+
+func TestBuildDOCXHeaderCellNeverMergesRows(t *testing.T) {
+	tb, _ := lastTable(t, `<table><tbody><tr><th rowspan="2">H</th><th>I</th></tr><tr><td>a</td><td>b</td></tr></tbody></table>`)
+	rows := tb.Rows()
+	if strings.Contains(xmlOf(t, rows[0].X()), "vMerge") {
+		t.Error("the header row has a vertical merge")
+	}
+	if len(rows[1].Cells()) != 3 {
+		t.Fatalf("body row has %d cells, want 3", len(rows[1].Cells()))
+	}
+	if c := rows[1].Cells()[0]; cellText(c) != "" || strings.Contains(cellXML(t, c), "vMerge") {
+		t.Errorf("the cell under the header cell is not a plain empty cell: %s", cellXML(t, c))
+	}
+}
+
+func TestBuildDOCXEmptyCellIsACell(t *testing.T) {
+	tb, _ := lastTable(t, `<table><tbody><tr><td><p></p></td><td>x</td></tr></tbody></table>`)
+	if got := len(tb.Rows()[0].Cells()); got != 2 {
+		t.Errorf("cells = %d, want 2", got)
+	}
+}
+
+// A heading inside a cell is bold text: a heading style would put it in Word's
+// Navigation Pane and contents list.
+func TestBuildDOCXCellHeadingHasNoHeadingStyle(t *testing.T) {
+	tb, _ := lastTable(t, `<table><tbody><tr><td><h2>Title</h2><p>body</p></td></tr></tbody></table>`)
+	c := tb.Rows()[0].Cells()[0]
+	x := cellXML(t, c)
+	if strings.Contains(x, "Heading") {
+		t.Errorf("a cell paragraph has a heading style: %s", x)
+	}
+	if !strings.Contains(xmlOf(t, c.Paragraphs()[0].X()), "<w:b>") && !strings.Contains(xmlOf(t, c.Paragraphs()[0].X()), "<w:b ") {
+		t.Errorf("the heading is not bold: %s", xmlOf(t, c.Paragraphs()[0].X()))
+	}
+}
+
+// The body is as before: a pipe table has no merges and keeps its spacing, and
+// nothing has been added to a cell it should not.
+func TestBuildDOCXRichDocBodyUnchanged(t *testing.T) {
+	doc := buildDOCX(richDoc("approved"))
+	body := xmlOf(t, doc.X().Body)
+	for _, s := range []string{"gridSpan", "vMerge"} {
+		if strings.Contains(body, s) {
+			t.Errorf("the rich document has %s", s)
+		}
+	}
+	tabs := doc.Tables()
+	tb := tabs[len(tabs)-1]
+	for _, c := range tb.Rows()[1].Cells() {
+		if len(c.Paragraphs()) != 1 {
+			t.Errorf("a pipe cell has %d paragraphs", len(c.Paragraphs()))
+		}
+		x := xmlOf(t, c.Paragraphs()[0].X())
+		if !strings.Contains(x, `<w:spacing w:before="40" w:after="40">`) {
+			t.Errorf("pipe cell spacing changed: %s", x)
+		}
+	}
+}

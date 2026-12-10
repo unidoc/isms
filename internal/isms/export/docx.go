@@ -132,6 +132,27 @@ type docxRender struct {
 	brand color.Color
 	// pageBreak makes the next paragraph start a new page.
 	pageBreak bool
+	// host receives the paragraphs the block writers add: nil is the body, a
+	// table cell while one is being written. base is the text style those
+	// blocks start from (zero in the body).
+	host paraHost
+	base dxStyle
+}
+
+// paraHost is where paragraphs go: the document body or a table cell.
+type paraHost interface {
+	AddParagraph() document.Paragraph
+	Paragraphs() []document.Paragraph
+}
+
+// inCell reports whether blocks are being written into a table cell.
+func (r *docxRender) inCell() bool { return r.host != nil }
+
+func (r *docxRender) paras() []document.Paragraph {
+	if r.host != nil {
+		return r.host.Paragraphs()
+	}
+	return r.doc.Paragraphs()
 }
 
 // buildDOCX builds the document in memory. It needs no licence; Save is what the
@@ -292,6 +313,9 @@ func (r *docxRender) inlines(p document.Paragraph, ins []Inline, base dxStyle) {
 
 // para adds a body paragraph, starting a new page when one is pending.
 func (r *docxRender) para() document.Paragraph {
+	if r.host != nil { // a cell never carries a page break
+		return r.host.AddParagraph()
+	}
 	p := r.doc.AddParagraph()
 	if r.pageBreak {
 		p.Properties().SetPageBreakBefore(true)
@@ -361,6 +385,9 @@ func (r *docxRender) cover() {
 
 // spacer is an empty paragraph with the given space after it, in points.
 func (r *docxRender) spacer(pt float64) {
+	if r.inCell() { // no trailing empty paragraph inside a cell
+		return
+	}
 	p := r.para()
 	p.SetAfterSpacing(pts(pt))
 }
@@ -457,6 +484,11 @@ func (r *docxRender) cell(c document.Cell, widthPct float64, shade bool) documen
 	return p
 }
 
+// tableBlock writes a table from the shared grid (Table.slots). A cell with a
+// column span is one w:tc with a grid span; a cell with a row span starts a
+// vertical merge, and each row below gets a continuation cell in that column.
+// A cell holding more than one paragraph (or a list, code, a quote) gets its
+// blocks written into it.
 func (r *docxRender) tableBlock(tb Table) {
 	if r.pageBreak {
 		r.spacer(0) // a table cannot carry a page break itself
@@ -475,30 +507,93 @@ func (r *docxRender) tableBlock(tb Table) {
 		}
 		return wml.ST_JcLeft
 	}
-	row := func(cells []Cell, head bool) {
+	// width is the share of the table, in percent, of columns i to i+n-1.
+	width := func(i, n int) float64 {
+		w := 0.0
+		for _, v := range widths[i : i+n] {
+			w += v
+		}
+		return w * 100
+	}
+	type merge struct{ left, cols int }
+	pend := make([]*merge, cols) // by the origin's column
+	for ri, row := range tb.slots() {
+		head := ri == 0 && len(tb.Header) > 0
 		tr := t.AddRow()
 		tr.Properties().SetCantSplit(true)
 		if head {
 			tr.Properties().SetTblHeader(true) // repeats on every page the table spans
 		}
-		for i := 0; i < cols; i++ {
-			var c Cell
-			if i < len(cells) {
-				c = cells[i]
+		for i := 0; i < cols; {
+			if m := pend[i]; m != nil {
+				// The merged cell above continues here.
+				tc := tr.AddCell()
+				cp := tc.Properties()
+				cp.SetWidthPercent(width(i, m.cols))
+				if m.cols > 1 {
+					cp.SetColumnSpan(m.cols)
+				}
+				cp.SetVerticalMerge(wml.ST_MergeContinue)
+				tc.AddParagraph()
+				if m.left--; m.left == 0 {
+					pend[i] = nil
+				}
+				i += m.cols
+				continue
 			}
-			p := r.cell(tr.AddCell(), widths[i]*100, head)
-			p.SetAlignment(jc(i))
-			r.inlines(p, cellInlines(c), dxStyle{size: 9.5, bold: head})
+			sl := row[i]
+			if sl.Covered { // under a span that is not tracked: nothing to draw
+				i++
+				continue
+			}
+			tc := tr.AddCell()
+			r.tableCell(tc, sl.Cell, head, width(i, sl.Cols), jc(i))
+			cp := tc.Properties()
+			if sl.Cols > 1 {
+				cp.SetColumnSpan(sl.Cols)
+			}
+			if sl.Rows > 1 {
+				cp.SetVerticalMerge(wml.ST_MergeRestart)
+				pend[i] = &merge{left: sl.Rows - 1, cols: sl.Cols}
+			}
+			i += sl.Cols
 		}
-	}
-	if len(tb.Header) > 0 {
-		row(tb.Header, true)
-	}
-	for _, rw := range tb.Rows {
-		row(rw, false)
 	}
 	setGrid(t, widths)
 	r.spacer(2)
+}
+
+// tableCell fills a cell: one paragraph for a pipe cell or a cell holding one
+// paragraph, else its blocks at the cell's text size (header cells bold).
+func (r *docxRender) tableCell(tc document.Cell, c Cell, head bool, widthPct float64, jc wml.ST_Jc) {
+	one := len(c.Blocks) == 0
+	if len(c.Blocks) == 1 {
+		_, one = c.Blocks[0].(Paragraph)
+	}
+	st := dxStyle{size: 9.5, bold: head}
+	if one {
+		p := r.cell(tc, widthPct, head)
+		p.SetAlignment(jc)
+		r.inlines(p, cellInlines(c), st)
+		return
+	}
+	cp := tc.Properties()
+	cp.SetWidthPercent(widthPct)
+	if head {
+		cp.SetShading(wml.ST_ShdClear, color.Auto, dxHead)
+	}
+	prevHost, prevBase := r.host, r.base
+	defer func() { r.host, r.base = prevHost, prevBase }()
+	r.host, r.base = tc, st
+	r.blocks(c.Blocks, 0)
+	ps := tc.Paragraphs()
+	if len(ps) == 0 { // a cell must end in a paragraph
+		p := tc.AddParagraph()
+		r.inlines(p, cellInlines(c), st)
+		ps = tc.Paragraphs()
+	}
+	ps[0].SetBeforeSpacing(pts(2))
+	ps[len(ps)-1].SetAfterSpacing(pts(2))
 }
 
 // ---- header, footer, watermark ----------------------------------------------
@@ -606,12 +701,22 @@ func (r *docxRender) blocks(bs []Block, ind measurement.Distance) {
 			p := r.para()
 			r.indent(p, ind)
 			p.SetAfterSpacing(pts(6))
-			r.inlines(p, b.Inlines, dxStyle{})
+			r.inlines(p, b.Inlines, r.base)
 		case List:
 			r.list(b, 0, ind)
 		case CodeBlock:
 			r.codeBlock(b, ind)
 		case Table:
+			if r.inCell() { // the parser never nests a table; keep its text
+				p := r.para()
+				for _, row := range append([][]Cell{b.Header}, b.Rows...) {
+					for _, c := range row {
+						r.inlines(p, cellInlines(c), r.base)
+						r.text(p, " ", r.base)
+					}
+				}
+				continue
+			}
 			r.tableBlock(b)
 		case Quote:
 			r.quote(b, ind)
@@ -636,6 +741,14 @@ func (r *docxRender) heading(h Heading, ind measurement.Distance) {
 		lv = 6
 	}
 	p := r.para()
+	if r.inCell() {
+		// A heading style would reach Word's Navigation Pane and contents list.
+		st := r.base
+		st.bold = true
+		p.SetAfterSpacing(pts(2))
+		r.inlines(p, h.Inlines, st)
+		return
+	}
 	p.SetStyle(fmt.Sprintf("Heading%d", lv))
 	r.indent(p, ind)
 	r.inlines(p, h.Inlines, dxStyle{})
@@ -671,10 +784,10 @@ func (r *docxRender) codeBlock(cb CodeBlock, ind measurement.Distance) {
 
 // quote is a left border and an indent, in grey text.
 func (r *docxRender) quote(q Quote, ind measurement.Distance) {
-	n := len(r.doc.Paragraphs())
+	n := len(r.paras())
 	r.blocks(q.Blocks, ind+dxIndent)
 	g := dxGrey
-	for _, p := range r.doc.Paragraphs()[n:] {
+	for _, p := range r.paras()[n:] {
 		p.Borders().SetLeft(wml.ST_BorderSingle, dxBorder, 3*dxPt)
 		for _, run := range p.Runs() {
 			if run.X().RPr == nil || run.X().RPr.Color == nil {
@@ -703,11 +816,11 @@ func (r *docxRender) list(l List, depth int, ind measurement.Distance) {
 				p.SetAfterSpacing(pts(2))
 				switch it.Task {
 				case TaskChecked:
-					r.text(p, "[x] ", dxStyle{})
+					r.text(p, "[x] ", r.base)
 				case TaskUnchecked:
-					r.text(p, "[ ] ", dxStyle{})
+					r.text(p, "[ ] ", r.base)
 				}
-				r.inlines(p, pb.Inlines, dxStyle{})
+				r.inlines(p, pb.Inlines, r.base)
 				rest = rest[1:]
 				numbered = true
 			}

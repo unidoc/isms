@@ -522,3 +522,76 @@ func TestKeyedRenderLongSpannedTable(t *testing.T) {
 	}
 	t.Logf("pages: %d, table pages: %d", len(p.pages), tablePages)
 }
+
+// Page breaks through a merged group and through a cell taller than a page: no
+// text is lost, doubled or reported as a layout error.
+func TestKeyedRenderTablePageBreaks(t *testing.T) {
+	needKey(t)
+	paras := func(prefix string, n int) (string, []string) {
+		var sb strings.Builder
+		var tokens []string
+		for k := 1; k <= n; k++ {
+			tok := fmt.Sprintf("%s%02d", prefix, k)
+			fmt.Fprintf(&sb, "<p>%s words that make the paragraph a little longer</p>", tok)
+			tokens = append(tokens, tok)
+		}
+		return sb.String(), tokens
+	}
+	var group strings.Builder
+	var want []string
+	group.WriteString(`<table><tbody><tr><th>Item</th><th>Detail</th><th>Notes</th></tr>`)
+	for i := 1; i <= 24; i++ {
+		fmt.Fprintf(&group, `<tr><td>Q%02da</td><td>Q%02db</td><td>Q%02dc</td></tr>`, i, i, i)
+		want = append(want, fmt.Sprintf("Q%02da", i), fmt.Sprintf("Q%02db", i), fmt.Sprintf("Q%02dc", i))
+	}
+	for g := 1; g <= 4; g++ {
+		body, toks := paras(fmt.Sprintf("G%d_", g), 4)
+		want = append(want, toks...)
+		if g == 1 {
+			fmt.Fprintf(&group, `<tr><td rowspan="4">GROUP</td><td>%s</td><td>GN%d</td></tr>`, body, g)
+			want = append(want, "GROUP")
+		} else {
+			fmt.Fprintf(&group, `<tr><td>%s</td><td>GN%d</td></tr>`, body, g)
+		}
+		want = append(want, fmt.Sprintf("GN%d", g))
+	}
+	group.WriteString(`<tr><td>END1a</td><td>END1b</td><td>END1c</td></tr></tbody></table>`)
+	want = append(want, "END1a", "END1b", "END1c")
+
+	big, bigToks := paras("BIG", 80)
+	huge := `<table><tbody><tr><th>Item</th><th>Detail</th></tr><tr><td>HUGEa</td><td>` + big + `</td></tr><tr><td>AFTERa</td><td>AFTERb</td></tr></tbody></table>`
+	wantBig := append(bigToks, "HUGEa", "AFTERa", "AFTERb")
+
+	for _, c := range []struct {
+		name, html string
+		want       []string
+	}{{"group", group.String(), want}, {"taller-than-a-page", huge, wantBig}} {
+		t.Run(c.name, func(t *testing.T) {
+			bs, err := Parse([]byte(c.html))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: bs}
+			r, err := buildPDF(d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.c.Errors) > 0 {
+				t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
+			}
+			b, err := Render("pdf", d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeKeyedOut(t, "pagebreak-"+c.name+".pdf", b)
+			p := parsePDF(t, b)
+			all := strings.Join(p.pages, "\n")
+			for _, w := range c.want {
+				if n := strings.Count(all, w); n != 1 {
+					t.Errorf("%q appears %d times, want 1", w, n)
+				}
+			}
+			t.Logf("%s: %d pages", c.name, len(p.pages))
+		})
+	}
+}

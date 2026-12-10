@@ -2,6 +2,7 @@ package export
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -399,6 +400,15 @@ c</code></pre><hr><p>z</p></td></tr>`),
 		{"pretty printed equals one line",
 			"<table>\n  <colgroup>\n    <col>\n  </colgroup>\n  <tbody>\n    <tr>\n      <th>\n        H1\n      </th>\n      <th>H2</th>\n    </tr>\n    <tr>\n      <td>\n        <p>a\n   b</p>\n      </td>\n      <td> x <b>y</b>  z </td>\n    </tr>\n  </tbody>\n</table>",
 			`TABLE{h:{P["H1"]}|{P["H2"]};a:;r:{P["a b"]}|{P["x " "y"{b} " z"]};c:2}`},
+		{"colspan stops at a slot a rowspan above holds",
+			tbl(`<tr><td>a</td><td rowspan="2">b</td></tr><tr><td colspan="2">c</td></tr><tr><td>d</td><td>e</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}|{P["b"]}@1x2/{P["c"]}|/{P["d"]}|{P["e"]};c:2}`},
+		{"colspan from the left stops before a rowspan from above",
+			tbl(`<tr><td>a</td><td>b</td><td rowspan="2">r</td></tr><tr><td colspan="3">c</td></tr>`),
+			`TABLE{h:;a:;r:{P["a"]}|{P["b"]}|{P["r"]}@1x2/{P["c"]}@2x1||;c:3}`},
+		{"colspan with nothing above is kept",
+			tbl(`<tr><td colspan="3">w</td></tr><tr><td>a</td><td>b</td><td>c</td></tr>`),
+			`TABLE{h:;a:;r:{P["w"]}@3x1||/{P["a"]}|{P["b"]}|{P["c"]};c:3}`},
 		{"empty table has no rows", `<table></table>`, `TABLE{h:;a:;r:;c:0}`},
 	}
 	for _, c := range cases {
@@ -532,5 +542,39 @@ c2</code></pre></td></tr>`)))
 	pc := Cell{Inlines: []Inline{Text{Text: "p"}}}
 	if dumpIn(cellInlines(pc)) != `"p"` {
 		t.Error("a pipe cell must read as its Inlines")
+	}
+}
+
+// A hostile grid (every cell colspan and rowspan 50) is refused, and refused
+// before anything is allocated for it: the check runs inside the placement loop.
+func TestParseHTMLTableHugeGridRefusedEarly(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("<table><tbody>")
+	for r := 0; r < 50; r++ {
+		sb.WriteString("<tr>")
+		for c := 0; c < 40; c++ {
+			sb.WriteString(`<td colspan="50" rowspan="50">x</td>`)
+		}
+		sb.WriteString("</tr>")
+	}
+	sb.WriteString("</tbody></table>")
+	src := sb.String()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	bs, err := Parse([]byte(src))
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bs) != 1 {
+		t.Fatalf("blocks = %d", len(bs))
+	}
+	if _, ok := bs[0].(Paragraph); !ok {
+		t.Errorf("got %T, want the source as text", bs[0])
+	}
+	// Reading and tokenising the 70 KB source costs a few MB; growing the
+	// 50 x 2000 grid it asks for cost about 13 MB more before this was bounded.
+	if d := after.TotalAlloc - before.TotalAlloc; d > 8<<20 {
+		t.Errorf("Parse allocated %d MB for a refused table", d>>20)
 	}
 }

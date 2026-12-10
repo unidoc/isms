@@ -558,3 +558,29 @@ func TestBuildDOCXRichDocBodyUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Overlapping spans never lose a cell: the wide cell is cut back to the free
+// slot, so every cell text is in the table exactly once.
+func TestBuildDOCXOverlappingSpansKeepEveryCell(t *testing.T) {
+	tb, _ := lastTable(t, `<table><tbody><tr><td>a</td><td rowspan="2">b</td></tr><tr><td colspan="2">c</td></tr><tr><td>d</td><td>e</td></tr></tbody></table>`)
+	var texts []string
+	for _, r := range tb.Rows() {
+		for _, c := range r.Cells() {
+			texts = append(texts, cellText(c))
+		}
+	}
+	for _, w := range []string{"a", "b", "c", "d", "e"} {
+		n := 0
+		for _, s := range texts {
+			if s == w {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%q appears %d times in %q", w, n, texts)
+		}
+	}
+	if rows := tb.Rows(); len(rows[2].Cells()) != 2 {
+		t.Errorf("last row has %d cells, want 2 (d and e)", len(rows[2].Cells()))
+	}
+}

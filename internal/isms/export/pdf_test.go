@@ -356,3 +356,25 @@ func TestColumnWidthsWithSpans(t *testing.T) {
 		t.Errorf("pipe widths = %v, want 1/3 and 2/3", pw)
 	}
 }
+
+// No two drawn cells cover the same slot, even when a colspan meets a rowspan.
+func TestLayoutOverlappingSpansDoNotOverlap(t *testing.T) {
+	for _, html := range []string{
+		`<table><tbody><tr><td>a</td><td rowspan="2">b</td></tr><tr><td colspan="2">c</td></tr><tr><td>d</td><td>e</td></tr></tbody></table>`,
+		`<table><tbody><tr><td>a</td><td>b</td><td rowspan="2">r</td></tr><tr><td colspan="3">c</td></tr></tbody></table>`,
+	} {
+		tb := htmlTableDrawable(t, html)
+		seen := map[[2]int]bool{}
+		for _, c := range tb.GetCells() {
+			r, k := c.GetPosition()
+			for rr := r; rr < r+c.GetRowspan(); rr++ {
+				for kk := k; kk < k+c.GetColspan(); kk++ {
+					if seen[[2]int{rr, kk}] {
+						t.Errorf("%s: slot (%d,%d) is covered twice", html, rr, kk)
+					}
+					seen[[2]int{rr, kk}] = true
+				}
+			}
+		}
+	}
+}

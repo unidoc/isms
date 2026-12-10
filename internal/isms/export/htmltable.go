@@ -154,14 +154,38 @@ func buildTable(t *html.Node) ([]Block, bool) {
 		cell Cell
 	}
 	var cells []placed
+	if len(rows) > maxGridCells {
+		return nil, false
+	}
 	for r, row := range rows {
 		c := 0
 		for _, hc := range row {
 			for c < len(taken[r]) && taken[r][c] {
 				c++
 			}
+			// A cell never covers a slot that is already taken: its column span
+			// stops at the first one in its row, and its row span at the first
+			// row where one of its slots is taken. So no two cells overlap.
 			cs := spanAttr(hc.n, "colspan")
+			for k := 1; k < cs; k++ {
+				if c+k < len(taken[r]) && taken[r][c+k] {
+					cs = k
+					break
+				}
+			}
 			rs := min(spanAttr(hc.n, "rowspan"), len(rows)-r)
+			for rr := r + 1; rr < r+rs; rr++ {
+				for cc := c; cc < c+cs && cc < len(taken[rr]); cc++ {
+					if taken[rr][cc] {
+						rs = rr - r
+						break
+					}
+				}
+			}
+			// Refuse an oversized grid before growing anything for it.
+			if c+cs > maxCols || max(cols, c+cs)*len(rows) > maxGridCells {
+				return nil, false
+			}
 			for rr := r; rr < r+rs; rr++ {
 				for len(taken[rr]) < c+cs {
 					taken[rr] = append(taken[rr], false)
@@ -176,9 +200,6 @@ func buildTable(t *html.Node) ([]Block, bool) {
 			c += cs
 			cols = max(cols, c)
 		}
-	}
-	if cols > maxCols || cols*len(rows) > maxGridCells {
-		return nil, false // keeps its source as text rather than allocate a huge grid
 	}
 	for r := range grid {
 		grid[r] = make([]Cell, cols)

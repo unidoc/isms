@@ -612,24 +612,35 @@ func (s *Server) handleForwardReview(c echo.Context) error {
 	if review.Status == "merged" || review.Status == "closed" {
 		return apiError(http.StatusBadRequest, CodeReviewWrongStatus, Status(review.Status))
 	}
+	// Forwarding only adds reviewers; it never changes the status. On an approved
+	// review the new assignment would stay pending while the review is mergeable
+	// (merge checks the status and policy only), so refuse it as send does.
+	if review.Status == "approved" {
+		return apiError(http.StatusConflict, CodeReviewAwaitingPublication)
+	}
 
-	// Add assignments + status update in a single transaction with RLS
+	// Add assignments in a single transaction with RLS
 	txErr := s.db.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		// Writes the status it just read: a conditional UPDATE that locks the
+		// row and fails if the review was approved, closed or merged since
+		// GetReview, so no pending assignment lands on it.
+		if err := db.UpdateReviewStatusFromTx(ctx, tx, orgID, id, review.Status, []string{review.Status}); err != nil {
+			return fmt.Errorf("checking review status: %w", err)
+		}
 		for _, reviewer := range req.Reviewers {
 			if err := db.AddReviewAssignmentTx(ctx, tx, orgID, id, reviewer); err != nil {
 				return fmt.Errorf("assigning reviewer %s: %w", reviewer, err)
-			}
-		}
-		if review.Status != "open" {
-			if err := db.UpdateReviewStatusFromTx(ctx, tx, orgID, id, "open", db.LiveReviewStatuses); err != nil {
-				return fmt.Errorf("updating review status: %w", err)
 			}
 		}
 		return nil
 	})
 	if txErr != nil {
 		if errors.Is(txErr, db.ErrReviewStatusChanged) {
-			return apiError(http.StatusConflict, CodeReviewAlreadyStatus, Status("closed"))
+			now := "closed"
+			if cur, getErr := s.db.GetReview(ctx, orgID, id); getErr == nil {
+				now = cur.Status
+			}
+			return apiError(http.StatusConflict, CodeReviewAlreadyStatus, Status(now))
 		}
 		return echo.NewHTTPError(http.StatusInternalServerError, txErr.Error())
 	}

@@ -3506,9 +3506,13 @@ paths:
       tags: [Reviews & Comments]
       summary: Forward a review to additional reviewers
       description: >-
-        Admin or manager only. 400 with code `review_wrong_status` for a closed or
-        merged review: forwarding never reopens a finished review. 409
-        (`review_already_status`) when it was closed meanwhile.
+        Admin or manager only. Only adds reviewers: it never changes the review's
+        status, so an open or changes-requested review keeps its status. 400 with
+        code `review_wrong_status` for a closed or merged review: forwarding never
+        reopens a finished review. 409 `review_awaiting_publication` for an
+        approved review (nothing is written; send does the same). 409
+        `review_already_status` when its status changed meanwhile (the status is
+        in the error params).
       parameters:
         - $ref: '#/components/parameters/id'
       requestBody:
@@ -3529,7 +3533,9 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '409':
-          description: The review was closed or merged meanwhile
+          description: >-
+            `review_awaiting_publication` (the review is approved), or
+            `review_already_status` (its status changed meanwhile)
 
   /documents/{docId}/reviews:
     post:

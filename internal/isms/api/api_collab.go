@@ -1150,8 +1150,9 @@ func (s *Server) handleAddReviewComment(c echo.Context) error {
 // and auto-transitions the review status based on all assignment statuses.
 func (s *Server) handleReviewApprove(c echo.Context) error {
 	// Anyone assigned to the review can approve/request changes. Admin/manager may also
-	// record a decision without an assignment — it counts toward the merge approval
-	// policy (db/approval_policies.go) but does not by itself advance the review.
+	// record a decision without an assignment — an approval counts toward the merge
+	// approval policy (db/approval_policies.go) but does not by itself advance the
+	// review; changes_requested/proposed_revision does move it to changes_requested.
 
 	orgID := getOrgID(c)
 	id, err := strconv.Atoi(c.Param("id"))

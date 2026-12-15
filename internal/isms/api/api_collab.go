@@ -1273,6 +1273,11 @@ func (s *Server) handleReviewApprove(c echo.Context) error {
 	// All DB writes in a single transaction with RLS: approval, decision record, assignment status, review status.
 	var newStatus string
 	txErr := s.db.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+		// Lock first: a forward or send that adds a reviewer waits for this
+		// transaction, or is waited for, so allApproved below sees its assignment.
+		if _, err := db.LockReviewTx(ctx, tx, orgID, id); err != nil {
+			return err
+		}
 		if err := db.AddApprovalTx(ctx, tx, orgID, approval); err != nil {
 			// Unique constraint on (org, review, approved_by, round) catches concurrent duplicate approvals.
 			var pgErr *pgconn.PgError
@@ -4521,6 +4526,11 @@ func (s *Server) handleReviewSend(c echo.Context) error {
 
 		// Review is still open — add all new reviewers atomically with RLS.
 		txErr := s.db.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
+			// Writes the status it just read: locks the row and fails if the
+			// review was approved, closed or merged since it was read (as forward).
+			if err := db.UpdateReviewStatusFromTx(ctx, tx, orgID, existingReview.ID, existingReview.Status, []string{existingReview.Status}); err != nil {
+				return fmt.Errorf("checking review status: %w", err)
+			}
 			for _, reviewer := range req.Reviewers {
 				if err := db.AddReviewAssignmentTx(ctx, tx, orgID, existingReview.ID, reviewer); err != nil {
 					return fmt.Errorf("assigning reviewer %s: %w", reviewer, err)
@@ -4529,6 +4539,13 @@ func (s *Server) handleReviewSend(c echo.Context) error {
 			return nil
 		})
 		if txErr != nil {
+			if errors.Is(txErr, db.ErrReviewStatusChanged) {
+				now := "closed"
+				if cur, getErr := s.db.GetReview(ctx, orgID, existingReview.ID); getErr == nil {
+					now = cur.Status
+				}
+				return apiError(http.StatusConflict, CodeReviewAlreadyStatus, Status(now))
+			}
 			return echo.NewHTTPError(http.StatusInternalServerError, txErr.Error())
 		}
 		// Post-commit: notifications (fire-and-forget)

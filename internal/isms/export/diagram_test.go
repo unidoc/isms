@@ -48,6 +48,9 @@ func TestParseDiagramLanguages(t *testing.T) {
 		{"```Mermaid\na\n```", true},
 		{"```MERMAID\na\n```", true},
 		{"```mermaid extra\na\n```", true},
+		{"```mermaid\twrap\na\n```", true}, // the web splits the info string at any white space
+		{"``` mermaid\na\n```", true},
+		{"```mermaidx\na\n```", false},
 		{"```go\na\n```", false},
 		{"```\na\n```", false},
 		{"    a\n    b", false},

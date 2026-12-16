@@ -124,6 +124,32 @@ styles avoid splitting a diagram across pages, remove the application container
 background, and invert the complete dark SVG palette to preserve text/shape
 contrast on white paper.
 
+## Export (PDF/DOCX)
+
+An exported file cannot hold the interactive SVG, so the browser draws each
+Mermaid diagram again for the export and sends it as a picture:
+
+1. The export dialog asks `GET /documents/:docId/export/diagrams` (same version
+   as the export) for the version's diagrams: a hash and the source of each.
+2. Each source is drawn offscreen with `exportMermaidConfig` in
+   `useMermaid.js`: the colourless `neutral` theme on a white background,
+   unlike the dark on-screen `mermaidConfig`. The SVG is sanitized as on screen,
+   then drawn on a canvas at twice its size (no side beyond 4000 pixels) and
+   saved as a PNG.
+3. The pictures go with `POST /documents/:docId/export` as multipart `diagram`
+   file parts whose file names are the hashes. The server accepts only PNG
+   within its limits, decodes and encodes each again, and pairs it with its
+   diagram by hash.
+
+Mermaid's `initialize()` is global, so every use of the renderer, on-screen and
+export, goes through one queue in `useMermaid.js`. An export render sets the
+export configuration and puts the dark one back, even when the render fails;
+an on-screen render never runs in between.
+
+A diagram without a picture prints a short placeholder, never its source. That
+is every diagram of an export made with the CLI or the plain API, and any
+diagram the browser could not draw (the dialog warns after the download).
+
 ## Adding a Markdown display surface
 
 For a new field that uses the canonical free-text Markdown model:
@@ -142,6 +168,7 @@ For a new field that uses the canonical free-text Markdown model:
 |---|---|
 | `web/test/useRenderMd.test.js` | Mermaid placeholder detection and unchanged ordinary code rendering |
 | `web/test/useMermaid.test.js` | Safe configuration, real syntax errors, SVG sanitization, unique IDs, rerendering, and overlapping lifecycle calls |
+| `web/test/useMermaidExport.test.js` | Export configuration, the render queue, restoring the dark configuration, PNG sizing |
 | `web/test/mermaidDirective.test.js` | Vue mounted/updated directive hooks |
 | `web/test/useMarkdownConvert.test.js` | Fence source, info-token, language, wrapping, and trailing-line round-trips |
 | `web/test/codeBlockMetadata.test.js` | TipTap preservation of Mermaid metadata |

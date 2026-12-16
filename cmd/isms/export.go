@@ -155,7 +155,9 @@ func exportPolicyCmd() *cobra.Command {
 			"ISMS server and downloaded; the server needs its export licence. Without -o the file\n" +
 			"is saved in the current directory under the server's name (never overwriting an\n" +
 			"existing file); -o <file> overwrites; -o - writes to stdout when it is not a terminal.\n" +
-			"--version picks an earlier version (default: the current working copy).",
+			"--version picks an earlier version (default: the current working copy).\n" +
+			"Mermaid diagrams print as a placeholder in a PDF or DOCX exported here; export from the\n" +
+			"web page to get the diagrams drawn.",
 		Example: "  isms export policy POL-AC-001\n" +
 			"  isms export policy POL-AC-001 --output policy.md\n" +
 			"  isms export policy POL-AC-001 --format pdf\n" +

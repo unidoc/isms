@@ -181,7 +181,9 @@ func (t Table) slots() [][]slot {
 // cellInlines returns the cell's content as one inline list: Inlines for a pipe
 // cell; for a cell with Blocks, the blocks' text with a hard line break between
 // blocks, list items marked "• " (ordered "1. ") and code kept as text. The
-// renderers print table cells this way until they draw block content natively.
+// renderers draw a cell's blocks natively; they use this for a cell holding one
+// paragraph, as the fallback when a PDF cell is too narrow for its blocks, and
+// to measure column widths.
 func cellInlines(c Cell) []Inline {
 	if len(c.Blocks) == 0 {
 		return c.Inlines

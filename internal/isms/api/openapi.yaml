@@ -3445,9 +3445,9 @@ paths:
       description: >-
         Records the caller's decision (`approved`, `changes_requested` or
         `proposed_revision`). 400 with code `review_wrong_status` for a closed or
-        merged review: a finished review is never brought back, and its status
-        change is conditional on it still being live (409 `review_already_status`
-        when it was closed meanwhile).
+        merged review: a finished review is never brought back. 409
+        `review_already_status` (the status is in the error params) when it was
+        closed or merged meanwhile; nothing is recorded then.
       parameters:
         - $ref: '#/components/parameters/id'
       requestBody:
@@ -3470,7 +3470,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The review was closed or merged while the decision was recorded
+          description: The review was closed or merged meanwhile; nothing was recorded
 
   /reviews/{id}/merge:
     post:
@@ -3511,8 +3511,10 @@ paths:
         code `review_wrong_status` for a closed or merged review: forwarding never
         reopens a finished review. 409 `review_awaiting_publication` for an
         approved review (nothing is written; send does the same). 409
-        `review_already_status` when its status changed meanwhile (the status is
-        in the error params).
+        `review_has_proposed_revision` for a changes-requested review that holds
+        a proposed revision: the author could accept and publish it without the
+        new reviewer. The status is checked under the review row lock, so a
+        decision, close or merge made meanwhile is seen.
       parameters:
         - $ref: '#/components/parameters/id'
       requestBody:
@@ -3535,7 +3537,8 @@ paths:
         '409':
           description: >-
             `review_awaiting_publication` (the review is approved), or
-            `review_already_status` (its status changed meanwhile)
+            `review_has_proposed_revision` (a proposed revision awaits the
+            author)
 
   /documents/{docId}/reviews:
     post:

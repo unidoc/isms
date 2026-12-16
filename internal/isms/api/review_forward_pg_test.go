@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 func (f *tdFx) forward(rid, reviewer string) tdResp {
@@ -206,5 +208,170 @@ func TestReviewApproveWaitsForConcurrentReviewerAdd(t *testing.T) {
 	}
 	if a := f.assignment(rid, newRev); a != "pending" {
 		t.Errorf("the added reviewer's assignment is %q, want pending", a)
+	}
+}
+
+func (f *tdFx) acceptAndMerge(rid string) tdResp {
+	f.t.Helper()
+	return f.call(f.s.handleAcceptAndMerge, http.MethodPost, "/api/v1/reviews/"+rid+"/accept-and-merge", `{}`, "admin", f.admin, "id", rid)
+}
+
+func (f *tdFx) forwardedRows(rid string) int {
+	f.t.Helper()
+	var n int
+	rawQuery(f.t, `SELECT count(*) FROM activity WHERE review_id = $1::int AND action = 'review_forwarded'`, []any{rid}, &n)
+	return n
+}
+
+// holdReviewRow opens a second transaction that locks the review row FOR UPDATE
+// and runs stmts in it. The caller commits it while a handler waits on the lock.
+func holdReviewRow(t *testing.T, rid string, stmts ...string) (context.Context, pgx.Tx) {
+	t.Helper()
+	ctx := context.Background()
+	conn := rawConn(t)
+	t.Cleanup(func() { conn.Close(ctx) })
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tx.Rollback(ctx) })
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM reviews WHERE id = $1::int FOR UPDATE`, rid); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range stmts {
+		if _, err := tx.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	return ctx, tx
+}
+
+// A changes_requested review that holds a proposed revision cannot be
+// forwarded: the author may accept and publish it at once, and accept-and-merge
+// does not wait for pending reviewers, so the new reviewer would be skipped.
+func TestReviewForwardProposedRevisionIsRefused(t *testing.T) {
+	f := newTDFx(t, "fw6", "fw-prop")
+	newRev := "new@fw6.test"
+	seedReviewUser(t, f.s, f.o.id, newRev, "contributor")
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+	f.mustOK(f.decide(rid, f.rev, "proposed_revision"), "propose a revision")
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		t.Fatalf("precondition: review is %s", st)
+	}
+
+	r := f.forward(rid, newRev)
+	if r.code != http.StatusConflict || !strings.Contains(r.body, CodeReviewHasProposedRevision) {
+		t.Errorf("forward with a proposed revision = %d %s, want 409 %s", r.code, r.body, CodeReviewHasProposedRevision)
+	}
+	if a := f.assignment(rid, newRev); a != "" {
+		t.Errorf("the new reviewer got an assignment (%s)", a)
+	}
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		t.Errorf("forwarding changed the review to %s, want changes_requested", st)
+	}
+	if n := f.forwardedRows(rid); n != 0 {
+		t.Errorf("a refused forward wrote %d activity rows", n)
+	}
+
+	// The author can still accept the proposal and publish.
+	f.mustOK(f.acceptAndMerge(rid), "accept and merge")
+	if st := f.reviewStatus(rid); st != "merged" {
+		t.Errorf("after accept-and-merge the review is %s, want merged", st)
+	}
+}
+
+// A proposed revision that lands while forward waits on the review row (held
+// here by a second transaction, as a concurrent approve holds it) must be seen:
+// forward checks the assignments under the lock, not before it. The old forward
+// wrote the status back unchanged, so its UPDATE matched and it added the reviewer.
+func TestReviewForwardWaitsForConcurrentProposal(t *testing.T) {
+	f := newTDFx(t, "fw7", "fw-prop-race")
+	rev2, newRev := "rev2@fw7.test", "new@fw7.test"
+	seedReviewUser(t, f.s, f.o.id, rev2, "contributor")
+	seedReviewUser(t, f.s, f.o.id, newRev, "contributor")
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev, rev2))
+	f.mustOK(f.decide(rid, f.rev, "changes_requested"), "request changes")
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		t.Fatalf("precondition: review is %s", st)
+	}
+
+	ctx, tx := holdReviewRow(t, rid, fmt.Sprintf(`UPDATE review_assignments SET status = 'proposed_revision'
+		WHERE review_id = %s AND reviewer_id = (SELECT id FROM users WHERE email = '%s')`, rid, rev2))
+	done := make(chan tdResp, 1)
+	go func() { done <- f.forward(rid, newRev) }()
+	time.Sleep(500 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.code != http.StatusConflict || !strings.Contains(r.body, CodeReviewHasProposedRevision) {
+		t.Errorf("forward = %d %s, want 409 %s", r.code, r.body, CodeReviewHasProposedRevision)
+	}
+	if a := f.assignment(rid, newRev); a != "" {
+		t.Errorf("the new reviewer got an assignment (%s)", a)
+	}
+}
+
+// A review closed while a decision waits on its row records nothing. Before the
+// approve handler read the locked status, an approval that left the status
+// unchanged (another reviewer still pending) was written and answered 200.
+func TestReviewApproveOnReviewClosedMeanwhileRecordsNothing(t *testing.T) {
+	f := newTDFx(t, "fw8", "fw-closed-race")
+	rev2 := "rev2@fw8.test"
+	seedReviewUser(t, f.s, f.o.id, rev2, "contributor")
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev, rev2))
+
+	ctx, tx := holdReviewRow(t, rid, fmt.Sprintf(`UPDATE reviews SET status = 'closed' WHERE id = %s`, rid))
+	done := make(chan tdResp, 1)
+	go func() { done <- f.decide(rid, f.rev, "approved") }()
+	time.Sleep(500 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.code != http.StatusConflict || !strings.Contains(r.body, CodeReviewAlreadyStatus) {
+		t.Errorf("approve = %d %s, want 409 %s", r.code, r.body, CodeReviewAlreadyStatus)
+	}
+	if n := f.approvalRows(rid); n != 0 {
+		t.Errorf("a decision on a closed review wrote %d approval rows", n)
+	}
+	if a := f.assignment(rid, f.rev); a != "pending" {
+		t.Errorf("the reviewer's assignment is %q, want pending", a)
+	}
+	if st := f.reviewStatus(rid); st != "closed" {
+		t.Errorf("review is %s, want closed", st)
+	}
+}
+
+// A plain change request that lands while forward waits on the review row is
+// not a reason to refuse: forwarding is allowed on a changes_requested review.
+// The old forward wrote back the status it had read (open), so it failed with
+// 409 review_already_status.
+func TestReviewForwardAfterConcurrentChangeRequest(t *testing.T) {
+	f := newTDFx(t, "fw9", "fw-cr-race")
+	newRev := "new@fw9.test"
+	seedReviewUser(t, f.s, f.o.id, newRev, "contributor")
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+
+	ctx, tx := holdReviewRow(t, rid,
+		fmt.Sprintf(`UPDATE reviews SET status = 'changes_requested' WHERE id = %s`, rid),
+		fmt.Sprintf(`UPDATE review_assignments SET status = 'changes_requested'
+			WHERE review_id = %s AND reviewer_id = (SELECT id FROM users WHERE email = '%s')`, rid, f.rev))
+	done := make(chan tdResp, 1)
+	go func() { done <- f.forward(rid, newRev) }()
+	time.Sleep(500 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.mustOK(<-done, "forward")
+	if a := f.assignment(rid, newRev); a != "pending" {
+		t.Errorf("the new reviewer's assignment is %q, want pending", a)
+	}
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		t.Errorf("review is %s, want changes_requested", st)
 	}
 }

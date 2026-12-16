@@ -177,7 +177,7 @@ func reviewAssignCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "assign <review-id>",
 		Short: "Assign reviewers to a review",
-		Long:  "Adds reviewers to an open or changes-requested review; its status does not change. An approved review is refused. All assigned reviewers must approve before the review is complete.",
+		Long:  "Adds reviewers to an open or changes-requested review; its status does not change. An approved review is refused, and so is a changes-requested one that holds a proposed revision. All assigned reviewers must approve before the review is complete.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.Atoi(args[0])

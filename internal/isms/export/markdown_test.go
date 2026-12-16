@@ -504,6 +504,32 @@ func TestParseHTMLNotATableStaysText(t *testing.T) {
 	})
 }
 
+// The editor writes a newline that would start a blank line inside a stored
+// table as "&#10;", so the table stays one HTML block; the code keeps its empty
+// lines.
+func TestParseHTMLTableBlankLineAsCharacterReference(t *testing.T) {
+	md := "<table><tbody><tr><td><pre><code>a&#10;\nb&#10;  \nc</code></pre></td><td><p>x</p></td></tr></tbody></table>"
+	bs, err := Parse([]byte(md))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bs) != 1 {
+		t.Fatalf("blocks = %s", dump(bs))
+	}
+	tb, ok := bs[0].(Table)
+	if !ok || len(tb.Rows) != 1 || len(tb.Rows[0]) != 2 {
+		t.Fatalf("got %s, want one table of two cells", dump(bs))
+	}
+	cb := tb.Rows[0][0].Blocks
+	if len(cb) != 1 {
+		t.Fatalf("cell blocks = %s", dump(cb))
+	}
+	code, ok := cb[0].(CodeBlock)
+	if !ok || code.Text != "a\n\nb\n  \nc" {
+		t.Errorf("cell = %s, want the code with its empty lines", dump(cb))
+	}
+}
+
 // No HTML inside a table can add a link, an image or styling beyond the fixed
 // allowlist.
 func TestParseHTMLTableNoLinksImagesOrStyling(t *testing.T) {

@@ -1302,7 +1302,7 @@
           <div class="flex gap-2 pt-2">
             <button type="button" @click="downloadExport" :disabled="exportBusy || !exportFormat"
               class="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50">
-              {{ exportBusy ? t('documents.export.downloading') : t('documents.export.download') }}
+              {{ exportPreparing ? t('documents.export.preparing') : exportBusy ? t('documents.export.downloading') : t('documents.export.download') }}
             </button>
             <button type="button" @click="closeExport" class="px-4 py-2.5 text-sm text-slate-400 hover:text-white">
               {{ t('common.action.cancel') }}
@@ -1511,6 +1511,7 @@ import { linkEntityRefs } from '../composables/useMention'
 import { highlightMentions } from '../utils/mentions.js'
 import { enumLabel, entityLabel } from '../composables/useEnumLabel.js'
 import { renderApiError } from '../composables/useApiError.js'
+import { renderMermaidPng } from '../composables/useMermaid.js'
 import StatusBadge from '../components/StatusBadge.vue'
 import MemberPicker from '../components/MemberPicker.vue'
 import DiffView from '../components/DiffView.vue'
@@ -2251,6 +2252,7 @@ const exportFormat = ref('')
 const exportVersion = ref('') // '' = the current working copy; else a version's row id, as a string
 const exportVersions = ref([])
 const exportBusy = ref(false)
+const exportPreparing = ref(false) // drawing the diagrams, before the download
 
 async function openExport() {
   exportFormat.value = exportFormats.value[0] || ''
@@ -2274,11 +2276,51 @@ function closeExport() {
   showExportModal.value = false
 }
 
+// drawExportDiagrams asks for the Mermaid diagrams of the chosen version and
+// draws each as a PNG. A diagram that cannot be drawn is left out (the file
+// prints a placeholder for it). `unknown` is set when the list itself could not
+// be read, so nobody knows how many are missing.
+async function drawExportDiagrams(docId, versionId) {
+  let list
+  try {
+    list = await api.getExportDiagrams(docId, { versionId })
+  } catch {
+    return { diagrams: [], missed: 0, unknown: true }
+  }
+  const diagrams = []
+  let missed = 0
+  for (const d of list) {
+    try {
+      diagrams.push({ hash: d.hash, blob: await renderMermaidPng(d.source) })
+    } catch {
+      missed++
+    }
+  }
+  return { diagrams, missed, unknown: false }
+}
+
 async function downloadExport() {
   if (!activeId.value || !exportFormat.value || exportBusy.value) return
   exportBusy.value = true
+  exportPreparing.value = true
   try {
-    const { blob, filename, unprintable } = await api.exportDocument(activeId.value, { format: exportFormat.value, versionId: exportVersion.value })
+    const docId = activeId.value
+    const opts = { format: exportFormat.value, versionId: exportVersion.value }
+    const drawn = await drawExportDiagrams(docId, exportVersion.value)
+    exportPreparing.value = false
+    let { missed, unknown } = drawn
+    let result
+    try {
+      result = await api.exportDocument(docId, { ...opts, diagrams: drawn.diagrams })
+    } catch (e) {
+      // The server refused the pictures: export without them, so every diagram
+      // prints a placeholder.
+      if (e?.code !== 'export_diagram_invalid') throw e
+      result = await api.exportDocument(docId, opts)
+      missed = drawn.diagrams.length + missed
+      unknown = false
+    }
+    const { blob, filename, unprintable } = result
     const objUrl = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = objUrl
@@ -2293,11 +2335,17 @@ async function downloadExport() {
     if (unprintable > 0) {
       toastShow(t('documents.export.unprintable', { count: unprintable }, unprintable), 'warning', 12000)
     }
+    if (unknown) {
+      toastShow(t('documents.export.diagrams_unknown'), 'warning', 12000)
+    } else if (missed > 0) {
+      toastShow(t('documents.export.diagrams_missing', { count: missed }, missed), 'warning', 12000)
+    }
   } catch (e) {
     // The modal stays open so another format or version can be tried.
     toastError(t('documents.error.export', { message: renderApiError(e) }))
   } finally {
     exportBusy.value = false
+    exportPreparing.value = false
   }
 }
 

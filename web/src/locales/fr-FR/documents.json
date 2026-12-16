@@ -180,7 +180,10 @@
     "unnumbered_version": "Sans numéro de version",
     "download": "Télécharger",
     "downloading": "Téléchargement...",
-    "unprintable": "Le PDF a été enregistré, mais {count} caractère est absent des polices PDF du serveur et apparaît comme « ? ». Téléchargez-le en DOCX ou demandez à un administrateur d’ajouter des polices. | Le PDF a été enregistré, mais {count} caractères sont absents des polices PDF du serveur et apparaissent comme « ? ». Téléchargez-le en DOCX ou demandez à un administrateur d’ajouter des polices."
+    "preparing": "Préparation des diagrammes...",
+    "unprintable": "Le PDF a été enregistré, mais {count} caractère est absent des polices PDF du serveur et apparaît comme « ? ». Téléchargez-le en DOCX ou demandez à un administrateur d’ajouter des polices. | Le PDF a été enregistré, mais {count} caractères sont absents des polices PDF du serveur et apparaissent comme « ? ». Téléchargez-le en DOCX ou demandez à un administrateur d’ajouter des polices.",
+    "diagrams_missing": "{count} diagramme n’a pas pu être dessiné et apparaît comme un espace réservé dans le fichier. | {count} diagrammes n’ont pas pu être dessinés et apparaissent comme un espace réservé dans le fichier.",
+    "diagrams_unknown": "Le fichier a été enregistré, mais les diagrammes n’ont pas pu être préparés : ils apparaissent comme un espace réservé dans le fichier."
   },
   "new_doc": {
     "heading": "Nouveau document",

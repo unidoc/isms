@@ -14,7 +14,10 @@ have an empty label and "" means the current copy); the file is saved; a refusal
 (not licensed, or over the export limit) is shown as a toast and keeps the
 dialog open; characters the server's PDF fonts could not print are reported in a
 warning after the file is saved; Cancel and Esc close it without a request; a
-reader can export.
+reader can export; with Mermaid diagrams in the document the browser draws each one as a PNG and
+sends it as a multipart `diagram` part named by the diagram's hash (the diagram list
+and the export are stubbed, so no licence or server rendering is involved); a
+diagram that cannot be drawn is left out and warned about.
 
 Own file to keep the monolithic test_e2e_browser.py free of per-branch conflicts.
 
@@ -22,6 +25,7 @@ Requires: pip install playwright && playwright install chromium
 Run:      pytest tests/test_e2e_export_dialog.py -v
 """
 import json
+import os
 import re
 import time
 from urllib.parse import parse_qs, urlparse
@@ -50,6 +54,9 @@ RATE_LIMITED = {
 
 DAY = 86400
 
+HASH = "ab" * 32
+FLOWCHART = "graph TD\n  A[Chief Executive] --> B[Security Officer]"
+
 
 def versions_payload():
     """The shape of GET /documents/:id/versions: {"data": [...]}, newest first."""
@@ -69,7 +76,7 @@ class Server:
     """What the page.route handlers saw and what they answer."""
 
     def __init__(self, formats, deny=False, filename="iso27001-4-1.pdf", content_type=PDF_TYPE,
-                 deny_status=403, deny_body=None, unprintable=None):
+                 deny_status=403, deny_body=None, unprintable=None, diagrams=None):
         self.formats = formats
         self.deny = deny
         self.deny_status = deny_status
@@ -77,7 +84,9 @@ class Server:
         self.unprintable = unprintable  # X-Export-Unprintable-Characters, or None
         self.filename = filename
         self.content_type = content_type
+        self.diagrams = diagrams or []  # [{hash, source}] the diagram list answers with
         self.requests = []  # export request URLs
+        self.calls = []  # export requests: method, content type and body
 
     def query(self, i=-1):
         return parse_qs(urlparse(self.requests[i]).query)
@@ -92,8 +101,14 @@ class Server:
         def versions(route):
             route.fulfill(status=200, content_type="application/json", body=json.dumps(versions_payload()))
 
+        def diagram_list(route):
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"diagrams": self.diagrams}))
+
         def export(route):
             self.requests.append(route.request.url)
+            req = route.request
+            self.calls.append({"method": req.method, "type": req.headers.get("content-type", ""),
+                               "body": req.post_data_buffer})
             if self.deny:
                 headers = {"Retry-After": "1800"} if self.deny_status == 429 else {}
                 route.fulfill(status=self.deny_status, content_type="application/json",
@@ -111,6 +126,7 @@ class Server:
         page.route("**/api/v1/config*", config)
         page.route(re.compile(r".*/api/v1/documents/[^/]+/versions(\?.*)?$"), versions)
         page.route(re.compile(r".*/api/v1/documents/[^/]+/export(\?.*)?$"), export)
+        page.route(re.compile(r".*/api/v1/documents/[^/]+/export/diagrams(\?.*)?$"), diagram_list)
 
 
 @pytest.fixture
@@ -310,3 +326,69 @@ class TestExportAsReader:
         assert dl.value.suggested_filename == "iso27001-4-1.pdf"
         q = srv.query()
         assert q.get("format") == ["pdf"] and "version_id" not in q, q
+
+
+def multipart_parts(call):
+    """The parts of a recorded multipart request: [(field name, file name, bytes)]."""
+    m = re.search(r"boundary=(.+)$", call["type"])
+    assert m, call["type"]
+    out = []
+    for chunk in call["body"].split(b"--" + m.group(1).encode())[1:-1]:
+        head, _, data = chunk.partition(b"\r\n\r\n")
+        name = re.search(rb'name="([^"]*)"', head)
+        fname = re.search(rb'filename="([^"]*)"', head)
+        out.append((name.group(1).decode(), fname.group(1).decode() if fname else None, data[:-2]))
+    return out
+
+
+class TestExportDiagrams:
+
+    def test_diagrams_are_drawn_and_sent_as_png_parts(self, page):
+        srv = Server(formats=["pdf"], diagrams=[{"hash": HASH, "source": FLOWCHART}])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=30000) as dl:
+            download_button(dialog).click()
+        assert dl.value.suggested_filename == "iso27001-4-1.pdf"
+        assert len(srv.calls) == 1
+        call = srv.calls[0]
+        assert call["method"] == "POST" and call["type"].startswith("multipart/form-data"), call["type"]
+        parts = multipart_parts(call)
+        assert [(n, f) for n, f, _ in parts] == [("diagram", HASH)], parts
+        png = parts[0][2]
+        assert png.startswith(b"\x89PNG"), png[:8]
+        out = os.environ.get("ISMS_TEST_PNG_OUT")
+        if out:
+            with open(out, "wb") as fh:
+                fh.write(png)
+        assert srv.query()["format"] == ["pdf"]
+        expect(page.get_by_text("could not be drawn")).to_have_count(0)
+
+    def test_a_diagram_that_cannot_be_drawn_is_left_out_with_a_warning(self, page):
+        srv = Server(formats=["pdf"], diagrams=[{"hash": HASH, "source": "flowchart ???"}])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=30000):
+            download_button(dialog).click()
+        assert [c["method"] for c in srv.calls] == ["GET"], srv.calls
+        expect(page.get_by_text("1 diagram could not be drawn and shows a placeholder in the file.").first).to_be_visible(timeout=10000)
+
+    def test_one_bad_diagram_does_not_stop_the_good_one(self, page):
+        other = "cd" * 32
+        srv = Server(formats=["pdf"], diagrams=[{"hash": HASH, "source": "flowchart ???"}, {"hash": other, "source": FLOWCHART}])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=30000):
+            download_button(dialog).click()
+        parts = multipart_parts(srv.calls[0])
+        assert [(n, f) for n, f, _ in parts] == [("diagram", other)], parts
+        expect(page.get_by_text("1 diagram could not be drawn").first).to_be_visible(timeout=10000)
+
+    def test_no_diagrams_is_the_plain_get(self, page):
+        srv = Server(formats=["pdf"], diagrams=[])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=10000):
+            download_button(dialog).click()
+        assert [c["method"] for c in srv.calls] == ["GET"], srv.calls
+        expect(page.get_by_text("could not be drawn")).to_have_count(0)

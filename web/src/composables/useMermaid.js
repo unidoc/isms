@@ -38,6 +38,28 @@ export const mermaidConfig = {
   },
 }
 
+// What a diagram printed in a PDF or DOCX is drawn with: a light, colourless
+// theme on a white page, unlike the dark on-screen configuration above.
+export const exportMermaidConfig = {
+  startOnLoad: false,
+  securityLevel: 'strict',
+  suppressErrorRendering: true,
+  theme: 'neutral',
+  htmlLabels: false,
+  fontFamily: 'Arial, Helvetica, sans-serif',
+}
+
+// Mermaid's initialize() is global, so every use of the renderer goes through
+// this one queue: an export render, which switches the configuration, never
+// overlaps an on-screen render or another export render.
+let queue = Promise.resolve()
+
+function enqueue(task) {
+  const run = queue.then(task)
+  queue = run.catch(() => {})
+  return run
+}
+
 async function loadDefaultRenderer() {
   if (!rendererPromise) {
     rendererPromise = import('mermaid').then(({ default: mermaid }) => {
@@ -104,7 +126,7 @@ export async function renderMermaidDiagrams(root, loadRenderer = loadDefaultRend
     if (!root.contains(target)) continue
 
     try {
-      const { svg, bindFunctions } = await renderer.render(id, source)
+      const { svg, bindFunctions } = await enqueue(() => renderer.render(id, source))
       if (!root.contains(target)) continue
 
       target.innerHTML = DOMPurify.sanitize(svg, {
@@ -117,4 +139,66 @@ export async function renderMermaidDiagrams(root, loadRenderer = loadDefaultRend
       if (root.contains(target)) showError(target, source)
     }
   }
+}
+
+const svgProfile = { USE_PROFILES: { svg: true, svgFilters: true } }
+
+// pngSize is the pixel size of the picture of a diagram w x h (CSS pixels):
+// twice as many pixels for a sharp print, and no side beyond 4000, the most the
+// server takes.
+export function pngSize(w, h) {
+  const scale = Math.min(2, 4000 / w, 4000 / h)
+  return [Math.max(1, Math.ceil(w * scale)), Math.max(1, Math.ceil(h * scale))]
+}
+
+// rasterizeSvg draws a sanitized SVG string on a white canvas and returns it as
+// a PNG Blob. The SVG gets explicit width and height from its viewBox, as an
+// image has no size to draw at otherwise.
+export async function rasterizeSvg(svgText) {
+  const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
+  const svg = doc.documentElement
+  if (!svg || svg.localName !== 'svg' || doc.querySelector('parsererror')) throw new Error('diagram SVG is not valid')
+  const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
+  let w = vb.length === 4 ? vb[2] : parseFloat(svg.getAttribute('width'))
+  let h = vb.length === 4 ? vb[3] : parseFloat(svg.getAttribute('height'))
+  if (!(w > 0) || !(h > 0)) throw new Error('diagram SVG has no size')
+  svg.setAttribute('width', String(w))
+  svg.setAttribute('height', String(h))
+  svg.style.removeProperty('max-width')
+  const [pw, ph] = pngSize(w, h)
+  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))
+  const img = new Image()
+  img.src = url
+  await img.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = pw
+  canvas.height = ph
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, pw, ph)
+  ctx.drawImage(img, 0, 0, pw, ph)
+  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+  if (!blob) throw new Error('diagram PNG could not be made')
+  return blob
+}
+
+// renderMermaidPng draws one diagram with exportMermaidConfig and returns a PNG
+// Blob. It throws when the source cannot be drawn; the caller decides what a
+// missing picture means. The dark on-screen configuration is put back whether
+// or not the render worked.
+export async function renderMermaidPng(source, { loadRenderer = loadDefaultRenderer, rasterize = rasterizeSvg } = {}) {
+  const renderer = await loadRenderer()
+  const id = `isms-mermaid-${++sequence}`
+  const { svg } = await enqueue(async () => {
+    try {
+      renderer.initialize(exportMermaidConfig)
+      return await renderer.render(id, source)
+    } catch (e) {
+      removeTemporaryElements(id)
+      throw e
+    } finally {
+      renderer.initialize(mermaidConfig)
+    }
+  })
+  return rasterize(DOMPurify.sanitize(svg, svgProfile))
 }

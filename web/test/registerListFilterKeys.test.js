@@ -28,9 +28,9 @@ function sentKeys(view, endpoint) {
   const start = src.lastIndexOf('new URLSearchParams()', end)
   assert.ok(start >= 0, `find where ${view}.vue builds the ${endpoint} query`)
   const block = src.slice(start, end)
-  const keys = [...block.matchAll(/params\.set\('([^']+)'/g)].map(m => m[1])
-  // A key written any other way would be skipped by the pattern above.
-  assert.equal(keys.length, block.match(/params\.(set|append)\(/g)?.length, `read every key ${view}.vue sends`)
+  const keys = [...block.matchAll(/\bparams\.set\('([^']+)',/g)].map(m => m[1])
+  // Any other use of params could send a key the pattern above does not see.
+  assert.equal(keys.length, block.match(/\bparams\b/g)?.length, `read every key ${view}.vue sends`)
   return keys
 }
 

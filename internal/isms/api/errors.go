@@ -114,6 +114,11 @@ const (
 	CodeReviewAlreadyActive       = "review_already_active"
 	CodeReviewHasReviewerEdits    = "review_has_reviewer_edits"
 
+	// CodeReviewHasProposedRevision: forwarding a changes-requested review that
+	// holds a proposed revision; the author could accept and publish it without
+	// the new reviewer.
+	CodeReviewHasProposedRevision = "review_has_proposed_revision"
+
 	// Change requests.
 	CodeChangeInvalidTransition = "change_invalid_transition"
 	CodeChangeTaskAlreadyLive   = "change_task_already_live"
@@ -266,6 +271,7 @@ var errorMessages = map[string]string{
 	CodeReviewAwaitingPublication: "this document already has an approved review awaiting publication",
 	CodeReviewAlreadyActive:       "this document already has a review in progress",
 	CodeReviewHasReviewerEdits:    "this review contains reviewer edits that would overwrite later changes to the document — close it to start a new review",
+	CodeReviewHasProposedRevision: "this review has a proposed revision waiting for the author — the author must accept it or resubmit before reviewers can be added",
 
 	CodeChangeInvalidTransition: "change is {status}, cannot move to {value}",
 	CodeChangeTaskAlreadyLive:   "{ref} already has an open implementation task",

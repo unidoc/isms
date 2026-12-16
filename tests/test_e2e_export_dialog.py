@@ -27,6 +27,8 @@ Run:      pytest tests/test_e2e_export_dialog.py -v
 import json
 import os
 import re
+import struct
+import zlib
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -341,6 +343,28 @@ def multipart_parts(call):
     return out
 
 
+def png_corner_alpha(png):
+    """(colour type, alpha of the top-left pixel) of an 8-bit RGBA PNG.
+
+    The first pixel of the first row has no left or upper neighbour, so every
+    PNG filter leaves its bytes as they are: no unfiltering is needed."""
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, idat, ctype, depth = 8, b"", None, None
+    while pos < len(png):
+        n, kind = struct.unpack(">I4s", png[pos:pos + 8])
+        body = png[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            depth, ctype = body[8], body[9]
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    assert depth == 8, depth
+    if ctype != 6:
+        return ctype, None
+    row = zlib.decompress(idat)
+    return ctype, row[1 + 3]  # skip the filter byte; R, G, B, then A
+
+
 class TestExportDiagrams:
 
     def test_diagrams_are_drawn_and_sent_as_png_parts(self, page):
@@ -357,6 +381,8 @@ class TestExportDiagrams:
         assert [(n, f) for n, f, _ in parts] == [("diagram", HASH)], parts
         png = parts[0][2]
         assert png.startswith(b"\x89PNG"), png[:8]
+        # A transparent background: RGBA, and the corner (empty space) has no alpha.
+        assert png_corner_alpha(png) == (6, 0), png_corner_alpha(png)
         out = os.environ.get("ISMS_TEST_PNG_OUT")
         if out:
             with open(out, "wb") as fh:

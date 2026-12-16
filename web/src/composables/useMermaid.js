@@ -151,9 +151,10 @@ export function pngSize(w, h) {
   return [Math.max(1, Math.ceil(w * scale)), Math.max(1, Math.ceil(h * scale))]
 }
 
-// rasterizeSvg draws a sanitized SVG string on a white canvas and returns it as
-// a PNG Blob. The SVG gets explicit width and height from its viewBox, as an
-// image has no size to draw at otherwise.
+// rasterizeSvg draws a sanitized SVG string on a transparent canvas and returns
+// it as a PNG Blob: no background of its own, so a DRAFT watermark and the page
+// colour show through the empty space. The SVG gets explicit width and height
+// from its viewBox, as an image has no size to draw at otherwise.
 export async function rasterizeSvg(svgText) {
   const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml')
   const svg = doc.documentElement
@@ -174,8 +175,6 @@ export async function rasterizeSvg(svgText) {
   canvas.width = pw
   canvas.height = ph
   const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, pw, ph)
   ctx.drawImage(img, 0, 0, pw, ph)
   const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
   if (!blob) throw new Error('diagram PNG could not be made')

@@ -132,13 +132,14 @@ Mermaid diagram again for the export and sends it as a picture:
 1. The export dialog asks `GET /documents/:docId/export/diagrams` (same version
    as the export) for the version's diagrams: a hash and the source of each.
 2. Each source is drawn offscreen with `exportMermaidConfig` in
-   `useMermaid.js`: the colourless `neutral` theme on a white background,
-   unlike the dark on-screen `mermaidConfig`. The SVG is sanitized as on screen,
-   then drawn on a canvas at twice its size (no side beyond 4000 pixels) and
-   saved as a PNG.
+   `useMermaid.js`: the colourless `neutral` theme with no background of its
+   own, unlike the dark on-screen `mermaidConfig`. The SVG is sanitized as on
+   screen, then drawn on a transparent canvas at twice its size (no side beyond 4000
+   pixels) and saved as a PNG, so a draft watermark shows through.
 3. The pictures go with `POST /documents/:docId/export` as multipart `diagram`
    file parts whose file names are the hashes. The server accepts only PNG
-   within its limits, decodes and encodes each again, and pairs it with its
+   within its limits, decodes and encodes each again (scaled down to the
+   largest size it prints at, transparency kept), and pairs it with its
    diagram by hash.
 
 Mermaid's `initialize()` is global, so every use of the renderer, on-screen and

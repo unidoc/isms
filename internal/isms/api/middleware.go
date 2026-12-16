@@ -410,6 +410,12 @@ func (s *Server) RoleMiddleware() echo.MiddlewareFunc {
 					(strings.HasPrefix(path, "/api/v1/comments/") && strings.HasSuffix(path, "/resolve")) {
 					return next(c)
 				}
+				// A reader may export a document, with the pictures of its
+				// diagrams in a POST body: the export handler is as read-only
+				// as the GET, whatever the verb.
+				if isExportPath(path) {
+					return next(c)
+				}
 				// A member's own weekly-digest preference: it changes nothing
 				// but their own mail, and the handler only ever touches the
 				// caller's membership.
@@ -561,4 +567,15 @@ func pgxHTTPError(err error) error {
 func sha256Hash(s string) string {
 	h := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(h[:])
+}
+
+// isExportPath reports whether path is /api/v1/documents/<id>/export, the one
+// POST a reader may make (a document export with diagram pictures).
+func isExportPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/api/v1/documents/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/export")
+	return ok && id != "" && !strings.Contains(id, "/")
 }

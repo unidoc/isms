@@ -2857,7 +2857,7 @@ paths:
         `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`. Error
         bodies carry a `code`: `export_format_invalid`, `export_version_ambiguous`
         and `export_version_invalid` (400), `export_not_licensed` (403), `export_version_not_found` (404),
-        `export_rate_limited` (429), `export_failed` (500, details are only logged). Exports of
+        `export_rate_limited` (429), `export_failed` (500, details are only logged). The `POST` variant also answers 400 `export_diagram_invalid`. Exports of
         a metered-licence format are limited per member per hour and per organization per day (`ISMS_EXPORT_LIMIT_USER_HOURLY`,
         `ISMS_EXPORT_LIMIT_ORG_DAILY`); only a request that reaches rendering counts. An offline-licensed format has no limit.
       parameters:
@@ -2916,6 +2916,124 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+    post:
+      tags: [Versions & Diff]
+      summary: Download a document as PDF or DOCX, with pictures of its Mermaid diagrams
+      description: >-
+        The same export as the GET (same query parameters, access, licence check,
+        version handling, limit, activity record and response headers), with the
+        pictures a browser drew for the document's Mermaid diagrams. The body is
+        `multipart/form-data` with zero or more file parts, each named `diagram`
+        whose file name is the diagram's hash (`GET /documents/{docId}/export/diagrams`).
+        A diagram with no picture prints a placeholder; a hash the document does not
+        hold is ignored; for a hash sent twice the first part wins. Zero parts is the
+        same as the GET. Each part must be a PNG of 1 to 4000 pixels a side; it is
+        decoded and encoded again before use. Limits: 50 parts, 2 MiB a part, 8 MiB in
+        all. Anything else (not multipart, another field name or file name, another
+        format, a limit exceeded) is 400 `export_diagram_invalid`, and nothing is
+        rendered or counted. Costs one export credit, like the GET.
+      parameters:
+        - $ref: '#/components/parameters/docId'
+        - name: format
+          in: query
+          required: true
+          schema: { type: string, enum: [pdf, docx] }
+        - name: version
+          in: query
+          schema: { type: string }
+        - name: version_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                diagram:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, format: binary }
+                  description: >-
+                    PNG pictures, one part each, the part's file name being the
+                    64-character lowercase hex hash of its diagram.
+            encoding:
+              diagram: { contentType: image/png }
+      responses:
+        '200':
+          description: The document file, as for the GET
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document: { schema: { type: string, format: binary } }
+        '400':
+          description: >-
+            Bad format, version or `export_diagram_invalid` (pictures refused).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          description: Export limit reached (`export_rate_limited`), as for the GET.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: Export failed. The body is a fixed message; details are only logged.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /documents/{docId}/export/diagrams:
+    get:
+      tags: [Versions & Diff]
+      summary: List the Mermaid diagrams an export would print
+      description: >-
+        The diagrams of the version `GET /documents/{docId}/export` would print
+        (same `version` and `version_id`, same 400 and 404 answers), in document
+        order, once per distinct hash. A browser draws each one and sends the
+        picture with `POST /documents/{docId}/export`. Any member who can read the
+        document; no licensed format is needed, no export credit is taken and no
+        activity is recorded. `Cache-Control: no-store`.
+      parameters:
+        - $ref: '#/components/parameters/docId'
+        - name: version
+          in: query
+          schema: { type: string }
+        - name: version_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The diagrams, `[]` when there are none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [diagrams]
+                properties:
+                  diagrams:
+                    type: array
+                    items:
+                      type: object
+                      required: [hash, source]
+                      properties:
+                        hash: { type: string, description: Lowercase hex SHA-256 of "mermaid\n" and the source. }
+                        source: { type: string }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /documents/{docId}/diff:
     get:

@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"log"
 	"math"
@@ -67,7 +70,11 @@ func exportFilename(docID, version, date, ext string) string {
 	return name + "." + ext
 }
 
-// GET /api/v1/documents/:docId/export?format=pdf|docx[&version=<v>|current]
+// GET|POST /api/v1/documents/:docId/export?format=pdf|docx[&version=<v>|current]
+//
+// The POST variant takes the pictures of the document's Mermaid diagrams as
+// multipart `diagram` file parts (see readDiagramPictures); a diagram without
+// one prints a placeholder, as it does for the GET.
 //
 // Anyone who can read the document can export it: the same access as
 // /documents/:docId/body, and no stricter. The format must be licensed on this
@@ -98,6 +105,13 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		return err
 	}
 	d, date := ld.doc, ld.date
+	if c.Request().Method == http.MethodPost {
+		pngs, err := readDiagramPictures(c)
+		if err != nil {
+			return err
+		}
+		export.AttachDiagrams(d.Blocks, pngs)
+	}
 	if org, err := s.db.GetOrganization(ctx, orgID); err == nil && org != nil {
 		d.Org.Name = s.db.OrgBrandName(ctx, org)
 		d.Org.LogoPNG = s.exportLogo(c, org.UUID)
@@ -271,6 +285,104 @@ func (s *Server) loadExportDoc(c echo.Context, docID string) (*exportLoad, error
 		}
 	}
 	return &exportLoad{doc: d, date: date}, nil
+}
+
+// Limits on the diagram pictures sent with an export (POST).
+const (
+	maxDiagramParts = 50
+	maxDiagramBytes = 2 << 20 // one picture
+	maxDiagramTotal = 8 << 20 // all pictures
+	maxDiagramSide  = 4000    // pixels, width and height
+)
+
+// diagramName is the file name of a picture part: the diagram's hash.
+var diagramName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func diagramInvalid() error { return apiError(http.StatusBadRequest, CodeExportDiagramInvalid) }
+
+// readDiagramPictures reads the multipart body of an export POST into
+// hash -> PNG. The body is streamed, not buffered to disk. Every part must be
+// a file part named `diagram` whose file name is a diagram hash; the part count
+// and sizes are checked while reading, before anything is decoded. Each
+// picture must be a PNG of 1..4000 pixels a side (read from its header first);
+// it is decoded and encoded again, which drops every other chunk and anything
+// after the image. The first part for a hash wins. A hash the document does
+// not hold is not checked here: it is just never used.
+func readDiagramPictures(c echo.Context) (map[string][]byte, error) {
+	mr, err := c.Request().MultipartReader()
+	if err != nil {
+		return nil, diagramInvalid()
+	}
+	type raw struct {
+		hash string
+		data []byte
+	}
+	var parts []raw
+	total := 0
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, diagramInvalid()
+		}
+		if len(parts) == maxDiagramParts || p.FormName() != "diagram" || !diagramName.MatchString(p.FileName()) {
+			return nil, diagramInvalid()
+		}
+		b, err := io.ReadAll(io.LimitReader(p, maxDiagramBytes+1))
+		if err != nil || len(b) > maxDiagramBytes {
+			return nil, diagramInvalid()
+		}
+		if total += len(b); total > maxDiagramTotal {
+			return nil, diagramInvalid()
+		}
+		parts = append(parts, raw{p.FileName(), b})
+	}
+	pngs := map[string][]byte{}
+	for _, p := range parts {
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(p.data))
+		if err != nil || format != "png" || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxDiagramSide || cfg.Height > maxDiagramSide {
+			return nil, diagramInvalid()
+		}
+		img, err := png.Decode(bytes.NewReader(p.data))
+		if err != nil {
+			return nil, diagramInvalid()
+		}
+		var out bytes.Buffer
+		if err := png.Encode(&out, img); err != nil {
+			return nil, diagramInvalid()
+		}
+		if _, dup := pngs[p.hash]; !dup {
+			pngs[p.hash] = out.Bytes()
+		}
+	}
+	return pngs, nil
+}
+
+type exportDiagramJSON struct {
+	Hash   string `json:"hash"`
+	Source string `json:"source"`
+}
+
+// GET /api/v1/documents/:docId/export/diagrams[?version=<v>|version_id=<id>]
+//
+// The Mermaid diagrams of the version an export would print, in document order,
+// once per distinct hash: what a browser needs to draw the pictures it sends
+// with POST /documents/:docId/export. Any reader, the same access as the
+// export; it needs no licensed format, takes no export credit and writes no
+// activity.
+func (s *Server) handleExportDiagrams(c echo.Context) error {
+	ld, err := s.loadExportDoc(c, c.Param("docId"))
+	if err != nil {
+		return err
+	}
+	out := []exportDiagramJSON{}
+	for _, r := range export.Diagrams(ld.doc.Blocks) {
+		out = append(out, exportDiagramJSON{Hash: r.Hash, Source: r.Source})
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.JSON(http.StatusOK, map[string]any{"diagrams": out})
 }
 
 // exportLimitUser is who an export is counted against: the member's email,

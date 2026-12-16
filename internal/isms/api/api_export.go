@@ -370,8 +370,9 @@ func readDiagramParts(c echo.Context) ([]diagramPart, error) {
 }
 
 // decodeDiagramPictures turns the parts into hash -> PNG for the hashes in
-// wanted: the first part of each is decoded and encoded again, which drops every
-// other chunk and anything after the image. A part for a hash the document does
+// wanted: the first part of each is decoded, scaled down to the largest size a
+// diagram prints at (export.FitDiagramPicture) and encoded again, which also
+// drops every other chunk and anything after the image. A part for a hash the document does
 // not hold, and a later part for a hash already taken, is never decoded. It
 // stops with the context's error when the client has gone.
 func decodeDiagramPictures(ctx context.Context, parts []diagramPart, wanted map[string]bool) (map[string][]byte, error) {
@@ -391,7 +392,7 @@ func decodeDiagramPictures(ctx context.Context, parts []diagramPart, wanted map[
 			return nil, diagramInvalid()
 		}
 		var out bytes.Buffer
-		if err := png.Encode(&out, img); err != nil {
+		if err := png.Encode(&out, export.FitDiagramPicture(img)); err != nil {
 			return nil, diagramInvalid()
 		}
 		pngs[p.hash] = out.Bytes()

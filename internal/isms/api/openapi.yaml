@@ -2929,7 +2929,8 @@ paths:
         hold is ignored; for a hash sent twice the first part wins. Zero parts is the
         same as the GET. Each part must be a PNG of 1 to 4000 pixels a side with 8 bits a
         channel (checked from its header); the first picture of each diagram the document
-        holds is decoded and encoded again before use, the others are only header-checked.
+        holds is decoded, scaled down to the largest size it prints at (the page body) and
+        encoded again before use, the others are only header-checked.
         Limits: 50 parts, 2 MiB a part, 8 MiB in all; a body over 10 MiB is refused
         earlier, with 413. Anything else (not multipart, another field name or file name, another
         format, a limit exceeded) is 400 `export_diagram_invalid`, and nothing is

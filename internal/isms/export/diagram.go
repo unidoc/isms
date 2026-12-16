@@ -6,6 +6,10 @@ package export
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"image"
+	"math"
+
+	"golang.org/x/image/draw"
 )
 
 // DiagramPlaceholder is printed in place of a diagram that has no picture. The
@@ -103,4 +107,44 @@ func diagramSize(pxW, pxH int, maxW, maxH float64) (w, h float64) {
 		w, h = w*maxH/h, maxH
 	}
 	return w, h
+}
+
+// mmToPt is a millimetre in points.
+const mmToPt = 72 / 25.4
+
+// The largest picture a diagram is printed at, in points: the page body of
+// either format. The PDF keeps the margins of the picture's own paragraph
+// (diagramMargin*), the DOCX a slack for its spacing (dxDiagramSlackMM).
+var (
+	diagramBoxWPt = math.Max((dxPageWidthMM-2*pageMarginMM)*mmToPt, dxTextWidthMM*mmToPt)
+	diagramBoxHPt = math.Max(
+		(dxPageHeightMM-2*pageMarginMM)*mmToPt-diagramMarginTop-diagramMarginBottom,
+		(dxPageHeightMM-2*dxMarginMM-dxDiagramSlackMM)*mmToPt)
+)
+
+// DiagramBoxPx is the size in pixels of the largest picture a diagram prints
+// at: a bigger one is scaled down to the page body by diagramSize anyway, so its
+// extra pixels only cost time in the renderers.
+func DiagramBoxPx() (w, h int) {
+	return int(math.Ceil(diagramBoxWPt / pxToPt)), int(math.Ceil(diagramBoxHPt / pxToPt))
+}
+
+// FitDiagramPicture returns img unchanged when it fits DiagramBoxPx, else a copy
+// scaled down, aspect kept, to fit inside it. It keeps transparency (the copy is
+// an NRGBA image). The printed size does not change: it is clamped to the same
+// box either way. Scaling is Catmull-Rom, the sharpest of the library's kernels,
+// which keeps thin diagram lines and text crisp; a 4000 x 4000 picture takes
+// well under a second.
+func FitDiagramPicture(img image.Image) image.Image {
+	b := img.Bounds()
+	maxW, maxH := DiagramBoxPx()
+	if b.Dx() <= maxW && b.Dy() <= maxH {
+		return img
+	}
+	scale := math.Min(float64(maxW)/float64(b.Dx()), float64(maxH)/float64(b.Dy()))
+	w := max(1, min(maxW, int(math.Ceil(float64(b.Dx())*scale))))
+	h := max(1, min(maxH, int(math.Ceil(float64(b.Dy())*scale))))
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+	return dst
 }

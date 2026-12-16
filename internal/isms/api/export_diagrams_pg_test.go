@@ -376,6 +376,33 @@ func TestExportPostRefusals(t *testing.T) {
 	}
 }
 
+// A picture bigger than any diagram prints at is scaled down to the page body
+// before it is embedded, and keeps its transparency.
+func TestExportPostShrinksBigPictures(t *testing.T) {
+	f := newExFx(t, "exps")
+	f.save(diagramDoc)
+	big := image.NewNRGBA(image.Rect(0, 0, 4000, 4000))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, big); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.postParts("?format=pdf", goodPart(srcOne, buf.Bytes())); rec.Code != http.StatusOK {
+		t.Fatalf("post: %d %s", rec.Code, rec.Body)
+	}
+	got := diagramBlocks(f.last().Blocks)[0].PNG
+	img, err := png.Decode(bytes.NewReader(got))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxW, maxH := export.DiagramBoxPx()
+	if b := img.Bounds(); b.Dx() > maxW || b.Dy() > maxH || b.Dx() < 1000 {
+		t.Errorf("stored picture is %v, want inside %d x %d and not tiny", b, maxW, maxH)
+	}
+	if _, _, _, a := img.At(1, 1).RGBA(); a != 0 {
+		t.Errorf("transparency lost: alpha %d", a)
+	}
+}
+
 func TestExportPostSpendsOneCredit(t *testing.T) {
 	f := newExFx(t, "expc")
 	f.save(diagramDoc)

@@ -183,3 +183,68 @@ func TestDiagramSize(t *testing.T) {
 }
 
 func diff(a, b float64) bool { return a-b > 1e-9 || b-a > 1e-9 }
+
+func TestFitDiagramPicture(t *testing.T) {
+	maxW, maxH := DiagramBoxPx()
+	if maxW < 1280 || maxW > 1300 || maxH < 1900 || maxH > 1930 {
+		t.Fatalf("box = %d x %d px, want about 1286 x 1916", maxW, maxH)
+	}
+	// Fits: returned as it is.
+	small := image.NewNRGBA(image.Rect(0, 0, 1000, 600))
+	if got := FitDiagramPicture(small); got != image.Image(small) {
+		t.Error("a picture that fits must be returned unchanged")
+	}
+	// Too big: inside the box, aspect kept, never larger than the box.
+	big := image.NewNRGBA(image.Rect(0, 0, 4000, 4000))
+	got := FitDiagramPicture(big).Bounds()
+	if got.Dx() > maxW || got.Dy() > maxH || got.Dx() != got.Dy() {
+		t.Errorf("4000x4000 -> %v", got)
+	}
+	tall := FitDiagramPicture(image.NewNRGBA(image.Rect(0, 0, 400, 4000))).Bounds()
+	if tall.Dy() != maxH || tall.Dx() < 190 || tall.Dx() > 193 {
+		t.Errorf("400x4000 -> %v, want height %d and width about 192", tall, maxH)
+	}
+	wide := FitDiagramPicture(image.NewNRGBA(image.Rect(0, 0, 8000, 1000))).Bounds()
+	if wide.Dx() != maxW {
+		t.Errorf("8000x1000 -> %v, want width %d", wide, maxW)
+	}
+}
+
+// The printed size does not change by shrinking, apart from whole-pixel
+// rounding: both are clamped to the same page body (the PDF's top-level box).
+func TestFitDiagramPictureKeepsThePrintedSize(t *testing.T) {
+	for _, sz := range [][2]int{{4000, 4000}, {400, 4000}, {4000, 300}, {3000, 2500}, {2000, 2000}} {
+		orig := image.NewNRGBA(image.Rect(0, 0, sz[0], sz[1]))
+		b := FitDiagramPicture(orig).Bounds()
+		const bodyW, bodyH = (dxPageWidthMM - 2*pageMarginMM) * mmToPt, dxPageHeightMM*mmToPt - 2*pageMarginMM*mmToPt - diagramMarginTop - diagramMarginBottom
+		w1, h1 := diagramSize(sz[0], sz[1], bodyW, bodyH)
+		w2, h2 := diagramSize(b.Dx(), b.Dy(), bodyW, bodyH)
+		if abs(w1-w2) > 0.5 || abs(h1-h2) > 0.5 { // whole pixels: a fraction of a point
+			t.Errorf("%v: printed %.2f x %.2f, shrunk %.2f x %.2f", sz, w1, h1, w2, h2)
+		}
+	}
+}
+
+func abs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func TestFitDiagramPictureKeepsTransparency(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 4000, 4000))
+	for y := 2000; y < 4000; y++ {
+		for x := 2000; x < 4000; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{A: 255})
+		}
+	}
+	got := FitDiagramPicture(img)
+	if _, _, _, a := got.At(2, 2).RGBA(); a != 0 {
+		t.Errorf("a transparent corner has alpha %d", a)
+	}
+	b := got.Bounds()
+	if _, _, _, a := got.At(b.Dx()-3, b.Dy()-3).RGBA(); a != 0xffff {
+		t.Errorf("an opaque corner has alpha %d", a)
+	}
+}

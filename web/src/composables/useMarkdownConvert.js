@@ -46,6 +46,18 @@ export function markdownToHtml(md) {
   return mdParser.parse(md)
 }
 
+// tableHtmlBlock keeps a table's HTML one markdown HTML block. Markdown ends an
+// HTML block at the first blank line, so a code block in a cell with an empty
+// line ("a\n\nb") split the stored table: on reload the code was cut at the
+// empty line, and the export printed the table as HTML source. A newline that
+// would start a blank line is written as "&#10;" instead: HTML reads it back as
+// a newline, so the code is unchanged. Other newlines are kept as they are, so
+// tables without blank lines are stored exactly as before. There is no "\r" to
+// handle: turndown parses the HTML, which turns every "\r" into "\n".
+function tableHtmlBlock(html) {
+  return html.replace(/\n(?=[ \t]*\n)/g, '&#10;')
+}
+
 function createTurndown() {
   const td = new TurndownService({
     headingStyle: 'atx',
@@ -60,7 +72,7 @@ function createTurndown() {
   td.addRule('alwaysHtmlTable', {
     filter: 'table',
     replacement: function (content, node) {
-      return '\n\n' + node.outerHTML + '\n\n'
+      return '\n\n' + tableHtmlBlock(node.outerHTML) + '\n\n'
     },
   })
 

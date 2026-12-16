@@ -20,6 +20,9 @@ import (
 // library's version changes.
 func TestKeyedLicenseDirReadPerCall(t *testing.T) {
 	needKey(t)
+	if !keyedMetered {
+		t.Skip("needs the metered key: an offline key writes no licence state")
+	}
 	for _, format := range []string{"pdf", "docx"} {
 		t.Run(format, func(t *testing.T) {
 			first, second := t.TempDir(), t.TempDir()

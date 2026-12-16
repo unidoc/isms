@@ -193,7 +193,10 @@ func TestCorrectiveActionPutStoresDueDate(t *testing.T) {
 	orgID := newTestOrg(t, s, "ca-due-date")
 	const actor = "admin@id-resolution.test"
 
-	ca := &db.CorrectiveAction{Title: "ca due date", CreatedBy: actor}
+	// A fixed start date: the default (today + 30 days) equals the date the PUT
+	// sends on one day of the year, and then the PUT changes nothing.
+	due := db.NewEpoch(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+	ca := &db.CorrectiveAction{Title: "ca due date", CreatedBy: actor, DueDate: &due}
 	applyCorrectiveActionDefaults(ca)
 	if err := s.db.CreateCorrectiveAction(ctx, orgID, ca); err != nil {
 		t.Fatalf("CreateCorrectiveAction: %v", err)

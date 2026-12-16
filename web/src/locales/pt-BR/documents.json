@@ -182,8 +182,7 @@
     "downloading": "Baixando...",
     "preparing": "Preparando diagramas...",
     "unprintable": "O PDF foi salvo, mas {count} caractere não está nas fontes PDF do servidor e aparece como \"?\". Baixe como DOCX ou peça a um administrador para adicionar fontes. | O PDF foi salvo, mas {count} caracteres não estão nas fontes PDF do servidor e aparecem como \"?\". Baixe como DOCX ou peça a um administrador para adicionar fontes.",
-    "diagrams_missing": "{count} diagrama não pôde ser desenhado e aparece como marcador no arquivo. | {count} diagramas não puderam ser desenhados e aparecem como marcador no arquivo.",
-    "diagrams_unknown": "O arquivo foi salvo, mas não foi possível preparar os diagramas, então eles aparecem como marcador no arquivo."
+    "diagrams_missing": "{count} diagrama não pôde ser desenhado e aparece como marcador no arquivo. | {count} diagramas não puderam ser desenhados e aparecem como marcador no arquivo."
   },
   "new_doc": {
     "heading": "Novo Documento",

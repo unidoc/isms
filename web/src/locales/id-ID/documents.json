@@ -182,8 +182,7 @@
     "downloading": "Mengunduh…",
     "preparing": "Menyiapkan diagram...",
     "unprintable": "PDF sudah disimpan, tetapi {count} karakter tidak ada di font PDF server dan tampil sebagai \"?\". Unduh sebagai DOCX, atau minta administrator menambahkan font. | PDF sudah disimpan, tetapi {count} karakter tidak ada di font PDF server dan tampil sebagai \"?\". Unduh sebagai DOCX, atau minta administrator menambahkan font.",
-    "diagrams_missing": "{count} diagram tidak dapat digambar dan tampil sebagai pengganti di berkas. | {count} diagram tidak dapat digambar dan tampil sebagai pengganti di berkas.",
-    "diagrams_unknown": "Berkas sudah disimpan, tetapi diagram tidak dapat disiapkan sehingga tampil sebagai pengganti di berkas."
+    "diagrams_missing": "{count} diagram tidak dapat digambar dan tampil sebagai pengganti di berkas. | {count} diagram tidak dapat digambar dan tampil sebagai pengganti di berkas."
   },
   "new_doc": {
     "heading": "Dokumen Baru",

@@ -133,7 +133,10 @@ Mermaid diagram again for the export and sends it as a picture:
    as the export) for the version's diagrams: a hash and the source of each.
 2. Each source is drawn offscreen with `exportMermaidConfig` in
    `useMermaid.js`: the colourless `neutral` theme with no background of its
-   own, unlike the dark on-screen `mermaidConfig`. The SVG is sanitized as on
+   own, unlike the dark on-screen `mermaidConfig`. Its `secure` list stops a
+   diagram from choosing its own theme (`%%{init}%%`, frontmatter config or
+   `themeVariables`), which could print light text on the white page; on
+   screen a diagram keeps that choice. The SVG is sanitized as on
    screen, then drawn on a transparent canvas at twice its size (no side beyond 4000
    pixels) and saved as a PNG, so a draft watermark shows through.
 3. The pictures go with `POST /documents/:docId/export` as multipart `diagram`
@@ -148,8 +151,15 @@ export configuration and puts the dark one back, even when the render fails;
 an on-screen render never runs in between.
 
 A diagram without a picture prints a short placeholder, never its source. That
-is every diagram of an export made with the CLI or the plain API, and any
-diagram the browser could not draw (the dialog warns after the download).
+is every diagram of an export made with the CLI or the plain API, any diagram
+the browser could not draw, and one edited between the list and the export
+(its picture's hash no longer matches). The server counts them in
+`X-Export-Missing-Diagrams`, and the dialog warns with that number after the
+download.
+
+Closing the dialog (Cancel, Esc, the backdrop, or opening another document)
+cancels a running export: no more diagrams are drawn, no request is sent, and a
+request on its way is aborted (`runExport` in `documentExport.js`).
 
 ## Adding a Markdown display surface
 

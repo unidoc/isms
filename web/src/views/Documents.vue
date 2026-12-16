@@ -1511,7 +1511,7 @@ import { linkEntityRefs } from '../composables/useMention'
 import { highlightMentions } from '../utils/mentions.js'
 import { enumLabel, entityLabel } from '../composables/useEnumLabel.js'
 import { renderApiError } from '../composables/useApiError.js'
-import { renderMermaidPng, pickExportPictures } from '../composables/useMermaid.js'
+import { runExport } from '../composables/documentExport.js'
 import StatusBadge from '../components/StatusBadge.vue'
 import MemberPicker from '../components/MemberPicker.vue'
 import DiffView from '../components/DiffView.vue'
@@ -2253,10 +2253,20 @@ const exportVersion = ref('') // '' = the current working copy; else a version's
 const exportVersions = ref([])
 const exportBusy = ref(false)
 const exportPreparing = ref(false) // drawing the diagrams, before the download
-let exportRun = 0 // bumped when the dialog opens or closes: a download of an older run is dropped
+// The AbortController of the running download, null when none. Only the run
+// that owns it may change the busy state or save a file: closing or reopening
+// the dialog aborts it, so an older run ends without a word.
+let exportAbort = null
+
+function stopExportRun() {
+  exportAbort?.abort()
+  exportAbort = null
+  exportBusy.value = false
+  exportPreparing.value = false
+}
 
 async function openExport() {
-  exportRun++
+  stopExportRun()
   exportFormat.value = exportFormats.value[0] || ''
   exportVersion.value = ''
   exportVersions.value = []
@@ -2274,65 +2284,35 @@ async function openExport() {
   }
 }
 
+// Cancel, Esc, the backdrop and opening another document all close the dialog
+// here, which cancels a running download: nothing more is drawn or sent, and a
+// request on its way is aborted.
 function closeExport() {
-  exportRun++
+  stopExportRun()
   showExportModal.value = false
 }
 
-// drawExportDiagrams asks for the Mermaid diagrams of the chosen version and
-// draws each as a PNG. A diagram that cannot be drawn is left out (the file
-// prints a placeholder for it). `unknown` is set when the list itself could not
-// be read, so nobody knows how many are missing.
-async function drawExportDiagrams(docId, versionId) {
-  let list
-  try {
-    list = await api.getExportDiagrams(docId, { versionId })
-  } catch {
-    return { diagrams: [], missed: 0, unknown: true }
-  }
-  const diagrams = []
-  let missed = 0
-  for (const d of list) {
-    try {
-      diagrams.push({ hash: d.hash, blob: await renderMermaidPng(d.source) })
-    } catch {
-      missed++
-    }
-  }
-  // The server refuses a set over its limits whole: send what it takes, and
-  // count the rest as missing.
-  const { chosen, skipped } = pickExportPictures(diagrams)
-  return { diagrams: chosen, missed: missed + skipped.length, unknown: false }
-}
+watch(activeId, () => {
+  if (showExportModal.value) closeExport()
+})
 
 async function downloadExport() {
   if (!activeId.value || !exportFormat.value || exportBusy.value) return
+  const run = new AbortController()
+  exportAbort = run
+  const mine = () => exportAbort === run
   exportBusy.value = true
   exportPreparing.value = true
-  const run = exportRun
-  const docId = activeId.value
   try {
-    const opts = { format: exportFormat.value, versionId: exportVersion.value }
-    const drawn = await drawExportDiagrams(docId, exportVersion.value)
-    exportPreparing.value = false
-    // Cancelled (or another document opened) while drawing: no request.
-    if (run !== exportRun || activeId.value !== docId) return
-    let { missed, unknown } = drawn
-    let result
-    try {
-      result = await api.exportDocument(docId, { ...opts, diagrams: drawn.diagrams })
-    } catch (e) {
-      // The server refused the pictures: export without them, so every diagram
-      // prints a placeholder.
-      if (e?.code !== 'export_diagram_invalid') throw e
-      result = await api.exportDocument(docId, opts)
-      missed = drawn.diagrams.length + missed
-      unknown = false
-    }
-    // Cancelled while the server rendered: the file is not saved and the dialog,
-    // which may belong to another export by now, is left alone.
-    if (run !== exportRun) return
-    const { blob, filename, unprintable } = result
+    const { blob, filename, unprintable, missingDiagrams } = await runExport({
+      api,
+      docId: activeId.value,
+      format: exportFormat.value,
+      versionId: exportVersion.value,
+      signal: run.signal,
+      onPrepared: () => { if (mine()) exportPreparing.value = false },
+    })
+    if (!mine()) return
     const objUrl = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = objUrl
@@ -2342,23 +2322,25 @@ async function downloadExport() {
     a.remove()
     URL.revokeObjectURL(objUrl)
     showExportModal.value = false
-    // The file is saved either way; say which characters printed as "?". Long
-    // enough on screen to read the advice.
+    // The file is saved either way; say which characters printed as "?" and how
+    // many diagrams print as a placeholder (the server counts both). Long enough
+    // on screen to read the advice.
     if (unprintable > 0) {
       toastShow(t('documents.export.unprintable', { count: unprintable }, unprintable), 'warning', 12000)
     }
-    if (unknown) {
-      toastShow(t('documents.export.diagrams_unknown'), 'warning', 12000)
-    } else if (missed > 0) {
-      toastShow(t('documents.export.diagrams_missing', { count: missed }, missed), 'warning', 12000)
+    if (missingDiagrams > 0) {
+      toastShow(t('documents.export.diagrams_missing', { count: missingDiagrams }, missingDiagrams), 'warning', 12000)
     }
   } catch (e) {
-    if (run !== exportRun) return // cancelled: nothing to tell
+    if (!mine()) return // cancelled: nothing to tell
     // The modal stays open so another format or version can be tried.
     toastError(t('documents.error.export', { message: renderApiError(e) }))
   } finally {
-    exportBusy.value = false
-    exportPreparing.value = false
+    if (mine()) {
+      exportAbort = null
+      exportBusy.value = false
+      exportPreparing.value = false
+    }
   }
 }
 
@@ -2997,13 +2979,14 @@ useModalEscape(showRemoveConfirm)
 useModalEscape(showTemplatePicker)
 useModalEscape(showNewDocModal)
 useModalEscape(showReviewModal)
-useModalEscape(showExportModal)
+useModalEscape(showExportModal, closeExport)
 
 document.addEventListener('click', (e) => {
   if (showNewMenu.value && !e.target.closest('.relative')) showNewMenu.value = false
 })
 
 onBeforeUnmount(() => {
+  stopExportRun()
   document.removeEventListener('click', closeMentionOnClickOutside)
   breadcrumbBarObserver?.disconnect()
 })

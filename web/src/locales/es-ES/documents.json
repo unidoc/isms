@@ -182,8 +182,7 @@
     "downloading": "Descargando...",
     "preparing": "Preparando diagramas...",
     "unprintable": "El PDF se ha guardado, pero {count} carácter no está en las fuentes PDF del servidor y aparece como «?». Descárguelo en DOCX o pida a un administrador que añada fuentes. | El PDF se ha guardado, pero {count} caracteres no están en las fuentes PDF del servidor y aparecen como «?». Descárguelo en DOCX o pida a un administrador que añada fuentes.",
-    "diagrams_missing": "{count} diagrama no se pudo dibujar y aparece como marcador de posición en el archivo. | {count} diagramas no se pudieron dibujar y aparecen como marcador de posición en el archivo.",
-    "diagrams_unknown": "El archivo se ha guardado, pero no se pudieron preparar los diagramas, por lo que aparecen como marcador de posición en el archivo."
+    "diagrams_missing": "{count} diagrama no se pudo dibujar y aparece como marcador de posición en el archivo. | {count} diagramas no se pudieron dibujar y aparecen como marcador de posición en el archivo."
   },
   "new_doc": {
     "heading": "Nuevo Documento",

@@ -47,6 +47,14 @@ export const exportMermaidConfig = {
   theme: 'neutral',
   htmlLabels: false,
   fontFamily: 'Arial, Helvetica, sans-serif',
+  // Keys a diagram cannot set for itself (Mermaid drops them from %%{init}%%
+  // directives and frontmatter config). The first six are Mermaid's defaults;
+  // the colour keys keep a diagram's own theme (say `dark`, light text) off the
+  // white page, where its picture, being transparent, would be unreadable. Each
+  // initialize starts again from Mermaid's defaults, so the on-screen
+  // configuration keeps the default list.
+  secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges',
+    'theme', 'themeVariables', 'themeCSS', 'darkMode'],
 }
 
 // Mermaid's initialize() is global, so every use of the renderer goes through

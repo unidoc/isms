@@ -38,7 +38,7 @@ test('exportDocument encodes the doc id and query, and sends the token', async (
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, '/api/v1/documents/a%20b%2Fc/export?format=docx&version_id=42')
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok-123')
-  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1-v1.0.pdf', unprintable: 0 })
+  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1-v1.0.pdf', unprintable: 0, missingDiagrams: 0 })
 })
 
 test('exportDocument sends neither version nor version_id for the current copy', async () => {
@@ -186,7 +186,25 @@ test('exportDocument with diagrams POSTs one multipart part per picture, without
   assert.equal('Content-Type' in calls[0].opts.headers, false)
   const parts = calls[0].opts.body.getAll('diagram')
   assert.deepEqual(parts.map(p => p.name), [h1, h2])
-  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1.pdf', unprintable: 0 })
+  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1.pdf', unprintable: 0, missingDiagrams: 0 })
+})
+
+test('exportDocument passes the abort signal and returns the missing-diagram count', async () => {
+  const ctrl = new AbortController()
+  for (const diagrams of [undefined, [{ hash: 'a'.repeat(64), blob: new Blob(['x']) }]]) {
+    const calls = stubFetch(() => ({
+      ok: true,
+      status: 200,
+      headers: { get: (h) => ({ 'content-disposition': 'attachment; filename=x.pdf', 'x-export-missing-diagrams': '3' })[h.toLowerCase()] ?? null },
+      blob: async () => 'BLOB',
+    }))
+    const out = await api.exportDocument('pol-1', { format: 'pdf', diagrams, signal: ctrl.signal })
+    assert.equal(calls[0].opts.signal, ctrl.signal)
+    assert.equal(out.missingDiagrams, 3)
+  }
+  const calls = stubFetch(() => ({ ok: true, status: 200, json: async () => ({ diagrams: [] }) }))
+  await api.getExportDiagrams('pol-1', { signal: ctrl.signal })
+  assert.equal(calls[0].opts.signal, ctrl.signal)
 })
 
 test('exportDocument with an empty diagram list is the plain GET', async () => {

@@ -1710,7 +1710,6 @@
   "documents.error.submit_reply",
   "documents.export.current_version",
   "documents.export.diagrams_missing",
-  "documents.export.diagrams_unknown",
   "documents.export.download",
   "documents.export.downloading",
   "documents.export.format",

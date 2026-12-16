@@ -53,6 +53,18 @@ test('exportMermaidConfig is the safe, light, neutral configuration', () => {
   assert.equal(exportMermaidConfig.suppressErrorRendering, true)
   assert.equal('themeVariables' in exportMermaidConfig, false)
   assert.equal(mermaidConfig.theme, 'base', 'the on-screen configuration is untouched')
+  assert.equal('secure' in mermaidConfig, false, 'on screen a diagram may still pick its own theme')
+})
+
+// A diagram's own theme (%%{init}%% or frontmatter) would put light text on the
+// white page: the export configuration locks the colour keys, and keeps every
+// key Mermaid locks by default.
+test('exportMermaidConfig locks the theme keys and keeps Mermaid\'s secure defaults', () => {
+  // Mermaid 11's default `secure` list (defaultConfig in its bundle).
+  const builtIn = ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'suppressErrorRendering', 'maxEdges']
+  for (const key of [...builtIn, 'theme', 'themeVariables', 'themeCSS', 'darkMode']) {
+    assert.ok(exportMermaidConfig.secure.includes(key), `secure misses ${key}`)
+  }
 })
 
 test('an export render waits for a pending on-screen render', async () => {

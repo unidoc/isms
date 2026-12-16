@@ -148,10 +148,51 @@ const svgProfile = { USE_PROFILES: { svg: true, svgFilters: true } }
 // server takes.
 export function pngSize(w, h) {
   const scale = Math.min(2, 4000 / w, 4000 / h)
-  return [Math.max(1, Math.ceil(w * scale)), Math.max(1, Math.ceil(h * scale))]
+  // ceil of a float product can land one above the cap (w = 2141), so clamp.
+  const side = v => Math.min(4000, Math.max(1, Math.ceil(v * scale)))
+  return [side(w), side(h)]
 }
 
-// rasterizeSvg draws a sanitized SVG string on a transparent canvas and returns
+// The limits of the server's export POST (internal/isms/api/api_export.go,
+// maxDiagramParts, maxDiagramBytes and maxDiagramTotal). A set over them is
+// refused whole, which would turn every diagram into a placeholder; a body over
+// 10 MiB is not even answered with a 400.
+export const EXPORT_MAX_PICTURES = 50
+export const EXPORT_MAX_PICTURE_BYTES = 2 << 20
+export const EXPORT_MAX_TOTAL_BYTES = 8 << 20
+
+// pickExportPictures keeps, in order, the pictures ({hash, blob}) the server
+// will take: at most 50, none over 2 MiB, 8 MiB in all. A picture that would
+// break a limit is skipped and listed, so it can be counted as missing.
+export function pickExportPictures(pictures) {
+  const chosen = []
+  const skipped = []
+  let total = 0
+  for (const p of pictures) {
+    const size = p.blob.size
+    if (chosen.length >= EXPORT_MAX_PICTURES || size > EXPORT_MAX_PICTURE_BYTES || total + size > EXPORT_MAX_TOTAL_BYTES) {
+      skipped.push(p)
+      continue
+    }
+    chosen.push(p)
+    total += size
+  }
+  return { chosen, skipped }
+}
+
+// svgForImage turns Mermaid's SVG text into the XML an <img> can load: it is
+// sanitized with the on-screen profile, taken as a DOM, and written by
+// XMLSerializer, which declares every namespace (xlink on a C4 diagram's
+// images) and writes a non-breaking space as the character, not as the
+// HTML-only entity &nbsp;. Throws when there is no <svg>.
+export function svgForImage(svgText) {
+  const body = DOMPurify.sanitize(svgText, { ...svgProfile, RETURN_DOM: true })
+  const svg = body?.querySelector?.('svg')
+  if (!svg) throw new Error('diagram SVG is not valid')
+  return new XMLSerializer().serializeToString(svg)
+}
+
+// rasterizeSvg draws an SVG string (from svgForImage) on a transparent canvas and returns
 // it as a PNG Blob: no background of its own, so a DRAFT watermark and the page
 // colour show through the empty space. The SVG gets explicit width and height
 // from its viewBox, as an image has no size to draw at otherwise.
@@ -199,5 +240,5 @@ export async function renderMermaidPng(source, { loadRenderer = loadDefaultRende
       renderer.initialize(mermaidConfig)
     }
   })
-  return rasterize(DOMPurify.sanitize(svg, svgProfile))
+  return rasterize(svgForImage(svg))
 }

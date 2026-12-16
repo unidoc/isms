@@ -78,7 +78,8 @@ class Server:
     """What the page.route handlers saw and what they answer."""
 
     def __init__(self, formats, deny=False, filename="iso27001-4-1.pdf", content_type=PDF_TYPE,
-                 deny_status=403, deny_body=None, unprintable=None, diagrams=None):
+                 deny_status=403, deny_body=None, unprintable=None, diagrams=None,
+                 post_invalid=False, diagrams_status=200, hold_diagrams=False):
         self.formats = formats
         self.deny = deny
         self.deny_status = deny_status
@@ -87,8 +88,24 @@ class Server:
         self.filename = filename
         self.content_type = content_type
         self.diagrams = diagrams or []  # [{hash, source}] the diagram list answers with
+        self.post_invalid = post_invalid  # answer the multipart POST with 400 export_diagram_invalid
+        self.diagrams_status = diagrams_status  # status of the diagram list
+        self.hold_diagrams = hold_diagrams  # leave the diagram list unanswered until release()
+        self.held = None
         self.requests = []  # export request URLs
         self.calls = []  # export requests: method, content type and body
+
+    def answer_diagrams(self, route):
+        if self.diagrams_status != 200:
+            route.fulfill(status=self.diagrams_status, content_type="application/json",
+                          body=json.dumps({"message": "boom"}))
+            return
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"diagrams": self.diagrams}))
+
+    def release(self):
+        """Answer a held diagram list."""
+        route, self.held = self.held, None
+        self.answer_diagrams(route)
 
     def query(self, i=-1):
         return parse_qs(urlparse(self.requests[i]).query)
@@ -104,13 +121,20 @@ class Server:
             route.fulfill(status=200, content_type="application/json", body=json.dumps(versions_payload()))
 
         def diagram_list(route):
-            route.fulfill(status=200, content_type="application/json", body=json.dumps({"diagrams": self.diagrams}))
+            if self.hold_diagrams:
+                self.held = route
+                return
+            self.answer_diagrams(route)
 
         def export(route):
             self.requests.append(route.request.url)
             req = route.request
             self.calls.append({"method": req.method, "type": req.headers.get("content-type", ""),
                                "body": req.post_data_buffer})
+            if self.post_invalid and req.method == "POST":
+                route.fulfill(status=400, content_type="application/json",
+                              body=json.dumps({"message": "diagram pictures must be PNG files", "code": "export_diagram_invalid"}))
+                return
             if self.deny:
                 headers = {"Retry-After": "1800"} if self.deny_status == 429 else {}
                 route.fulfill(status=self.deny_status, content_type="application/json",
@@ -418,3 +442,64 @@ class TestExportDiagrams:
             download_button(dialog).click()
         assert [c["method"] for c in srv.calls] == ["GET"], srv.calls
         expect(page.get_by_text("could not be drawn")).to_have_count(0)
+
+    def test_real_diagrams_are_drawn_as_valid_pngs(self, page):
+        """C4 (xlink:href without a namespace), a non-breaking space and a very wide
+        diagram all go through the real rasterizer path."""
+        c4 = ('C4Context\n  title System context\n  Person(user, "Auditor", "Reads the policy")\n'
+              '  System(app, "ISMS", "Holds the documents")\n  Rel(user, app, "Reads")')
+        seq = "sequenceDiagram\n  Alice->>Bob: Hello#nbsp;World\n  Bob-->>Alice: Fine"
+        wide = "graph LR\n" + "\n".join(f"  N{i}[Node number {i}] --> N{i + 1}[Node number {i + 1}]" for i in range(40))
+        hashes = ["11" * 32, "22" * 32, "33" * 32]
+        srv = Server(formats=["pdf"], diagrams=[{"hash": h, "source": s}
+                                                for h, s in zip(hashes, [c4, seq, wide])])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=60000):
+            download_button(dialog).click()
+        parts = multipart_parts(srv.calls[0])
+        assert [(n, f) for n, f, _ in parts] == [("diagram", h) for h in hashes], [(n, f) for n, f, _ in parts]
+        for _, f, png in parts:
+            assert png.startswith(b"\x89PNG"), f
+            w, h = struct.unpack(">II", png[16:24])
+            assert 1 <= w <= 4000 and 1 <= h <= 4000, (f, w, h)
+        page.wait_for_timeout(500)
+        expect(page.get_by_text("could not be drawn")).to_have_count(0)
+
+    def test_a_refused_set_is_retried_as_a_get_and_counted(self, page):
+        srv = Server(formats=["pdf"], post_invalid=True,
+                     diagrams=[{"hash": "11" * 32, "source": FLOWCHART}, {"hash": "22" * 32, "source": FLOWCHART}])
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=30000):
+            download_button(dialog).click()
+        assert [c["method"] for c in srv.calls] == ["POST", "GET"], srv.calls
+        expect(page.get_by_text("2 diagrams could not be drawn and show a placeholder in the file.").first).to_be_visible(timeout=10000)
+
+    def test_an_unreadable_diagram_list_exports_with_a_warning(self, page):
+        srv = Server(formats=["pdf"], diagrams_status=500)
+        open_doc(page, srv)
+        dialog = open_dialog(page)
+        with page.expect_download(timeout=30000):
+            download_button(dialog).click()
+        assert [c["method"] for c in srv.calls] == ["GET"], srv.calls
+        expect(page.get_by_text("its diagrams could not be prepared").first).to_be_visible(timeout=10000)
+
+    def test_cancel_while_preparing_sends_nothing(self, page):
+        srv = Server(formats=["pdf"], diagrams=[{"hash": HASH, "source": FLOWCHART}], hold_diagrams=True)
+        open_doc(page, srv)
+        downloads = []
+        page.on("download", lambda d: downloads.append(d))
+        dialog = open_dialog(page)
+        download_button_busy = dialog.get_by_role("button", name="Preparing diagrams...")
+        dialog.get_by_role("button", name="Download", exact=True).click()
+        expect(download_button_busy).to_be_visible(timeout=10000)
+        dialog.get_by_role("button", name="Cancel", exact=True).click()
+        expect(dialog).to_have_count(0)
+        page.wait_for_timeout(300)
+        assert srv.held is not None, "the diagram list was never asked for"
+        srv.release()
+        page.wait_for_timeout(4000)  # drawing and a request would have happened by now
+        assert srv.requests == [], srv.requests
+        assert downloads == [], downloads
+        expect(page.get_by_text("Export failed")).to_have_count(0)

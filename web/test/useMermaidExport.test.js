@@ -11,8 +11,9 @@ globalThis.Node = dom.window.Node
 globalThis.Element = dom.window.Element
 globalThis.HTMLElement = dom.window.HTMLElement
 globalThis.SVGElement = dom.window.SVGElement
+globalThis.XMLSerializer = dom.window.XMLSerializer
 
-const { mermaidConfig, exportMermaidConfig, renderMermaidDiagrams, renderMermaidPng, pngSize } =
+const { mermaidConfig, exportMermaidConfig, renderMermaidDiagrams, renderMermaidPng, pngSize, svgForImage, pickExportPictures } =
   await import('../src/composables/useMermaid.js')
 
 // A fake renderer that logs initialize/render calls; a render waits for
@@ -126,4 +127,45 @@ test('pngSize draws at 2x and caps a side at 4000 pixels', () => {
   assert.deepEqual(pngSize(3000, 100), [4000, 134])
   assert.deepEqual(pngSize(100, 9000), [45, 4000])
   assert.deepEqual(pngSize(0.3, 0.3), [1, 1])
+})
+
+test('pngSize never returns a side over 4000, whatever the float rounding', () => {
+  for (const [w, h] of [[2141, 100], [2169, 100], [7777.375, 40], [100, 2141], [100, 7777.375], [4000.0001, 4000.0001], [12249, 10]]) {
+    const [pw, ph] = pngSize(w, h)
+    assert.ok(pw >= 1 && pw <= 4000 && ph >= 1 && ph <= 4000, `${w}x${h} -> ${pw}x${ph}`)
+  }
+  assert.deepEqual(pngSize(2141, 100), [4000, 187])
+})
+
+test('svgForImage gives XML a picture can load: namespaces declared, no HTML entities', () => {
+  // The shape of Mermaid's C4 and sequence output: an xlink:href with no xmlns:xlink
+  // on the root, and a non-breaking space.
+  const svg = '<svg viewBox="0 0 10 10"><image xlink:href="data:image/png;base64,AAAA" width="4" height="4"></image>' +
+    '<text>a\u00a0b &nbsp;c</text><script>alert(1)</script></svg>'
+  const xml = svgForImage(svg)
+  const doc = new dom.window.DOMParser().parseFromString(xml, 'image/svg+xml')
+  assert.equal(doc.querySelector('parsererror'), null, xml)
+  const image = doc.querySelector('image')
+  assert.equal(image.getAttributeNS('http://www.w3.org/1999/xlink', 'href'), 'data:image/png;base64,AAAA')
+  assert.equal(doc.querySelector('text').textContent, 'a\u00a0b \u00a0c')
+  assert.doesNotMatch(xml, /script|&nbsp;/)
+  assert.throws(() => svgForImage('<p>not an svg</p>'), /not valid/)
+})
+
+test('pickExportPictures keeps to the server limits and lists what it skips', () => {
+  const pic = (n, bytes) => ({ hash: String(n), blob: { size: bytes } })
+  const MiB = 1 << 20
+  // More than 50.
+  const many = Array.from({ length: 53 }, (_, i) => pic(i, 10))
+  let r = pickExportPictures(many)
+  assert.equal(r.chosen.length, 50)
+  assert.deepEqual(r.skipped.map(p => p.hash), ['50', '51', '52'])
+  // One over 2 MiB is skipped, the rest kept.
+  r = pickExportPictures([pic(1, 100), pic(2, 2 * MiB + 1), pic(3, 2 * MiB)])
+  assert.deepEqual(r.chosen.map(p => p.hash), ['1', '3'])
+  assert.deepEqual(r.skipped.map(p => p.hash), ['2'])
+  // 8 MiB in all: the fifth 2 MiB picture does not fit, nor does a later small one.
+  r = pickExportPictures([1, 2, 3, 4, 5].map(i => pic(i, 2 * MiB)).concat([pic(6, 100)]))
+  assert.deepEqual(r.chosen.map(p => p.hash), ['1', '2', '3', '4'])
+  assert.deepEqual(r.skipped.map(p => p.hash), ['5', '6'])
 })

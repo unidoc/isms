@@ -1511,7 +1511,7 @@ import { linkEntityRefs } from '../composables/useMention'
 import { highlightMentions } from '../utils/mentions.js'
 import { enumLabel, entityLabel } from '../composables/useEnumLabel.js'
 import { renderApiError } from '../composables/useApiError.js'
-import { renderMermaidPng } from '../composables/useMermaid.js'
+import { renderMermaidPng, pickExportPictures } from '../composables/useMermaid.js'
 import StatusBadge from '../components/StatusBadge.vue'
 import MemberPicker from '../components/MemberPicker.vue'
 import DiffView from '../components/DiffView.vue'
@@ -2253,8 +2253,10 @@ const exportVersion = ref('') // '' = the current working copy; else a version's
 const exportVersions = ref([])
 const exportBusy = ref(false)
 const exportPreparing = ref(false) // drawing the diagrams, before the download
+let exportRun = 0 // bumped when the dialog opens or closes: a download of an older run is dropped
 
 async function openExport() {
+  exportRun++
   exportFormat.value = exportFormats.value[0] || ''
   exportVersion.value = ''
   exportVersions.value = []
@@ -2273,6 +2275,7 @@ async function openExport() {
 }
 
 function closeExport() {
+  exportRun++
   showExportModal.value = false
 }
 
@@ -2296,18 +2299,24 @@ async function drawExportDiagrams(docId, versionId) {
       missed++
     }
   }
-  return { diagrams, missed, unknown: false }
+  // The server refuses a set over its limits whole: send what it takes, and
+  // count the rest as missing.
+  const { chosen, skipped } = pickExportPictures(diagrams)
+  return { diagrams: chosen, missed: missed + skipped.length, unknown: false }
 }
 
 async function downloadExport() {
   if (!activeId.value || !exportFormat.value || exportBusy.value) return
   exportBusy.value = true
   exportPreparing.value = true
+  const run = exportRun
+  const docId = activeId.value
   try {
-    const docId = activeId.value
     const opts = { format: exportFormat.value, versionId: exportVersion.value }
     const drawn = await drawExportDiagrams(docId, exportVersion.value)
     exportPreparing.value = false
+    // Cancelled (or another document opened) while drawing: no request.
+    if (run !== exportRun || activeId.value !== docId) return
     let { missed, unknown } = drawn
     let result
     try {
@@ -2320,6 +2329,9 @@ async function downloadExport() {
       missed = drawn.diagrams.length + missed
       unknown = false
     }
+    // Cancelled while the server rendered: the file is not saved and the dialog,
+    // which may belong to another export by now, is left alone.
+    if (run !== exportRun) return
     const { blob, filename, unprintable } = result
     const objUrl = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -2341,6 +2353,7 @@ async function downloadExport() {
       toastShow(t('documents.export.diagrams_missing', { count: missed }, missed), 'warning', 12000)
     }
   } catch (e) {
+    if (run !== exportRun) return // cancelled: nothing to tell
     // The modal stays open so another format or version can be tried.
     toastError(t('documents.error.export', { message: renderApiError(e) }))
   } finally {

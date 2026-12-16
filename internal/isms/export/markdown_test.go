@@ -40,6 +40,8 @@ func dump(bs []Block) string {
 			parts = append(parts, tag+"["+strings.Join(items, "")+"]")
 		case CodeBlock:
 			parts = append(parts, fmt.Sprintf("CODE(%s)%q", b.Lang, b.Text))
+		case Diagram:
+			parts = append(parts, fmt.Sprintf("DIAGRAM%q", b.Source))
 		case Table:
 			var al []string
 			for _, a := range b.Align {
@@ -150,7 +152,13 @@ func TestParse(t *testing.T) {
 		{"quote in list", "- a\n  > q", `UL[<P["a"] Q[P["q"]]>]`},
 		{"list in quote", "> - a\n> - b", `Q[UL[<P["a"]><P["b"]>]]`},
 		{"code fence lang", "```go\nfmt.Println(1)\n```", `CODE(go)"fmt.Println(1)"`},
-		{"mermaid stays code", "```mermaid\ngraph TD\n  A-->B\n```", `CODE(mermaid)"graph TD\n  A-->B"`},
+		{"mermaid is a diagram", "```mermaid\ngraph TD\n  A-->B\n```", `DIAGRAM"graph TD\n  A-->B"`},
+		{"mermaid info token case", "```Mermaid\na\n```\n\n```MERMAID\nb\n```", `DIAGRAM"a" DIAGRAM"b"`},
+		{"mermaid with extra info", "```mermaid extra\na\n```", `DIAGRAM"a"`},
+		{"mermaid in list", "- a\n  ```mermaid\n  graph TD\n  ```", `UL[<P["a"] DIAGRAM"graph TD">]`},
+		{"mermaid in quote", "> ```mermaid\n> graph TD\n> ```", `Q[DIAGRAM"graph TD"]`},
+		{"mermaid prefix is code", "```mermaidx\na\n```", `CODE(mermaidx)"a"`},
+		{"indented block is code", "    mermaid\n    a", `CODE()"mermaid\na"`},
 		{"unknown lang", "```zzz-unknown\nx\n```", `CODE(zzz-unknown)"x"`},
 		{"no lang", "```\nx\n\ny\n```", `CODE()"x\n\ny"`},
 		{"indented code", "    a\n    b", `CODE()"a\nb"`},

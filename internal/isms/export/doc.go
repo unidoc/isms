@@ -41,8 +41,8 @@ func (d ExportDoc) RevisionRows() []model.DocumentChange {
 	return out
 }
 
-// Block is a block-level element: Heading, Paragraph, List, CodeBlock, Table,
-// Quote or Rule.
+// Block is a block-level element: Heading, Paragraph, List, CodeBlock, Diagram,
+// Table, Quote or Rule.
 type Block interface{ isBlock() }
 
 // Inline is an inline element: Text, Link, LineBreak or Image.
@@ -59,11 +59,17 @@ type (
 		Start   int // first number of an ordered list
 		Items   []ListItem
 	}
-	// CodeBlock is preformatted text. Mermaid and any other fence language stay
-	// text: there are no diagrams or highlighting.
+	// CodeBlock is preformatted text. Any fence language stays text: there is no
+	// highlighting. A Mermaid fence is a Diagram, not a CodeBlock.
 	CodeBlock struct {
 		Lang string
 		Text string // no trailing newline
+	}
+	// Diagram is a Mermaid fence. PNG is the picture the browser drew for it;
+	// without one the renderers print DiagramPlaceholder, never the source.
+	Diagram struct {
+		Source string // no trailing newline
+		PNG    []byte
 	}
 	// Table is a grid of Cols columns. A pipe table always has a header row; an
 	// HTML table (the editor's output) has one only when its first row is all
@@ -82,6 +88,7 @@ func (Heading) isBlock()   {}
 func (Paragraph) isBlock() {}
 func (List) isBlock()      {}
 func (CodeBlock) isBlock() {}
+func (Diagram) isBlock()   {}
 func (Table) isBlock()     {}
 func (Quote) isBlock()     {}
 func (Rule) isBlock()      {}
@@ -212,6 +219,8 @@ func flattenBlocks(bs []Block) []Inline {
 			for _, l := range strings.Split(b.Text, "\n") {
 				add([]Inline{Text{Text: l, Code: true}})
 			}
+		case Diagram:
+			add([]Inline{Text{Text: DiagramPlaceholder}})
 		case Quote:
 			add(flattenBlocks(b.Blocks))
 		case List:

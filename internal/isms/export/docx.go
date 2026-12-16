@@ -3,6 +3,7 @@ package export
 import (
 	"bytes"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 
@@ -706,6 +707,8 @@ func (r *docxRender) blocks(bs []Block, ind measurement.Distance) {
 			r.list(b, 0, ind)
 		case CodeBlock:
 			r.codeBlock(b, ind)
+		case Diagram:
+			r.diagram(b, ind)
 		case Table:
 			r.tableBlock(b)
 		case Quote:
@@ -761,6 +764,63 @@ func (r *docxRender) codeBlock(cb CodeBlock, ind measurement.Distance) {
 	for _, l := range strings.Split(cb.Text, "\n") {
 		line(strings.ReplaceAll(l, "\t", "    "), dxStyle{size: 9})
 	}
+	r.spacer(4)
+}
+
+// diagram is one centred paragraph holding the picture, scaled down to the text
+// width and a page. Without a picture, or with one that cannot be read, or
+// inside a table cell, it is the placeholder: the source is never printed.
+func (r *docxRender) diagram(d Diagram, ind measurement.Distance) {
+	if len(d.PNG) == 0 || r.inCell() {
+		r.diagramPlaceholder(ind)
+		return
+	}
+	img, err := common.ImageFromBytes(d.PNG)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		r.diagramPlaceholder(ind)
+		return
+	}
+	maxW := float64(dxTextWidthMM*dxMM-ind) / float64(dxPt)
+	maxH := (297 - 2*dxMarginMM - 8) * float64(dxMM) / float64(dxPt)
+	w, h := diagramSize(img.Size.X, img.Size.Y, maxW, maxH)
+	if w <= 0 || h <= 0 {
+		r.diagramPlaceholder(ind)
+		return
+	}
+	ref, err := r.doc.AddImage(img)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		r.diagramPlaceholder(ind)
+		return
+	}
+	p := r.para()
+	r.indent(p, ind)
+	p.SetAlignment(wml.ST_JcCenter)
+	p.SetAfterSpacing(pts(6))
+	in, err := p.AddRun().AddDrawingInline(ref)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		r.diagramPlaceholder(ind)
+		return
+	}
+	in.SetSize(pts(w), pts(h))
+}
+
+// diagramPlaceholder is a shaded paragraph, like a code line, with
+// DiagramPlaceholder in grey italics.
+func (r *docxRender) diagramPlaceholder(ind measurement.Distance) {
+	p := r.para()
+	r.indent(p, ind)
+	x := p.Properties().X()
+	x.Shd = wml.NewCT_Shd()
+	x.Shd.ValAttr = wml.ST_ShdClear
+	fill := *dxCode.AsRGBString()
+	x.Shd.FillAttr = &wml.ST_HexColor{ST_HexColorRGB: &fill}
+	run := p.AddRun()
+	run.AddText(DiagramPlaceholder)
+	g := dxGrey
+	r.format(run, dxStyle{italic: true, color: &g})
 	r.spacer(4)
 }
 

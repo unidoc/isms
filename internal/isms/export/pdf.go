@@ -473,6 +473,8 @@ func (r *pdfRender) blocks(bs []Block, cx ctx) []creator.VectorDrawable {
 			out = append(out, r.list(b, cx)...)
 		case CodeBlock:
 			out = append(out, r.codeBlock(b, cx))
+		case Diagram:
+			out = append(out, r.diagram(b, cx))
 		case Table:
 			out = append(out, r.table(b, cx))
 		case Quote:
@@ -693,6 +695,43 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 		ch.Style.Font, ch.Style.FontSize, ch.Style.Color = r.f.mono.font, codeSize, colText
 		_ = div.Add(p)
 	}
+	return div
+}
+
+// diagram is the picture of a diagram, centred and scaled down to fit the
+// container and a page. Without a picture, or with one that cannot be read, it
+// is the placeholder: the source is never printed.
+func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
+	if len(d.PNG) == 0 {
+		return r.diagramPlaceholder(cx)
+	}
+	img, err := r.c.NewImageFromData(d.PNG)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		return r.diagramPlaceholder(cx)
+	}
+	w, h := diagramSize(int(img.Width()), int(img.Height()), r.avail(cx)-cx.indent, r.c.Height()-2*pageMarginMM*creator.PPMM-8)
+	if w <= 0 || h <= 0 {
+		log.Printf("export: diagram: empty picture")
+		return r.diagramPlaceholder(cx)
+	}
+	img.SetWidth(w)
+	img.SetHeight(h)
+	img.SetHorizontalAlignment(creator.HorizontalAlignmentCenter)
+	img.SetMargins(cx.indent, 0, 2, paraGap+2)
+	return img
+}
+
+// diagramPlaceholder is a box like a code block with DiagramPlaceholder in grey
+// italics.
+func (r *pdfRender) diagramPlaceholder(cx ctx) *creator.Division {
+	div := r.c.NewDivision()
+	div.SetMargins(cx.indent, 0, 2, paraGap+2)
+	div.SetPadding(5, 5, 4, 4)
+	div.SetBackground(&creator.Background{FillColor: colLight, BorderColor: colBorder, BorderSize: 0.5})
+	p := r.para()
+	r.text(p, r.f.italic, DiagramPlaceholder, baseSize, colGrey)
+	_ = div.Add(p)
 	return div
 }
 

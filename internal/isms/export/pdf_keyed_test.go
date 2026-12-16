@@ -640,3 +640,77 @@ func TestKeyedRenderNarrowBlockCells(t *testing.T) {
 		})
 	}
 }
+
+// diagramFixture holds a wide picture, a diagram with no picture, a picture in a
+// list item and a diagram whose picture cannot be read. The sources carry
+// words that must never reach the file.
+func diagramFixture() *ExportDoc {
+	return &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: []Block{
+		para(txt("Before the diagrams.")),
+		Diagram{Source: "graph TD\n  SECRETWIDE-->B", PNG: diagramPNG(1600, 800)},
+		Diagram{Source: "graph TD\n  SECRETNONE-->B"},
+		List{Items: []ListItem{{Blocks: []Block{para(txt("item")), Diagram{Source: "graph TD\n  SECRETLIST-->B", PNG: diagramPNG(400, 300)}}}}},
+		Diagram{Source: "graph TD\n  SECRETBAD-->B", PNG: []byte("not a png")},
+		para(txt("After the diagrams.")),
+	}}
+}
+
+// pdfImages is the number of image XObjects on the pages of a PDF.
+func pdfImages(t *testing.T, b []byte) int {
+	t.Helper()
+	r, err := model.NewPdfReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := r.GetNumPages()
+	count := 0
+	for i := 1; i <= n; i++ {
+		pg, err := r.GetPage(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pg.Resources == nil || pg.Resources.XObject == nil {
+			continue
+		}
+		xo, ok := core.TraceToDirectObject(pg.Resources.XObject).(*core.PdfObjectDictionary)
+		if !ok {
+			continue
+		}
+		for _, k := range xo.Keys() {
+			if d, ok := core.TraceToDirectObject(xo.Get(k)).(*core.PdfObjectStream); ok {
+				if st, _ := core.GetName(d.Get("Subtype")); st != nil && st.String() == "Image" {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
+// A diagram with a picture is an image in the PDF; one without (or with a bad
+// picture) is the placeholder; the Mermaid source is never printed.
+func TestKeyedRenderPDFDiagrams(t *testing.T) {
+	needKey(t)
+	b, err := Render("pdf", diagramFixture())
+	if err != nil {
+		t.Fatalf("Render pdf: %v", err)
+	}
+	writeKeyedOut(t, "diagrams.pdf", b)
+	if n := pdfImages(t, b); n != 2 {
+		t.Errorf("image XObjects = %d, want 2", n)
+	}
+	all := strings.Join(strings.Fields(strings.Join(parsePDF(t, b).pages, " ")), " ")
+	if n := strings.Count(all, DiagramPlaceholder); n != 2 {
+		t.Errorf("placeholders = %d, want 2", n)
+	}
+	for _, bad := range []string{"graph TD", "SECRET", "-->"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("the PDF prints diagram source %q", bad)
+		}
+	}
+	for _, want := range []string{"Before the diagrams.", "item", "After the diagrams."} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the PDF lacks %q", want)
+		}
+	}
+}

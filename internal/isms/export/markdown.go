@@ -68,7 +68,11 @@ func (w *walker) block(n ast.Node) Block {
 	case *ast.Blockquote:
 		return Quote{Blocks: w.blocks(n)}
 	case *ast.FencedCodeBlock:
-		return CodeBlock{Lang: string(n.Language(w.src)), Text: w.lines(n)}
+		lang := string(n.Language(w.src))
+		if strings.EqualFold(lang, "mermaid") { // the web draws the same fences
+			return Diagram{Source: w.lines(n)}
+		}
+		return CodeBlock{Lang: lang, Text: w.lines(n)}
 	case *ast.CodeBlock:
 		return CodeBlock{Text: w.lines(n)}
 	case *ast.List:

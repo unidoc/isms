@@ -806,3 +806,32 @@ func TestKeyedTallDiagramFirstOnItsPage(t *testing.T) {
 		t.Errorf("the picture is on page %d, want %d (the first body page)", boxes[0].page, rev+1)
 	}
 }
+
+// A page-tall picture in a quote inside a quote still fits a fresh page: the
+// outer quote's margin is part of the row.
+func TestKeyedTallDiagramInNestedQuote(t *testing.T) {
+	needKey(t)
+	tall := Diagram{Source: "tall", PNG: diagramPNG(400, 4000)}
+	for name, blocks := range map[string][]Block{
+		"one quote":  {Quote{Blocks: []Block{tall}}},
+		"two quotes": {Quote{Blocks: []Block{Quote{Blocks: []Block{tall}}}}},
+		"three":      {Quote{Blocks: []Block{Quote{Blocks: []Block{Quote{Blocks: []Block{tall}}}}}}},
+	} {
+		d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: append(blocks, para(txt("After")))}
+		b, err := Render("pdf", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := parsePDF(t, b)
+		boxes := p.imageBoxes(t)
+		rev := 0
+		for i, pg := range p.pages {
+			if strings.Contains(pg, "Revision history") {
+				rev = i + 1
+			}
+		}
+		if len(boxes) != 1 || rev == 0 || boxes[0].page != rev+1 {
+			t.Errorf("%s: images %d, on page %v, want the first body page %d", name, len(boxes), boxes, rev+1)
+		}
+	}
+}

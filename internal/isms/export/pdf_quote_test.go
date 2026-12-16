@@ -22,3 +22,14 @@ func TestQuoteCtxLeavesRoomForPictures(t *testing.T) {
 		t.Errorf("quote in a cell: %+v", cell)
 	}
 }
+
+// Each nested quote adds its bottom margin below a block, which a page-tall
+// picture must leave.
+func TestQuoteCtxCountsNestedQuoteMargins(t *testing.T) {
+	one := quoteCtx(ctx{})
+	two := quoteCtx(one)
+	three := quoteCtx(two)
+	if one.vinset != 0 || two.vinset != paraGap || three.vinset != 2*paraGap {
+		t.Errorf("vinset by depth: %v %v %v", one.vinset, two.vinset, three.vinset)
+	}
+}

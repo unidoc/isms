@@ -437,6 +437,11 @@ type ctx struct {
 	// container on the page (their bar and text margin), which indent does not
 	// count: it is what a block of fixed size, a picture, must also leave.
 	inset float64
+	// inQuote is set inside a quote; vinset is the height in points that the
+	// quotes around add below a block (each nested quote's bottom margin), which
+	// a picture as tall as a page must leave too.
+	inQuote bool
+	vinset  float64
 }
 
 // avail is the width in points of the container the block sits in.
@@ -723,7 +728,7 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	// The picture must fit the container beside its margins, and the page body
 	// with them: a block taller than a fresh page would only move to the next one.
 	maxW := r.avail(cx) - cx.indent - cx.inset
-	maxH := r.c.Height() - 2*pageMarginMM*creator.PPMM - diagramMarginTop - diagramMarginBottom
+	maxH := r.c.Height() - 2*pageMarginMM*creator.PPMM - diagramMarginTop - diagramMarginBottom - cx.vinset
 	w, h := diagramSize(int(img.Width()), int(img.Height()), maxW, maxH)
 	if w <= 0 || h <= 0 {
 		log.Printf("export: diagram: empty picture")
@@ -990,6 +995,10 @@ const cellPaddingPt = 5.0
 func quoteCtx(cx ctx) ctx {
 	inner := cx
 	inner.indent = 0
+	if cx.inQuote {
+		inner.vinset = cx.vinset + paraGap
+	}
+	inner.inQuote = true
 	if cx.width > 0 {
 		inner.width = max(cx.width-cx.indent-quoteTakesPt, minTextWidth)
 	} else {

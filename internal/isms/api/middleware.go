@@ -370,7 +370,7 @@ func (s *Server) RoleMiddleware() echo.MiddlewareFunc {
 
 			// Enforce API key permissions if set (Bearer token auth path)
 			if perms, ok := c.Get("api_key_permissions").(string); ok && perms != "" {
-				isRead := method == "GET" || method == "HEAD" || method == "OPTIONS"
+				isRead := method == "GET" || method == "HEAD" || method == "OPTIONS" || isExportPost(c)
 				if perms == "read" && !isRead {
 					return echo.NewHTTPError(http.StatusForbidden, "read-only API key")
 				}
@@ -413,7 +413,7 @@ func (s *Server) RoleMiddleware() echo.MiddlewareFunc {
 				// A reader may export a document, with the pictures of its
 				// diagrams in a POST body: the export handler is as read-only
 				// as the GET, whatever the verb.
-				if isExportPath(path) {
+				if isExportPost(c) {
 					return next(c)
 				}
 				// A member's own weekly-digest preference: it changes nothing
@@ -569,13 +569,11 @@ func sha256Hash(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// isExportPath reports whether path is /api/v1/documents/<id>/export, the one
-// POST a reader may make (a document export with diagram pictures).
-func isExportPath(path string) bool {
-	rest, ok := strings.CutPrefix(path, "/api/v1/documents/")
-	if !ok {
-		return false
-	}
-	id, ok := strings.CutSuffix(rest, "/export")
-	return ok && id != "" && !strings.Contains(id, "/")
+// isExportPost reports whether the request is the POST of a document export,
+// which carries diagram pictures and reads exactly what the GET reads. It goes by
+// the route the request matched, not by its path: Echo routes on the raw path, so
+// a decoded path can name a different route. Readers and read-only API keys may
+// make it; a write-only key may not.
+func isExportPost(c echo.Context) bool {
+	return c.Request().Method == http.MethodPost && c.Path() == "/api/v1/documents/:docId/export"
 }

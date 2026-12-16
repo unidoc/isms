@@ -2,8 +2,10 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
+	"image/color"
 	"image/png"
 	"io"
 	"log"
@@ -73,7 +75,7 @@ func exportFilename(docID, version, date, ext string) string {
 // GET|POST /api/v1/documents/:docId/export?format=pdf|docx[&version=<v>|current]
 //
 // The POST variant takes the pictures of the document's Mermaid diagrams as
-// multipart `diagram` file parts (see readDiagramPictures); a diagram without
+// multipart `diagram` file parts (see readDiagramParts); a diagram without
 // one prints a placeholder, as it does for the GET.
 //
 // Anyone who can read the document can export it: the same access as
@@ -105,12 +107,11 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		return err
 	}
 	d, date := ld.doc, ld.date
+	var parts []diagramPart
 	if c.Request().Method == http.MethodPost {
-		pngs, err := readDiagramPictures(c)
-		if err != nil {
+		if parts, err = readDiagramParts(c); err != nil {
 			return err
 		}
-		export.AttachDiagrams(d.Blocks, pngs)
 	}
 	if org, err := s.db.GetOrganization(ctx, orgID); err == nil && org != nil {
 		d.Org.Name = s.db.OrgBrandName(ctx, org)
@@ -136,6 +137,21 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		h.Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		h.Set("Cache-Control", "no-store")
 		return apiError(http.StatusTooManyRequests, CodeExportRateLimited, Count(mins))
+	}
+
+	// The costly part of the pictures, after the credit: only the first picture
+	// of each diagram the document holds is decoded. A refusal gives it back.
+	if parts != nil {
+		wanted := map[string]bool{}
+		for _, r := range export.Diagrams(d.Blocks) {
+			wanted[r.Hash] = true
+		}
+		pngs, err := decodeDiagramPictures(ctx, parts, wanted)
+		if err != nil {
+			release()
+			return err
+		}
+		export.AttachDiagrams(d.Blocks, pngs)
 	}
 
 	out, report, err := s.renderExport(format, d)
@@ -300,24 +316,25 @@ var diagramName = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func diagramInvalid() error { return apiError(http.StatusBadRequest, CodeExportDiagramInvalid) }
 
-// readDiagramPictures reads the multipart body of an export POST into
-// hash -> PNG. The body is streamed, not buffered to disk. Every part must be
-// a file part named `diagram` whose file name is a diagram hash; the part count
-// and sizes are checked while reading, before anything is decoded. Each
-// picture must be a PNG of 1..4000 pixels a side (read from its header first);
-// it is decoded and encoded again, which drops every other chunk and anything
-// after the image. The first part for a hash wins. A hash the document does
-// not hold is not checked here: it is just never used.
-func readDiagramPictures(c echo.Context) (map[string][]byte, error) {
+// diagramPart is one picture part of an export POST, as sent.
+type diagramPart struct {
+	hash string
+	data []byte
+}
+
+// readDiagramParts reads the multipart body of an export POST. The body is
+// streamed, not buffered to disk. Every part must be a file part named
+// `diagram` whose file name is a diagram hash; the part count and sizes are
+// checked while reading. Then every part, wanted or not, gets a cheap check of
+// its header: a PNG of 1..4000 pixels a side with 8 bits a channel (the browser
+// canvas never makes more; a 16-bit picture is the costliest to decode).
+// Nothing is decoded here.
+func readDiagramParts(c echo.Context) ([]diagramPart, error) {
 	mr, err := c.Request().MultipartReader()
 	if err != nil {
 		return nil, diagramInvalid()
 	}
-	type raw struct {
-		hash string
-		data []byte
-	}
-	var parts []raw
+	var parts []diagramPart
 	total := 0
 	for {
 		p, err := mr.NextPart()
@@ -337,13 +354,37 @@ func readDiagramPictures(c echo.Context) (map[string][]byte, error) {
 		if total += len(b); total > maxDiagramTotal {
 			return nil, diagramInvalid()
 		}
-		parts = append(parts, raw{p.FileName(), b})
+		parts = append(parts, diagramPart{p.FileName(), b})
 	}
-	pngs := map[string][]byte{}
 	for _, p := range parts {
 		cfg, format, err := image.DecodeConfig(bytes.NewReader(p.data))
 		if err != nil || format != "png" || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxDiagramSide || cfg.Height > maxDiagramSide {
 			return nil, diagramInvalid()
+		}
+		switch cfg.ColorModel {
+		case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
+			return nil, diagramInvalid()
+		}
+	}
+	return parts, nil
+}
+
+// decodeDiagramPictures turns the parts into hash -> PNG for the hashes in
+// wanted: the first part of each is decoded and encoded again, which drops every
+// other chunk and anything after the image. A part for a hash the document does
+// not hold, and a later part for a hash already taken, is never decoded. It
+// stops with the context's error when the client has gone.
+func decodeDiagramPictures(ctx context.Context, parts []diagramPart, wanted map[string]bool) (map[string][]byte, error) {
+	pngs := map[string][]byte{}
+	for _, p := range parts {
+		if !wanted[p.hash] {
+			continue
+		}
+		if _, dup := pngs[p.hash]; dup {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		img, err := png.Decode(bytes.NewReader(p.data))
 		if err != nil {
@@ -353,9 +394,7 @@ func readDiagramPictures(c echo.Context) (map[string][]byte, error) {
 		if err := png.Encode(&out, img); err != nil {
 			return nil, diagramInvalid()
 		}
-		if _, dup := pngs[p.hash]; !dup {
-			pngs[p.hash] = out.Bytes()
-		}
+		pngs[p.hash] = out.Bytes()
 	}
 	return pngs, nil
 }

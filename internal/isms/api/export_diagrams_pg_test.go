@@ -205,6 +205,26 @@ func TestExportDiagramsList(t *testing.T) {
 	}
 }
 
+// diagTest16 is a small 16-bit-per-channel PNG: "rgba", "nrgba" or "gray".
+func diagTest16(t *testing.T, w, h int, kind string) []byte {
+	t.Helper()
+	var img image.Image
+	r := image.Rect(0, 0, w, h)
+	switch kind {
+	case "gray":
+		img = image.NewGray16(r)
+	case "nrgba":
+		img = image.NewNRGBA64(r)
+	default:
+		img = image.NewRGBA64(r)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestExportDiagramsNone(t *testing.T) {
 	f := newExFx(t, "exdn")
 	f.save("# No diagrams\n\n```go\nx\n```\n")
@@ -322,6 +342,9 @@ func TestExportPostRefusals(t *testing.T) {
 		{"not an image", []exPart{goodPart(srcOne, []byte("nope"))}},
 		{"4001 px wide, full picture", []exPart{goodPart(srcOne, diagTestPNG(t, 4001, 1))}},
 		{"4001 px high, full picture", []exPart{goodPart(srcOne, diagTestPNG(t, 1, 4001))}},
+		{"16-bit RGBA", []exPart{goodPart(srcOne, diagTest16(t, 4, 4, "rgba"))}},
+		{"16-bit gray", []exPart{goodPart(srcOne, diagTest16(t, 4, 4, "gray"))}},
+		{"16-bit under an unknown hash", []exPart{{field: "diagram", filename: strings.Repeat("0", 64), data: diagTest16(t, 4, 4, "nrgba")}}},
 		{"4001 px wide", []exPart{goodPart(srcOne, headerOnlyPNG(4001, 10))}},
 		{"4001 px high", []exPart{goodPart(srcOne, headerOnlyPNG(10, 4001))}},
 		{"zero width", []exPart{goodPart(srcOne, headerOnlyPNG(0, 10))}},
@@ -373,25 +396,118 @@ func TestExportPostSpendsOneCredit(t *testing.T) {
 	}
 }
 
-// A reader may POST an export (it carries diagram pictures) and nothing else
-// under /documents.
-func TestExportPostIsAllowedForReaders(t *testing.T) {
+// Only the first picture of each diagram the document holds is decoded: a part
+// for another hash, or a second part for a hash, only has its header checked.
+// A header-only PNG passes that check and fails any decode.
+func TestExportPostDecodesOnlyWhatIsUsed(t *testing.T) {
+	f := newExFx(t, "expd")
+	f.save(diagramDoc)
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0) // 2 at once
+	corrupt := headerOnlyPNG(10, 10)
+	good := diagTestPNG(t, 6, 6)
+
+	if rec := f.postParts("?format=pdf", exPart{field: "diagram", filename: strings.Repeat("0", 64), data: corrupt}, goodPart(srcOne, good)); rec.Code != http.StatusOK {
+		t.Errorf("corrupt picture under an unknown hash: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.postParts("?format=pdf", goodPart(srcOne, good), goodPart(srcOne, corrupt)); rec.Code != http.StatusOK {
+		t.Errorf("corrupt second picture for a hash: %d %s", rec.Code, rec.Body)
+	}
+	if cfg, _ := png.DecodeConfig(bytes.NewReader(diagramBlocks(f.last().Blocks)[0].PNG)); cfg.Width != 6 {
+		t.Errorf("the first picture must win, width = %d", cfg.Width)
+	}
+	// The same corrupt data under a hash the document holds is refused, after
+	// the credit was taken, and the credit goes back.
+	f.docs = nil
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0)
+	rec := f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
+	if rec.Code != http.StatusBadRequest || exCode(rec) != CodeExportDiagramInvalid {
+		t.Errorf("corrupt picture under a known hash: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.docs) != 0 || len(f.activity()) != 2 /* the two successful POSTs */ {
+		t.Errorf("the refusal rendered or logged: docs %d, activity %d", len(f.docs), len(f.activity()))
+	}
+	f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
+	f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
+	for i := 0; i < 2; i++ {
+		if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
+			t.Fatalf("export %d after refusals: %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+}
+
+// A client that has gone stops the work before a picture is decoded.
+func TestDecodeDiagramPicturesStopsOnACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h := export.DiagramHash(srcOne)
+	// Corrupt data: were it decoded, the error would be diagram-invalid.
+	_, err := decodeDiagramPictures(ctx, []diagramPart{{h, headerOnlyPNG(4, 4)}}, map[string]bool{h: true})
+	if err != context.Canceled {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	pngs, err := decodeDiagramPictures(context.Background(), []diagramPart{{h, diagTestPNG(t, 4, 4)}}, map[string]bool{h: true})
+	if err != nil || len(pngs) != 1 {
+		t.Errorf("live context: %v %v", pngs, err)
+	}
+}
+
+// The reader exemption and the API-key rule follow the matched route, not the
+// path: the real router decides what a request is. Each case says whether the
+// request reached its handler.
+func TestExportPostRoleAndKeyRules(t *testing.T) {
 	s := &Server{}
-	mw := s.RoleMiddleware()(func(echo.Context) error { return nil })
+	e := echo.New()
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Set("user_role", c.Request().Header.Get("X-Role"))
+			if p := c.Request().Header.Get("X-Perms"); p != "" {
+				c.Set("api_key_permissions", p)
+			}
+			return next(c)
+		}
+	})
+	e.Use(s.RoleMiddleware())
+	reached := false
+	h := func(c echo.Context) error { reached = true; return c.NoContent(http.StatusOK) }
+	e.GET("/api/v1/documents/:docId/export", h)
+	e.POST("/api/v1/documents/:docId/export", h)
+	e.GET("/api/v1/documents/:docId/export/diagrams", h)
+	e.POST("/api/v1/documents/:docId/content", h)
+	e.DELETE("/api/v1/documents/:docId", h)
 	for _, tc := range []struct {
-		path string
-		ok   bool
+		name, method, path, role, perms string
+		reached                         bool
 	}{
-		{"/api/v1/documents/doc-1/export", true},
-		{"/api/v1/documents/doc-1/export/diagrams", false},
-		{"/api/v1/documents/a/b/export", false},
-		{"/api/v1/documents//export", false},
-		{"/api/v1/documents/doc-1/content", false},
+		{"reader POST export", "POST", "/documents/x/export", "reader", "", true},
+		{"reader DELETE %2Fexport", "DELETE", "/documents/x%2Fexport", "reader", "", false},
+		{"reader POST export/", "POST", "/documents/x/export/", "reader", "", false},
+		{"reader PUT export", "PUT", "/documents/x/export", "reader", "", false},
+		{"reader POST content", "POST", "/documents/x/content", "reader", "", false},
+		{"reader POST diagrams", "POST", "/documents/x/export/diagrams", "reader", "", false},
+		{"read key GET export", "GET", "/documents/x/export", "contributor", "read", true},
+		{"read key POST export", "POST", "/documents/x/export", "contributor", "read", true},
+		{"read key POST content", "POST", "/documents/x/content", "contributor", "read", false},
+		{"write key GET export", "GET", "/documents/x/export", "contributor", "write", false},
+		{"write key POST export", "POST", "/documents/x/export", "contributor", "write", false},
+		{"write key POST content", "POST", "/documents/x/content", "contributor", "write", true},
+		{"read-write key POST export", "POST", "/documents/x/export", "reader", "read-write", true},
 	} {
-		c, _ := reviewCtxForPath(1, http.MethodPost, tc.path, "", "reader", "r@example.com")
-		err := mw(c)
-		if (err == nil) != tc.ok {
-			t.Errorf("reader POST %s: err = %v, want allowed = %v", tc.path, err, tc.ok)
+		reached = false
+		req := httptest.NewRequest(tc.method, "/api/v1"+tc.path, nil)
+		req.Header.Set("X-Role", tc.role)
+		if tc.perms != "" {
+			req.Header.Set("X-Perms", tc.perms)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if reached != tc.reached {
+			t.Errorf("%s: reached = %v (status %d), want %v", tc.name, reached, rec.Code, tc.reached)
+		}
+		if tc.name == "reader DELETE %2Fexport" && rec.Code != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403", tc.name, rec.Code)
+		}
+		if tc.name == "write key POST export" && !strings.Contains(rec.Body.String(), "write-only API key") {
+			t.Errorf("%s: body %s", tc.name, rec.Body)
 		}
 	}
 }

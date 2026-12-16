@@ -41,9 +41,13 @@ var (
 // Page geometry, in millimetres: the section and every width derived from it use
 // these, so the text width is stated once.
 const (
-	dxPageWidthMM = 210.0
-	dxMarginMM    = 20.0
-	dxTextWidthMM = dxPageWidthMM - 2*dxMarginMM
+	dxPageWidthMM  = 210.0
+	dxPageHeightMM = 297.0
+	// dxDiagramSlackMM is the height a picture leaves free on its page, for its
+	// paragraph's spacing (a safety margin, not a measured value).
+	dxDiagramSlackMM = 8.0
+	dxMarginMM       = 20.0
+	dxTextWidthMM    = dxPageWidthMM - 2*dxMarginMM
 )
 
 const (
@@ -197,7 +201,7 @@ func (r *docxRender) styles() {
 // page is A4 with 20 mm margins.
 func (r *docxRender) page() {
 	s := r.doc.BodySection()
-	s.SetPageSizeAndOrientation(dxPageWidthMM*dxMM, 297*dxMM, wml.ST_PageOrientationPortrait)
+	s.SetPageSizeAndOrientation(dxPageWidthMM*dxMM, dxPageHeightMM*dxMM, wml.ST_PageOrientationPortrait)
 	m := dxMarginMM * dxMM
 	s.SetPageMargins(m, m, m, m, 10*dxMM, 10*dxMM, 0)
 	s.SetTitlePage(true) // the cover has its own, empty, header and footer
@@ -782,7 +786,7 @@ func (r *docxRender) diagram(d Diagram, ind measurement.Distance) {
 		return
 	}
 	maxW := float64(dxTextWidthMM*dxMM-ind) / float64(dxPt)
-	maxH := (297 - 2*dxMarginMM - 8) * float64(dxMM) / float64(dxPt)
+	maxH := (dxPageHeightMM - 2*dxMarginMM - dxDiagramSlackMM) * float64(dxMM) / float64(dxPt)
 	w, h := diagramSize(img.Size.X, img.Size.Y, maxW, maxH)
 	if w <= 0 || h <= 0 {
 		r.diagramPlaceholder(ind)

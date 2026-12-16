@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -712,5 +714,95 @@ func TestKeyedRenderPDFDiagrams(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("the PDF lacks %q", want)
 		}
+	}
+}
+
+// pdfImageBox is where an image is drawn: its page (from 1) and box in points.
+type pdfImageBox struct {
+	page          int
+	x, y, w, h    float64
+	right, bottom float64
+}
+
+var imageBoxRe = regexp.MustCompile(`1 0 0 1 ([\d.-]+) ([\d.-]+) cm\s+([\d.-]+) 0 0 ([\d.-]+) 0 0 cm\s+/\S+ Do`)
+
+// imageBoxes reads every drawn image's box from the page content streams.
+func (p *parsedPDF) imageBoxes(t *testing.T) []pdfImageBox {
+	t.Helper()
+	var out []pdfImageBox
+	for i, c := range p.content {
+		for _, m := range imageBoxRe.FindAllStringSubmatch(c, -1) {
+			var v [4]float64
+			for k := range v {
+				f, err := strconv.ParseFloat(m[k+1], 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v[k] = f
+			}
+			out = append(out, pdfImageBox{page: i + 1, x: v[0], y: v[1], w: v[2], h: v[3], right: v[0] + v[2], bottom: v[1]})
+		}
+	}
+	return out
+}
+
+// A wide diagram stays inside the right margin at the top level, in a quote and
+// in a quote inside a list, and in a quote starts right of the quote's bar.
+func TestKeyedDiagramFitsItsContainer(t *testing.T) {
+	needKey(t)
+	wide := func(src string) Diagram { return Diagram{Source: src, PNG: diagramPNG(1600, 800)} }
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: []Block{
+		para(txt("Top")), wide("a"),
+		Quote{Blocks: []Block{para(txt("quoted")), wide("b")}},
+		List{Items: []ListItem{{Blocks: []Block{para(txt("item")), Quote{Blocks: []Block{wide("c")}}}}}},
+	}}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := parsePDF(t, b).imageBoxes(t)
+	if len(boxes) != 3 {
+		t.Fatalf("images = %d, want 3", len(boxes))
+	}
+	const left, pageW = pageMarginMM * 72 / 25.4, 595.2756
+	bodyRight := pageW - left
+	// The quote bar is 3 pt wide at the container's left edge: the page margin,
+	// plus the list's indent in the third case.
+	barRight := []float64{0, left + 3, left + indentMM*72/25.4 + 3}
+	for i, bx := range boxes {
+		if bx.right > bodyRight+0.1 {
+			t.Errorf("image %d: right edge %.2f is past the body's %.2f", i, bx.right, bodyRight)
+		}
+		if bx.x < left-0.1 {
+			t.Errorf("image %d: left edge %.2f is left of the margin", i, bx.x)
+		}
+		if i > 0 && bx.x < barRight[i]-0.01 {
+			t.Errorf("image %d: left edge %.2f covers the quote bar (ends at %.2f)", i, bx.x, barRight[i])
+		}
+	}
+}
+
+// A picture clamped to the page height, as the first body block, is drawn on the
+// first body page: it must not push itself to the next one and leave a blank.
+func TestKeyedTallDiagramFirstOnItsPage(t *testing.T) {
+	needKey(t)
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: []Block{Diagram{Source: "tall", PNG: diagramPNG(400, 4000)}, para(txt("After"))}}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parsePDF(t, b)
+	boxes := p.imageBoxes(t)
+	if len(boxes) != 1 {
+		t.Fatalf("images = %d, want 1", len(boxes))
+	}
+	rev := 0 // the page of the revision table: the body starts on the next one
+	for i, pg := range p.pages {
+		if strings.Contains(pg, "Revision history") {
+			rev = i + 1
+		}
+	}
+	if rev == 0 || boxes[0].page != rev+1 {
+		t.Errorf("the picture is on page %d, want %d (the first body page)", boxes[0].page, rev+1)
 	}
 }

@@ -433,6 +433,10 @@ type ctx struct {
 	width float64 // width in points the block sits in; 0 is the page width
 	size  float64 // body text size; 0 is baseSize
 	bold  bool    // body text is bold (a header cell)
+	// inset is the width in points that quotes take from the right of the
+	// container on the page (their bar and text margin), which indent does not
+	// count: it is what a block of fixed size, a picture, must also leave.
+	inset float64
 }
 
 // avail is the width in points of the container the block sits in.
@@ -698,6 +702,12 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 	return div
 }
 
+// The space a diagram picture keeps above and below it, in points.
+const (
+	diagramMarginTop    = 2.0
+	diagramMarginBottom = paraGap + 2
+)
+
 // diagram is the picture of a diagram, centred and scaled down to fit the
 // container and a page. Without a picture, or with one that cannot be read, it
 // is the placeholder: the source is never printed.
@@ -710,7 +720,11 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 		log.Printf("export: diagram: %v", err)
 		return r.diagramPlaceholder(cx)
 	}
-	w, h := diagramSize(int(img.Width()), int(img.Height()), r.avail(cx)-cx.indent, r.c.Height()-2*pageMarginMM*creator.PPMM-8)
+	// The picture must fit the container beside its margins, and the page body
+	// with them: a block taller than a fresh page would only move to the next one.
+	maxW := r.avail(cx) - cx.indent - cx.inset
+	maxH := r.c.Height() - 2*pageMarginMM*creator.PPMM - diagramMarginTop - diagramMarginBottom
+	w, h := diagramSize(int(img.Width()), int(img.Height()), maxW, maxH)
 	if w <= 0 || h <= 0 {
 		log.Printf("export: diagram: empty picture")
 		return r.diagramPlaceholder(cx)
@@ -718,7 +732,7 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	img.SetWidth(w)
 	img.SetHeight(h)
 	img.SetHorizontalAlignment(creator.HorizontalAlignmentCenter)
-	img.SetMargins(cx.indent, 0, 2, paraGap+2)
+	img.SetMargins(cx.indent, 0, diagramMarginTop, diagramMarginBottom)
 	return img
 }
 
@@ -961,14 +975,33 @@ func columnWidths(tb Table, cols int) []float64 {
 	return w
 }
 
+// quoteTakesPt is the width a quote takes from its text: the bar (3 pt) and the
+// text's left margin (6 pt).
+const quoteTakesPt = 9.0
+
+// cellPaddingPt is the left space a table cell keeps before its content, which a
+// picture inside a quote's cell must leave as well.
+const cellPaddingPt = 5.0
+
+// quoteCtx is the position of the blocks inside a quote: no indent of their own
+// (the quote's table carries it), and less room, as the bar, the text margin and
+// the cell's padding come out of the container. Inside a table cell that is the
+// cell's width; on the page it is the inset a picture leaves.
+func quoteCtx(cx ctx) ctx {
+	inner := cx
+	inner.indent = 0
+	if cx.width > 0 {
+		inner.width = max(cx.width-cx.indent-quoteTakesPt, minTextWidth)
+	} else {
+		inner.inset = cx.inset + cx.indent + quoteTakesPt + cellPaddingPt
+	}
+	return inner
+}
+
 // quote draws each child with a grey bar on its left and grey text.
 func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
 	var out []creator.VectorDrawable
-	inner := cx
-	inner.indent = 0
-	if cx.width > 0 { // inside a table cell: the bar and the text's left margin
-		inner.width = max(cx.width-cx.indent-9, minTextWidth)
-	}
+	inner := quoteCtx(cx)
 	for _, v := range r.blocks(q.Blocks, inner) {
 		t := r.c.NewTable(2)
 		barW := clampFrac(3.0 / (r.avail(cx) - cx.indent))
@@ -985,6 +1018,11 @@ func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
 				ch.Style.Color = colGrey
 			}
 			sp.SetMargins(6, 0, 0, paraGap)
+		} else if img, ok := v.(*creator.Image); ok {
+			// Left-aligned: in a cell the library centres a picture in the whole
+			// cell and then adds the margin, which would push it past the edge.
+			img.SetHorizontalAlignment(creator.HorizontalAlignmentLeft)
+			img.SetMargins(6, 0, diagramMarginTop, paraGap)
 		} else if m, ok := v.(margined); ok {
 			m.SetMargins(6, 0, 0, paraGap)
 		}

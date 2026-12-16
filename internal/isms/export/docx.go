@@ -707,16 +707,6 @@ func (r *docxRender) blocks(bs []Block, ind measurement.Distance) {
 		case CodeBlock:
 			r.codeBlock(b, ind)
 		case Table:
-			if r.inCell() { // the parser never nests a table; keep its text
-				p := r.para()
-				for _, row := range append([][]Cell{b.Header}, b.Rows...) {
-					for _, c := range row {
-						r.inlines(p, cellInlines(c), r.base)
-						r.text(p, " ", r.base)
-					}
-				}
-				continue
-			}
 			r.tableBlock(b)
 		case Quote:
 			r.quote(b, ind)
@@ -741,14 +731,6 @@ func (r *docxRender) heading(h Heading, ind measurement.Distance) {
 		lv = 6
 	}
 	p := r.para()
-	if r.inCell() {
-		// A heading style would reach Word's Navigation Pane and contents list.
-		st := r.base
-		st.bold = true
-		p.SetAfterSpacing(pts(2))
-		r.inlines(p, h.Inlines, st)
-		return
-	}
 	p.SetStyle(fmt.Sprintf("Heading%d", lv))
 	r.indent(p, ind)
 	r.inlines(p, h.Inlines, dxStyle{})

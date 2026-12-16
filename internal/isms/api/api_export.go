@@ -56,6 +56,12 @@ func (s *Server) renderExport(format string, d *export.ExportDoc) ([]byte, expor
 // and always for DOCX. Clients warn on it after saving the file.
 const headerExportUnprintable = "X-Export-Unprintable-Characters"
 
+// headerExportMissingDiagrams carries the number of distinct Mermaid diagrams
+// the file prints as a placeholder: every diagram of a GET, and on a POST each
+// one without a usable picture (none sent, or sent under a hash that no longer
+// matches because the diagram was edited meanwhile). Absent when there are none.
+const headerExportMissingDiagrams = "X-Export-Missing-Diagrams"
+
 var exportNameUnsafe = regexp.MustCompile(`[^a-z0-9._-]`)
 
 // exportFilename is "<doc-id>-v<version>.<ext>", "<doc-id>-<date>.<ext>" for a
@@ -140,18 +146,40 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	}
 
 	// The costly part of the pictures, after the credit: only the first picture
-	// of each diagram the document holds is decoded. A refusal gives it back.
+	// of each diagram the document holds is decoded. Once a picture has been
+	// decoded, or has failed to decode, the credit is spent: a picture that fails
+	// only at its end, or a client that leaves half-way, must not make the
+	// decoding free. A client that leaves before any decoding (say, while waiting
+	// for a slot) gets it back.
+	refs := export.Diagrams(d.Blocks)
+	var pngs map[string][]byte
 	if parts != nil {
 		wanted := map[string]bool{}
-		for _, r := range export.Diagrams(d.Blocks) {
+		for _, r := range refs {
 			wanted[r.Hash] = true
 		}
-		pngs, err := decodeDiagramPictures(ctx, parts, wanted)
-		if err != nil {
-			release()
-			return decodeStopped(err)
+		if pngs, err = decodeDiagramPictures(ctx, parts, wanted); err != nil {
+			if len(pngs) == 0 && ctx.Err() != nil {
+				release()
+			}
+			return exportStopped(err)
 		}
 		export.AttachDiagrams(d.Blocks, pngs)
+	}
+	missing := 0
+	for _, r := range refs {
+		if _, ok := pngs[r.Hash]; !ok {
+			missing++
+		}
+	}
+
+	// A client that has gone gets no file, so nothing is rendered. The credit
+	// goes back only when no picture was decoded.
+	if err := ctx.Err(); err != nil {
+		if len(pngs) == 0 {
+			release()
+		}
+		return exportStopped(err)
 	}
 
 	out, report, err := s.renderExport(format, d)
@@ -162,6 +190,13 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		}
 		log.Printf("export %s as %s failed: %v", docID, format, err)
 		return apiError(http.StatusInternalServerError, CodeExportFailed)
+	}
+
+	// A client that left during the render is not served and not recorded (no
+	// file reached anyone), and it is no failure; the credit stays spent, as the
+	// render was done.
+	if err := ctx.Err(); err != nil {
+		return exportStopped(err)
 	}
 
 	// Fail closed: an export the activity trail cannot record is not served.
@@ -196,6 +231,9 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	h.Set("Cache-Control", "no-store")
 	if report.Unprintable > 0 {
 		h.Set(headerExportUnprintable, strconv.Itoa(report.Unprintable))
+	}
+	if missing > 0 {
+		h.Set(headerExportMissingDiagrams, strconv.Itoa(missing))
 	}
 	return c.Blob(http.StatusOK, export.MIMEType(format), out)
 }
@@ -375,22 +413,32 @@ func readDiagramParts(c echo.Context) ([]diagramPart, error) {
 // the answer; nobody reads it.
 const statusClientClosed = 499
 
-// decodeStopped maps the error that stopped the decoding: a client that has
-// gone is not an internal error (and is not logged as one), anything else is
-// returned as it is.
-func decodeStopped(err error) error {
+// exportStopped maps the error that stopped an export after the credit was
+// taken: a client that has gone is not an internal error (and is not logged as
+// one), anything else is returned as it is.
+func exportStopped(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return echo.NewHTTPError(statusClientClosed)
 	}
 	return err
 }
 
+// diagramDecodeSlots bounds how many pictures the whole server decodes, scales
+// and encodes at once. One 4000 x 4000 picture takes about half a second of CPU
+// and, with the scaler's buffer, over 200 MB while it is worked on; the export
+// limit counts requests, not the work running in parallel, and an offline
+// licence has no limit at all. A picture of a typical diagram takes a few
+// milliseconds, so exports rarely wait here.
+var diagramDecodeSlots = make(chan struct{}, 2)
+
 // decodeDiagramPictures turns the parts into hash -> PNG for the hashes in
 // wanted: the first part of each is decoded, scaled down to the largest size a
 // diagram prints at (export.FitDiagramPicture) and encoded again, which also
 // drops every other chunk and anything after the image. A part for a hash the document does
-// not hold, and a later part for a hash already taken, is never decoded. It
-// stops with the context's error when the client has gone.
+// not hold, and a later part for a hash already taken, is never decoded. Each
+// picture waits for a slot in diagramDecodeSlots. It stops with the context's
+// error when the client has gone, also while waiting; on any error it returns
+// the pictures done so far with it.
 func decodeDiagramPictures(ctx context.Context, parts []diagramPart, wanted map[string]bool) (map[string][]byte, error) {
 	pngs := map[string][]byte{}
 	for _, p := range parts {
@@ -400,20 +448,36 @@ func decodeDiagramPictures(ctx context.Context, parts []diagramPart, wanted map[
 		if _, dup := pngs[p.hash]; dup {
 			continue
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		img, err := png.Decode(bytes.NewReader(p.data))
+		out, err := fitDiagramPNG(ctx, p.data)
 		if err != nil {
-			return nil, diagramInvalid()
+			return pngs, err
 		}
-		var out bytes.Buffer
-		if err := png.Encode(&out, export.FitDiagramPicture(img)); err != nil {
-			return nil, diagramInvalid()
-		}
-		pngs[p.hash] = out.Bytes()
+		pngs[p.hash] = out
 	}
 	return pngs, nil
+}
+
+// fitDiagramPNG decodes one picture, shrinks it to the print box and encodes it
+// again, holding a slot of diagramDecodeSlots while it does.
+func fitDiagramPNG(ctx context.Context, data []byte) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case diagramDecodeSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-diagramDecodeSlots }()
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, diagramInvalid()
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, export.FitDiagramPicture(img)); err != nil {
+		return nil, diagramInvalid()
+	}
+	return out.Bytes(), nil
 }
 
 type exportDiagramJSON struct {

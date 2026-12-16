@@ -22,6 +22,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"isms.sh/internal/isms/export"
@@ -101,6 +102,7 @@ func (f *exFx) post(docID, query, role, ctype string, body *bytes.Buffer) *httpt
 	c, rec := reviewCtxForPath(f.o.id, http.MethodPost, "/api/v1/documents/"+docID+"/export"+query, "", role, f.admin)
 	c.Request().Body = nopCloser{body}
 	c.Request().Header.Set("Content-Type", ctype)
+	f.withCtx(c)
 	c.SetParamNames("docId")
 	c.SetParamValues(docID)
 	if err := f.s.handleExportDocument(c); err != nil {
@@ -252,15 +254,15 @@ func TestExportPostAcceptsRGBAndRGBA(t *testing.T) {
 
 // A client that has gone is not an internal error: no 500, and nothing for the
 // error handler to log as one.
-func TestDecodeStopped(t *testing.T) {
+func TestExportStopped(t *testing.T) {
 	for _, err := range []error{context.Canceled, fmt.Errorf("wrapped: %w", context.DeadlineExceeded)} {
-		he, ok := decodeStopped(err).(*echo.HTTPError)
+		he, ok := exportStopped(err).(*echo.HTTPError)
 		if !ok || he.Code != statusClientClosed {
-			t.Errorf("%v -> %v", err, decodeStopped(err))
+			t.Errorf("%v -> %v", err, exportStopped(err))
 		}
 	}
 	other := diagramInvalid()
-	if decodeStopped(other) != other {
+	if exportStopped(other) != other {
 		t.Error("another error must pass through")
 	}
 }
@@ -484,10 +486,11 @@ func TestExportPostDecodesOnlyWhatIsUsed(t *testing.T) {
 	if cfg, _ := png.DecodeConfig(bytes.NewReader(diagramBlocks(f.last().Blocks)[0].PNG)); cfg.Width != 6 {
 		t.Errorf("the first picture must win, width = %d", cfg.Width)
 	}
-	// The same corrupt data under a hash the document holds is refused, after
-	// the credit was taken, and the credit goes back.
+	// The same corrupt data under a hash the document holds is refused after
+	// the credit was taken, and the credit stays spent: decoding had started, and
+	// a picture that fails only at its end must not make the decoding free.
 	f.docs = nil
-	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0)
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0) // 2 at once
 	rec := f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
 	if rec.Code != http.StatusBadRequest || exCode(rec) != CodeExportDiagramInvalid {
 		t.Errorf("corrupt picture under a known hash: %d %s", rec.Code, rec.Body)
@@ -495,12 +498,161 @@ func TestExportPostDecodesOnlyWhatIsUsed(t *testing.T) {
 	if len(f.docs) != 0 || len(f.activity()) != 2 /* the two successful POSTs */ {
 		t.Errorf("the refusal rendered or logged: docs %d, activity %d", len(f.docs), len(f.activity()))
 	}
-	f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
-	f.postParts("?format=pdf", goodPart(srcTwo, corrupt))
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
+		t.Fatalf("export after the refusal: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("second export after the refusal: %d, want 429 (the refused decode must cost its credit)", rec.Code)
+	}
+}
+
+// Every picture waits for a slot of diagramDecodeSlots: with all slots taken
+// nothing is decoded, a client that gives up while waiting leaves without
+// decoding, and a freed slot lets the next one through.
+func TestDecodeDiagramPicturesWaitsForASlot(t *testing.T) {
+	h := export.DiagramHash(srcOne)
+	wanted := map[string]bool{h: true}
+	fillDecodeSlots(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	// Corrupt data: were it decoded, the error would be diagram-invalid.
+	if _, err := decodeDiagramPictures(ctx, []diagramPart{{h, headerOnlyPNG(4, 4)}}, wanted); err != context.DeadlineExceeded {
+		t.Errorf("all slots taken: err = %v, want context.DeadlineExceeded", err)
+	}
+	good := diagTestPNG(t, 4, 4)
+	done := make(chan error, 1)
+	go func() {
+		_, err := decodeDiagramPictures(context.Background(), []diagramPart{{h, good}}, wanted)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("decoded without a slot: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	<-diagramDecodeSlots
+	if err := <-done; err != nil {
+		t.Errorf("after a slot was freed: %v", err)
+	}
+}
+
+// fillDecodeSlots takes every slot of diagramDecodeSlots until the test ends,
+// so no picture can be decoded meanwhile; the cleanup frees what is still held,
+// also when the test fails half-way.
+func fillDecodeSlots(t *testing.T) {
+	t.Helper()
+	for i := 0; i < cap(diagramDecodeSlots); i++ {
+		diagramDecodeSlots <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for len(diagramDecodeSlots) > 0 {
+			<-diagramDecodeSlots
+		}
+	})
+}
+
+// A POST whose client leaves while its pictures wait for a slot gets 499 and
+// its credit back: nothing was decoded. A picture that fails to decode keeps the
+// credit spent (TestExportPostDecodesOnlyWhatIsUsed).
+func TestExportPostGoneWhileWaitingGetsItsCreditBack(t *testing.T) {
+	f := newExFx(t, "expw")
+	f.save(diagramDoc)
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0) // 2 at once
+	fillDecodeSlots(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	f.ctx = ctx
+	if rec := f.postParts("?format=pdf", goodPart(srcOne, diagTestPNG(t, 4, 4))); rec.Code != statusClientClosed {
+		t.Errorf("gone while waiting: %d %s", rec.Code, rec.Body)
+	}
+	f.ctx = nil
+	if len(f.docs) != 0 || len(f.activity()) != 0 {
+		t.Errorf("rendered or logged: docs %d, activity %d", len(f.docs), len(f.activity()))
+	}
 	for i := 0; i < 2; i++ {
 		if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
-			t.Fatalf("export %d after refusals: %d %s", i+1, rec.Code, rec.Body)
+			t.Fatalf("export %d after the cancelled POST: %d %s", i+1, rec.Code, rec.Body)
 		}
+	}
+}
+
+// X-Export-Missing-Diagrams counts the distinct diagrams the file prints as a
+// placeholder: all of them for a GET, those without a usable picture for a POST
+// (a picture under a hash the document no longer holds is one). None: absent.
+func TestExportMissingDiagramsHeader(t *testing.T) {
+	f := newExFx(t, "expm")
+	f.save(diagramDoc)
+	stale := exPart{field: "diagram", filename: strings.Repeat("0", 64), data: diagTestPNG(t, 4, 4)}
+	cases := []struct {
+		name string
+		run  func() *httptest.ResponseRecorder
+		want string
+	}{
+		{"GET", func() *httptest.ResponseRecorder { return f.get(f.docID, "?format=pdf", "reader") }, "2"},
+		{"POST both", func() *httptest.ResponseRecorder {
+			return f.postParts("?format=pdf", goodPart(srcOne, diagTestPNG(t, 4, 4)), goodPart(srcTwo, diagTestPNG(t, 4, 4)))
+		}, ""},
+		{"POST one and a stale hash", func() *httptest.ResponseRecorder {
+			return f.postParts("?format=pdf", goodPart(srcOne, diagTestPNG(t, 4, 4)), stale)
+		}, "1"},
+		{"POST only a stale hash", func() *httptest.ResponseRecorder { return f.postParts("?format=pdf", stale) }, "2"},
+	}
+	for _, tc := range cases {
+		rec := tc.run()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		if got := rec.Header().Get(headerExportMissingDiagrams); got != tc.want {
+			t.Errorf("%s: %s = %q, want %q", tc.name, headerExportMissingDiagrams, got, tc.want)
+		}
+	}
+	f.save("# No diagrams\n")
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK || rec.Header().Get(headerExportMissingDiagrams) != "" {
+		t.Errorf("no diagrams: %d %q", rec.Code, rec.Header().Get(headerExportMissingDiagrams))
+	}
+}
+
+// A client that has gone gets no file and no activity row. Before the render
+// nothing is rendered and a GET's credit goes back; a client that leaves during
+// the render keeps its credit spent (the render was done). Neither is a 500.
+func TestExportClientGone(t *testing.T) {
+	f := newExFx(t, "expg")
+	f.save(diagramDoc)
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0) // 2 at once
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.ctx = ctx
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != statusClientClosed {
+		t.Errorf("gone before the render: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.docs) != 0 {
+		t.Error("rendered for a client that had gone")
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	f.ctx = ctx
+	f.render = func(string, *export.ExportDoc) ([]byte, error) {
+		cancel() // the client leaves while the file is rendered
+		return fakeExportBytes, nil
+	}
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != statusClientClosed {
+		t.Errorf("gone during the render: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.docs) != 1 {
+		t.Errorf("renders = %d, want 1", len(f.docs))
+	}
+	f.ctx, f.render = nil, nil
+	if n := len(f.activity()); n != 0 {
+		t.Errorf("activity rows = %d, want 0 (no file reached anyone)", n)
+	}
+	// Two credits: the first request gave its credit back, the second spent one.
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
+		t.Fatalf("export after the cancelled ones: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("third export: %d, want 429 (a render for a client that left costs its credit)", rec.Code)
 	}
 }
 

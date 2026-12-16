@@ -2859,7 +2859,10 @@ paths:
         and `export_version_invalid` (400), `export_not_licensed` (403), `export_version_not_found` (404),
         `export_rate_limited` (429), `export_failed` (500, details are only logged). The `POST` variant also answers 400 `export_diagram_invalid`. Exports of
         a metered-licence format are limited per member per hour and per organization per day (`ISMS_EXPORT_LIMIT_USER_HOURLY`,
-        `ISMS_EXPORT_LIMIT_ORG_DAILY`); only a request that reaches rendering counts. An offline-licensed format has no limit.
+        `ISMS_EXPORT_LIMIT_ORG_DAILY`); the credit is taken after every check that can refuse the request, just before
+        the `POST` variant decodes its pictures or the file is rendered, and is given back only when the request stops before
+        any picture was decoded or the file rendered (a client that has gone is answered 499 and gets no activity row). An
+        offline-licensed format has no limit.
       parameters:
         - $ref: '#/components/parameters/docId'
         - name: format
@@ -2888,6 +2891,14 @@ paths:
                 PDF only, and only when non-zero: how many distinct characters the
                 server's PDF fonts could not print. Each occurrence is printed as
                 "?". Clients warn after saving the file; DOCX is unaffected.
+              schema: { type: integer, minimum: 1 }
+            X-Export-Missing-Diagrams:
+              description: >-
+                Only when non-zero: how many distinct Mermaid diagrams the file prints
+                as a placeholder. For this GET that is every diagram; for the `POST`
+                variant, each diagram without a usable picture, including one sent under
+                a hash the document no longer holds (the diagram was edited meanwhile).
+                Clients warn after saving the file.
               schema: { type: integer, minimum: 1 }
           content:
             application/pdf: { schema: { type: string, format: binary } }
@@ -2934,7 +2945,10 @@ paths:
         Limits: 50 parts, 2 MiB a part, 8 MiB in all; a body over 10 MiB is refused
         earlier, with 413. Anything else (not multipart, another field name or file name, another
         format, a limit exceeded) is 400 `export_diagram_invalid`, and nothing is
-        rendered or counted. Costs one export credit, like the GET.
+        rendered or counted. A picture that passes those checks and then fails to
+        decode is also 400 `export_diagram_invalid`, but after the credit was
+        taken: decoding had started, so it is counted. Pictures are decoded a few
+        at a time server-wide. Costs one export credit, like the GET.
       parameters:
         - $ref: '#/components/parameters/docId'
         - name: format
@@ -2966,6 +2980,15 @@ paths:
       responses:
         '200':
           description: The document file, as for the GET
+          headers:
+            X-Export-Unprintable-Characters:
+              description: As for the GET.
+              schema: { type: integer, minimum: 1 }
+            X-Export-Missing-Diagrams:
+              description: >-
+                Only when non-zero: how many distinct diagrams print as a placeholder
+                (no picture sent, a picture under a stale hash, or none usable).
+              schema: { type: integer, minimum: 1 }
           content:
             application/pdf: { schema: { type: string, format: binary } }
             application/vnd.openxmlformats-officedocument.wordprocessingml.document: { schema: { type: string, format: binary } }

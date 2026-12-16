@@ -31,7 +31,15 @@ type exFx struct {
 	caps   license.Capabilities
 	docs   []export.ExportDoc
 	render func(string, *export.ExportDoc) ([]byte, error)
-	report export.Report // what the fake renderer reports
+	report export.Report   // what the fake renderer reports
+	ctx    context.Context // the request context, when set (a client that goes away)
+}
+
+// withCtx gives the request f.ctx, when set.
+func (f *exFx) withCtx(c echo.Context) {
+	if f.ctx != nil {
+		c.SetRequest(c.Request().WithContext(f.ctx))
+	}
 }
 
 func newExFx(t *testing.T, tag string) *exFx {
@@ -54,6 +62,7 @@ func newExFx(t *testing.T, tag string) *exFx {
 func (f *exFx) get(docID, query, role string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	c, rec := reviewCtxForPath(f.o.id, http.MethodGet, "/api/v1/documents/"+docID+"/export"+query, "", role, f.admin)
+	f.withCtx(c)
 	c.SetParamNames("docId")
 	c.SetParamValues(docID)
 	if err := f.s.handleExportDocument(c); err != nil {
@@ -440,18 +449,12 @@ func TestExportFailuresWriteNoActivity(t *testing.T) {
 	}
 }
 
-// The activity insert uses the request context; cancelling it while rendering
-// makes the insert fail without any production seam.
+// The activity insert fails, with the client still there, without any
+// production seam: Postgres refuses a NUL byte in the actor (text) column.
+// (A client that leaves during the render is TestExportClientGone: a 499.)
 func TestExportFailsClosedWhenActivityCannotBeWritten(t *testing.T) {
 	f := newExFx(t, "exclosed")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	f.render = func(string, *export.ExportDoc) ([]byte, error) {
-		cancel()
-		return fakeExportBytes, nil
-	}
-	c, rec := reviewCtxForPath(f.o.id, http.MethodGet, "/x?format=pdf", "", "admin", f.admin)
-	c.SetRequest(c.Request().WithContext(ctx))
+	c, rec := reviewCtxForPath(f.o.id, http.MethodGet, "/x?format=pdf", "", "admin", f.admin+"\x00")
 	c.SetParamNames("docId")
 	c.SetParamValues(f.docID)
 	if err := f.s.handleExportDocument(c); err != nil {

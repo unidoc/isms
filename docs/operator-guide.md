@@ -558,7 +558,12 @@ a limit the endpoint answers `429` with code `export_rate_limited` and a
 `Retry-After` header (seconds); the web dialog and the CLI show when to try
 again. Only an export that is about to be rendered counts: a request refused for
 a bad format, a missing licence, document or version costs nothing, and a render
-that fails is given back.
+that fails is given back. Diagram pictures sent from the web page are decoded
+after the credit is taken, at most two at a time for the whole server: once a
+picture has been decoded, or has failed to decode, the credit is spent. A client
+that leaves (the person cancels the export) before any of that gets its credit
+back; one that leaves during the render does not, but no activity is recorded,
+as no file was delivered.
 
 `0` turns that one limit off; a value that is not a whole number logs a warning
 and keeps the default. `ISMS_RATE_LIMIT=0` turns both off. The counts are kept in
@@ -601,7 +606,10 @@ exported it is told: the web dialog shows a warning with the number of distinct
 characters printed as `?`, and the CLI prints the same on stderr. Either one
 suggests DOCX (whose text is drawn by the reader's own fonts) or asking you to
 set `ISMS_EXPORT_FONT_DIR`. The count reaches clients in the
-`X-Export-Unprintable-Characters` response header.
+`X-Export-Unprintable-Characters` response header. Likewise, a Mermaid diagram
+without a picture prints as a placeholder (always from the CLI), and the number
+of such diagrams reaches clients in `X-Export-Missing-Diagrams`; the web dialog
+warns with it.
 
 ### CLI-only variables
 

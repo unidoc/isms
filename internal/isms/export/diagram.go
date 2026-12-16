@@ -131,10 +131,12 @@ func DiagramBoxPx() (w, h int) {
 
 // FitDiagramPicture returns img unchanged when it fits DiagramBoxPx, else a copy
 // scaled down, aspect kept, to fit inside it. It keeps transparency (the copy is
-// an NRGBA image). The printed size does not change: it is clamped to the same
+// an NRGBA image). The printed size is the same up to whole-pixel rounding (a
+// fraction of a point, more for a very thin picture): it is clamped to the same
 // box either way. Scaling is Catmull-Rom, the sharpest of the library's kernels,
-// which keeps thin diagram lines and text crisp; a 4000 x 4000 picture takes
-// well under a second.
+// which keeps thin diagram lines and text crisp. A 4000 x 4000 picture takes
+// about half a second; the library has no fast path for a paletted source, so
+// the caller must not pass one.
 func FitDiagramPicture(img image.Image) image.Image {
 	b := img.Bounds()
 	maxW, maxH := DiagramBoxPx()

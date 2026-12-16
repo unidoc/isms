@@ -225,6 +225,46 @@ func diagTest16(t *testing.T, w, h int, kind string) []byte {
 	return buf.Bytes()
 }
 
+func diagTestEncode(t *testing.T, img image.Image) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// What a browser canvas makes is accepted: opaque 8-bit RGB, and 8-bit RGBA.
+func TestExportPostAcceptsRGBAndRGBA(t *testing.T) {
+	f := newExFx(t, "exprgb")
+	f.save(diagramDoc)
+	opaque := image.NewRGBA(image.Rect(0, 0, 6, 6))
+	for i := range opaque.Pix {
+		opaque.Pix[i] = 255
+	}
+	cases := map[string][]byte{"opaque RGB": diagTestEncode(t, opaque), "RGBA": diagTestEncode(t, image.NewNRGBA(image.Rect(0, 0, 6, 6)))}
+	for name, data := range cases {
+		if rec := f.postParts("?format=pdf", goodPart(srcOne, data)); rec.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+// A client that has gone is not an internal error: no 500, and nothing for the
+// error handler to log as one.
+func TestDecodeStopped(t *testing.T) {
+	for _, err := range []error{context.Canceled, fmt.Errorf("wrapped: %w", context.DeadlineExceeded)} {
+		he, ok := decodeStopped(err).(*echo.HTTPError)
+		if !ok || he.Code != statusClientClosed {
+			t.Errorf("%v -> %v", err, decodeStopped(err))
+		}
+	}
+	other := diagramInvalid()
+	if decodeStopped(other) != other {
+		t.Error("another error must pass through")
+	}
+}
+
 func TestExportDiagramsNone(t *testing.T) {
 	f := newExFx(t, "exdn")
 	f.save("# No diagrams\n\n```go\nx\n```\n")
@@ -342,6 +382,8 @@ func TestExportPostRefusals(t *testing.T) {
 		{"not an image", []exPart{goodPart(srcOne, []byte("nope"))}},
 		{"4001 px wide, full picture", []exPart{goodPart(srcOne, diagTestPNG(t, 4001, 1))}},
 		{"4001 px high, full picture", []exPart{goodPart(srcOne, diagTestPNG(t, 1, 4001))}},
+		{"paletted", []exPart{goodPart(srcOne, diagTestEncode(t, image.NewPaletted(image.Rect(0, 0, 4, 4), color.Palette{color.Black, color.White})))}},
+		{"8-bit gray", []exPart{goodPart(srcOne, diagTestEncode(t, image.NewGray(image.Rect(0, 0, 4, 4))))}},
 		{"16-bit RGBA", []exPart{goodPart(srcOne, diagTest16(t, 4, 4, "rgba"))}},
 		{"16-bit gray", []exPart{goodPart(srcOne, diagTest16(t, 4, 4, "gray"))}},
 		{"16-bit under an unknown hash", []exPart{{field: "diagram", filename: strings.Repeat("0", 64), data: diagTest16(t, 4, 4, "nrgba")}}},

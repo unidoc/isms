@@ -149,7 +149,7 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		pngs, err := decodeDiagramPictures(ctx, parts, wanted)
 		if err != nil {
 			release()
-			return err
+			return decodeStopped(err)
 		}
 		export.AttachDiagrams(d.Blocks, pngs)
 	}
@@ -326,8 +326,8 @@ type diagramPart struct {
 // streamed, not buffered to disk. Every part must be a file part named
 // `diagram` whose file name is a diagram hash; the part count and sizes are
 // checked while reading. Then every part, wanted or not, gets a cheap check of
-// its header: a PNG of 1..4000 pixels a side with 8 bits a channel (the browser
-// canvas never makes more; a 16-bit picture is the costliest to decode).
+// its header: a PNG of 1..4000 pixels a side, 8-bit RGB or RGBA (all a browser
+// canvas makes).
 // Nothing is decoded here.
 func readDiagramParts(c echo.Context) ([]diagramPart, error) {
 	mr, err := c.Request().MultipartReader()
@@ -361,12 +361,28 @@ func readDiagramParts(c echo.Context) ([]diagramPart, error) {
 		if err != nil || format != "png" || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxDiagramSide || cfg.Height > maxDiagramSide {
 			return nil, diagramInvalid()
 		}
-		switch cfg.ColorModel {
-		case color.RGBA64Model, color.NRGBA64Model, color.Gray16Model:
+		// What a browser canvas makes: 8-bit RGB (decoded as RGBA) or RGBA (NRGBA).
+		// Paletted and grey pictures are as cheap to send as they are slow to
+		// scale, and 16-bit ones slow to decode.
+		if cfg.ColorModel != color.RGBAModel && cfg.ColorModel != color.NRGBAModel {
 			return nil, diagramInvalid()
 		}
 	}
 	return parts, nil
+}
+
+// statusClientClosed is the (nginx) status for a client that went away before
+// the answer; nobody reads it.
+const statusClientClosed = 499
+
+// decodeStopped maps the error that stopped the decoding: a client that has
+// gone is not an internal error (and is not logged as one), anything else is
+// returned as it is.
+func decodeStopped(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return echo.NewHTTPError(statusClientClosed)
+	}
+	return err
 }
 
 // decodeDiagramPictures turns the parts into hash -> PNG for the hashes in

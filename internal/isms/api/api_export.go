@@ -93,93 +93,11 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		return apiError(http.StatusForbidden, CodeExportNotLicensed, Value(strings.ToUpper(format)))
 	}
 
-	st, err := s.storeForOrg(ctx, orgID)
+	ld, err := s.loadExportDoc(c, docID)
 	if err != nil {
-		return storeForOrgError(err)
+		return err
 	}
-	path := st.FindDocumentByID(docID)
-	if path == "" {
-		return echo.NewHTTPError(http.StatusNotFound, "document not found: "+docID)
-	}
-
-	// A version is addressed by its label (`version`) or its row id (`version_id`).
-	// An empty label, which every template document's first approval has, can only
-	// be addressed by id: "" means the current working copy.
-	version := strings.TrimSpace(c.QueryParam("version"))
-	idParam := strings.TrimSpace(c.QueryParam("version_id"))
-	if idParam != "" && version != "" {
-		return apiError(http.StatusBadRequest, CodeExportVersionAmbiguous)
-	}
-	versionID := 0
-	if idParam != "" {
-		n, err := strconv.Atoi(idParam)
-		if err != nil || n <= 0 {
-			return apiError(http.StatusBadRequest, CodeExportVersionInvalid)
-		}
-		versionID = n
-	}
-	var pf *store.DocumentFile
-	var row *db.DocumentVersion // the recorded version being exported, if any
-	if versionID == 0 && (version == "" || version == "current") {
-		version = ""
-		pf, err = st.LoadDocument(path)
-		if err != nil {
-			log.Printf("export %s: loading document: %v", docID, err)
-			return apiError(http.StatusInternalServerError, CodeExportFailed)
-		}
-	} else {
-		var v *db.DocumentVersion
-		var err error
-		if versionID != 0 {
-			v, err = s.db.GetVersionByID(ctx, orgID, docID, versionID)
-		} else {
-			v, err = s.db.GetVersion(ctx, orgID, docID, version)
-		}
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return apiError(http.StatusNotFound, CodeExportVersionNotFound)
-			}
-			log.Printf("export %s: looking up version %s%d: %v", docID, version, versionID, err)
-			return apiError(http.StatusInternalServerError, CodeExportFailed)
-		}
-		row = v
-		raw, err := st.ReadFileAtRef(v.CommitHash, v.FilePath)
-		if err != nil {
-			log.Printf("export %s: reading version %d: %v", docID, v.ID, err)
-			return apiError(http.StatusInternalServerError, CodeExportFailed)
-		}
-		if pf, err = store.ParseDocument(v.FilePath, raw); err != nil {
-			log.Printf("export %s: parsing version %d: %v", docID, v.ID, err)
-			return apiError(http.StatusInternalServerError, CodeExportFailed)
-		}
-	}
-
-	blocks, err := export.Parse([]byte(pf.Body))
-	if err != nil {
-		log.Printf("export %s: parsing body: %v", docID, err)
-		return apiError(http.StatusInternalServerError, CodeExportFailed)
-	}
-	d := export.ExportDoc{
-		Meta:         pf.Frontmatter,
-		VersionLabel: pf.Frontmatter.Version,
-		GeneratedAt:  time.Now().UTC(),
-		Blocks:       blocks,
-	}
-	if d.VersionLabel == "" {
-		d.VersionLabel = version
-	}
-	// A recorded version whose document carries no version number is named by the
-	// date it was recorded (UTC), in the file name and the activity trail; its
-	// cover shows "-" for the number.
-	date := ""
-	if row != nil {
-		if d.VersionLabel == "" {
-			d.VersionLabel = row.Version
-		}
-		if d.VersionLabel == "" {
-			date = row.CreatedAt.Time.UTC().Format("2006-01-02")
-		}
-	}
+	d, date := ld.doc, ld.date
 	if org, err := s.db.GetOrganization(ctx, orgID); err == nil && org != nil {
 		d.Org.Name = s.db.OrgBrandName(ctx, org)
 		d.Org.LogoPNG = s.exportLogo(c, org.UUID)
@@ -206,7 +124,7 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		return apiError(http.StatusTooManyRequests, CodeExportRateLimited, Count(mins))
 	}
 
-	out, report, err := s.renderExport(format, &d)
+	out, report, err := s.renderExport(format, d)
 	if err != nil {
 		release()
 		if errors.Is(err, export.ErrUnlicensed) {
@@ -250,6 +168,109 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		h.Set(headerExportUnprintable, strconv.Itoa(report.Unprintable))
 	}
 	return c.Blob(http.StatusOK, export.MIMEType(format), out)
+}
+
+// exportLoad is a document read for export: the model without the organisation's
+// branding, and the date (UTC) a recorded version without a number is named by.
+type exportLoad struct {
+	doc  *export.ExportDoc
+	date string
+}
+
+// loadExportDoc reads the document at the version the request names (`version`
+// or `version_id`, else the working copy) and parses it into the export model.
+// The export and the diagram list share it, so both see the same document.
+func (s *Server) loadExportDoc(c echo.Context, docID string) (*exportLoad, error) {
+	ctx := c.Request().Context()
+	orgID := getOrgID(c)
+	st, err := s.storeForOrg(ctx, orgID)
+	if err != nil {
+		return nil, storeForOrgError(err)
+	}
+	path := st.FindDocumentByID(docID)
+	if path == "" {
+		return nil, echo.NewHTTPError(http.StatusNotFound, "document not found: "+docID)
+	}
+
+	// A version is addressed by its label (`version`) or its row id (`version_id`).
+	// An empty label, which every template document's first approval has, can only
+	// be addressed by id: "" means the current working copy.
+	version := strings.TrimSpace(c.QueryParam("version"))
+	idParam := strings.TrimSpace(c.QueryParam("version_id"))
+	if idParam != "" && version != "" {
+		return nil, apiError(http.StatusBadRequest, CodeExportVersionAmbiguous)
+	}
+	versionID := 0
+	if idParam != "" {
+		n, err := strconv.Atoi(idParam)
+		if err != nil || n <= 0 {
+			return nil, apiError(http.StatusBadRequest, CodeExportVersionInvalid)
+		}
+		versionID = n
+	}
+	var pf *store.DocumentFile
+	var row *db.DocumentVersion // the recorded version being exported, if any
+	if versionID == 0 && (version == "" || version == "current") {
+		version = ""
+		pf, err = st.LoadDocument(path)
+		if err != nil {
+			log.Printf("export %s: loading document: %v", docID, err)
+			return nil, apiError(http.StatusInternalServerError, CodeExportFailed)
+		}
+	} else {
+		var v *db.DocumentVersion
+		var err error
+		if versionID != 0 {
+			v, err = s.db.GetVersionByID(ctx, orgID, docID, versionID)
+		} else {
+			v, err = s.db.GetVersion(ctx, orgID, docID, version)
+		}
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, apiError(http.StatusNotFound, CodeExportVersionNotFound)
+			}
+			log.Printf("export %s: looking up version %s%d: %v", docID, version, versionID, err)
+			return nil, apiError(http.StatusInternalServerError, CodeExportFailed)
+		}
+		row = v
+		raw, err := st.ReadFileAtRef(v.CommitHash, v.FilePath)
+		if err != nil {
+			log.Printf("export %s: reading version %d: %v", docID, v.ID, err)
+			return nil, apiError(http.StatusInternalServerError, CodeExportFailed)
+		}
+		if pf, err = store.ParseDocument(v.FilePath, raw); err != nil {
+			log.Printf("export %s: parsing version %d: %v", docID, v.ID, err)
+			return nil, apiError(http.StatusInternalServerError, CodeExportFailed)
+		}
+	}
+
+	blocks, err := export.Parse([]byte(pf.Body))
+	if err != nil {
+		log.Printf("export %s: parsing body: %v", docID, err)
+		return nil, apiError(http.StatusInternalServerError, CodeExportFailed)
+	}
+	d := &export.ExportDoc{
+		Meta:         pf.Frontmatter,
+		VersionLabel: pf.Frontmatter.Version,
+		GeneratedAt:  time.Now().UTC(),
+		Blocks:       blocks,
+	}
+	if d.VersionLabel == "" {
+		d.VersionLabel = version
+	}
+	// A recorded version whose document carries no version number is named by the
+	// date it was recorded (UTC), in the file name and the activity trail; its
+	// cover shows "-" for the number.
+	date := ""
+	if row != nil {
+		if d.VersionLabel == "" {
+			d.VersionLabel = row.Version
+		}
+		if d.VersionLabel == "" {
+			date = row.CreatedAt.Time.UTC().Format("2006-01-02")
+		}
+	}
+	return &exportLoad{doc: d, date: date}, nil
 }
 
 // exportLimitUser is who an export is counted against: the member's email,

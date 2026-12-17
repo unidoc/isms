@@ -3,7 +3,7 @@
 // stays unfiltered. Check every key each page sends against the keys its handler reads.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -49,3 +49,13 @@ for (const [view, endpoint, handler, file] of registers) {
     assert.deepEqual(ignored, [], `${view}.vue sends keys ${handler} ignores`)
   })
 }
+
+// A new register page is only checked once it has a row above, so fail on any
+// list request in the views that the table does not name.
+test('every register list request in the views has a row in the table', () => {
+  const views = new URL('../src/views/', import.meta.url)
+  const found = readdirSync(views).filter(f => f.endsWith('.vue')).flatMap(f =>
+    [...read(`../src/views/${f}`).matchAll(/fetchRaw\(`\/api\/v1\/([a-z-]+)\?\$\{params\.toString\(\)\}`\)/g)]
+      .map(m => `${f.slice(0, -4)} ${m[1]}`))
+  assert.deepEqual(found.sort(), registers.map(([view, endpoint]) => `${view} ${endpoint}`).sort())
+})

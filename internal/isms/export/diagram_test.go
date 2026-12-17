@@ -251,3 +251,28 @@ func TestFitDiagramPictureKeepsTransparency(t *testing.T) {
 		t.Errorf("an opaque corner has alpha %d", a)
 	}
 }
+
+// The PDF body is drawn as it is built: a diagram's decoded picture is on the
+// page before the next is decoded, at the top level, in a list item and in a
+// nested quote. Building the whole body first held every picture at once (about
+// 16 MB each for a full page) until the last was drawn.
+func TestPDFHoldsOneDiagramPictureAtATime(t *testing.T) {
+	pic := diagramPNG(400, 300)
+	var top, item, quote []Block
+	for i := 0; i < 4; i++ {
+		top = append(top, Diagram{Source: "top " + string(rune('a'+i)), PNG: pic})
+		item = append(item, Diagram{Source: "item " + string(rune('a'+i)), PNG: pic})
+		quote = append(quote, Diagram{Source: "quote " + string(rune('a'+i)), PNG: pic})
+	}
+	d := &ExportDoc{Blocks: append(top,
+		List{Items: []ListItem{{Blocks: append([]Block{Paragraph{Inlines: []Inline{Text{Text: "item"}}}}, item...)}}},
+		Quote{Blocks: []Block{Quote{Blocks: quote}}},
+	)}
+	r := buildWith(t, "", d)
+	if r.maxPictures != 1 {
+		t.Errorf("pictures held at once = %d, want 1", r.maxPictures)
+	}
+	if len(r.c.Errors) > 0 {
+		t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
+	}
+}

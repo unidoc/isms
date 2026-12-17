@@ -52,6 +52,8 @@ test('exportMermaidConfig is the safe, light, neutral configuration', () => {
   assert.equal(exportMermaidConfig.startOnLoad, false)
   assert.equal(exportMermaidConfig.suppressErrorRendering, true)
   assert.equal('themeVariables' in exportMermaidConfig, false)
+  assert.equal(exportMermaidConfig.gantt.useWidth, 1000, 'a Gantt chart does not take the window width')
+  assert.equal('gantt' in mermaidConfig, false, 'on screen a Gantt chart still fits its container')
   assert.equal(mermaidConfig.theme, 'base', 'the on-screen configuration is untouched')
   assert.equal('secure' in mermaidConfig, false, 'on screen a diagram may still pick its own theme')
 })

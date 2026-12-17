@@ -47,6 +47,11 @@ export const exportMermaidConfig = {
   theme: 'neutral',
   htmlLabels: false,
   fontFamily: 'Arial, Helvetica, sans-serif',
+  // A Gantt chart otherwise takes the width of the element it is drawn in, here
+  // the browser window, so the same document would print a different chart for
+  // each reader, its labels shrunk to about 2 pt from a wide window. 1000 px
+  // prints them at about 5 pt; narrower runs the date labels together.
+  gantt: { useWidth: 1000 },
   // Keys a diagram cannot set for itself (Mermaid drops them from %%{init}%%
   // directives and frontmatter config). The first six are Mermaid's defaults;
   // the colour keys keep a diagram's own theme (say `dark`, light text) off the

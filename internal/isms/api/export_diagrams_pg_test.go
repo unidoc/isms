@@ -16,6 +16,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -573,6 +574,43 @@ func TestExportPostGoneWhileWaitingGetsItsCreditBack(t *testing.T) {
 		if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
 			t.Fatalf("export %d after the cancelled POST: %d %s", i+1, rec.Code, rec.Body)
 		}
+	}
+}
+
+// A POST whose client leaves while a picture is decoded, and whose picture then
+// fails to decode, keeps its credit spent: decoding had started. Otherwise a
+// client could keep the decode slots busy with pictures that fail at their end
+// and never be charged.
+func TestExportPostGoneDuringAFailingDecodeKeepsTheCredit(t *testing.T) {
+	f := newExFx(t, "expf")
+	f.save(diagramDoc)
+	f.s.exportLimit = limiterAt(newFakeClock(), 4, 0) // 2 at once
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	decoded := 0
+	defer func(orig func(io.Reader) (image.Image, error)) { decodeDiagramPNG = orig }(decodeDiagramPNG)
+	decodeDiagramPNG = func(r io.Reader) (image.Image, error) {
+		decoded++
+		cancel() // the client leaves while the picture is decoded
+		return png.Decode(r)
+	}
+	f.ctx = ctx
+	rec := f.postParts("?format=pdf", goodPart(srcOne, headerOnlyPNG(10, 10)))
+	f.ctx = nil
+	if decoded != 1 {
+		t.Fatalf("decodes = %d, want 1", decoded)
+	}
+	if rec.Code != http.StatusBadRequest || exCode(rec) != CodeExportDiagramInvalid {
+		t.Errorf("gone during a failing decode: %d %s", rec.Code, rec.Body)
+	}
+	if len(f.docs) != 0 || len(f.activity()) != 0 {
+		t.Errorf("rendered or logged: docs %d, activity %d", len(f.docs), len(f.activity()))
+	}
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusOK {
+		t.Fatalf("export after the cancelled POST: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.get(f.docID, "?format=pdf", "reader"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("second export after the cancelled POST: %d, want 429 (the failed decode must cost its credit)", rec.Code)
 	}
 }
 

@@ -159,7 +159,9 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 			wanted[r.Hash] = true
 		}
 		if pngs, err = decodeDiagramPictures(ctx, parts, wanted); err != nil {
-			if len(pngs) == 0 && ctx.Err() != nil {
+			// Only the context's own error says no decoding started: a picture
+			// that fails to decode while the client leaves keeps the credit.
+			if len(pngs) == 0 && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				release()
 			}
 			return exportStopped(err)
@@ -431,6 +433,10 @@ func exportStopped(err error) error {
 // milliseconds, so exports rarely wait here.
 var diagramDecodeSlots = make(chan struct{}, 2)
 
+// decodeDiagramPNG decodes one picture; a variable so a test can act while a
+// decode runs.
+var decodeDiagramPNG = png.Decode
+
 // decodeDiagramPictures turns the parts into hash -> PNG for the hashes in
 // wanted: the first part of each is decoded, scaled down to the largest size a
 // diagram prints at (export.FitDiagramPicture) and encoded again, which also
@@ -469,7 +475,7 @@ func fitDiagramPNG(ctx context.Context, data []byte) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 	defer func() { <-diagramDecodeSlots }()
-	img, err := png.Decode(bytes.NewReader(data))
+	img, err := decodeDiagramPNG(bytes.NewReader(data))
 	if err != nil {
 		return nil, diagramInvalid()
 	}

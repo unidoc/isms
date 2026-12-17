@@ -589,6 +589,8 @@ func (s *Server) routes() {
 	api.GET("/documents/file/:folder/:id", s.handleGetDocument)
 	api.GET("/documents/:docId/body", s.handleGetDocumentBody)
 	api.GET("/documents/:docId/export", s.handleExportDocument)
+	api.POST("/documents/:docId/export", s.handleExportDocument)
+	api.GET("/documents/:docId/export/diagrams", s.handleExportDiagrams)
 	api.GET("/documents/:docId/blame", s.handleDocumentBlame)
 	api.GET("/documents/:docId/trust-center", s.handleGetDocumentTrust)
 	api.POST("/documents/:docId/trust-center", s.handlePublishDocumentTrust)

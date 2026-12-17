@@ -3,6 +3,7 @@ package export
 import (
 	"encoding/xml"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -582,5 +583,45 @@ func TestBuildDOCXOverlappingSpansKeepEveryCell(t *testing.T) {
 	}
 	if rows := tb.Rows(); len(rows[2].Cells()) != 2 {
 		t.Errorf("last row has %d cells, want 2 (d and e)", len(rows[2].Cells()))
+	}
+}
+
+// A diagram that repeats is stored once: every drawing of it points at the same
+// image part, so a picture repeated many times does not grow the file (or the
+// memory that builds it) per repeat. A second diagram gets its own part.
+func TestBuildDOCXRepeatedDiagramStoredOnce(t *testing.T) {
+	same := Diagram{Source: "graph TD\n  A-->B", PNG: diagramPNG(400, 300)}
+	other := Diagram{Source: "graph TD\n  C-->D", PNG: diagramPNG(200, 100)}
+	bad := Diagram{Source: "graph TD\n  E-->F", PNG: []byte("not a png")}
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: []Block{
+		same, other, bad,
+		List{Items: []ListItem{{Blocks: []Block{para(txt("item")), same}}}},
+		Quote{Blocks: []Block{same, bad}},
+		same,
+	}}
+	doc := buildDOCX(d)
+	if n := len(doc.Images); n != 2 {
+		t.Errorf("image parts = %d, want 2 (one per distinct diagram)", n)
+	}
+	body := xmlOf(t, doc.X().Body)
+	if n := strings.Count(body, "<wp:inline"); n != 5 {
+		t.Errorf("drawings = %d, want 5", n)
+	}
+	if n := strings.Count(body, DiagramPlaceholder); n != 2 {
+		t.Errorf("placeholders = %d, want 2", n)
+	}
+	embeds := map[string]int{}
+	for _, m := range regexp.MustCompile(`r:embed="([^"]+)"`).FindAllStringSubmatch(body, -1) {
+		embeds[m[1]]++
+	}
+	if len(embeds) != 2 {
+		t.Errorf("drawings point at %d image relationships %v, want 2", len(embeds), embeds)
+	}
+	ids := map[string]bool{}
+	for _, m := range regexp.MustCompile(`<wp:docPr id="(\d+)"`).FindAllStringSubmatch(body, -1) {
+		if ids[m[1]] {
+			t.Errorf("drawing id %s used twice", m[1])
+		}
+		ids[m[1]] = true
 	}
 }

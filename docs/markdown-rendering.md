@@ -124,6 +124,50 @@ styles avoid splitting a diagram across pages, remove the application container
 background, and invert the complete dark SVG palette to preserve text/shape
 contrast on white paper.
 
+## Export (PDF/DOCX)
+
+An exported file cannot hold the interactive SVG, so the browser draws each
+Mermaid diagram again for the export and sends it as a picture:
+
+1. The export dialog asks `GET /documents/:docId/export/diagrams` (same version
+   as the export) for the version's diagrams: a hash and the source of each.
+2. Each source is drawn offscreen with `exportMermaidConfig` in
+   `useMermaid.js`: the colourless `neutral` theme with no background of its
+   own, unlike the dark on-screen `mermaidConfig`. Its `secure` list stops a
+   diagram from choosing its own theme (`%%{init}%%`, frontmatter config or
+   `themeVariables`), which could print light text on the white page; on
+   screen a diagram keeps that choice. Colours set on single parts of a
+   diagram (`classDef`, `style`, a sequence `rect`) are not themes and are
+   kept: one that sets a light text colour without a fill, or a dark box
+   behind default dark text, can be hard to read on paper; setting both the
+   fill and the text colour prints well. A Gantt chart is drawn 1000 pixels
+   wide (`gantt.useWidth`), not as wide as the window, so every reader gets
+   the same chart. The SVG is sanitized as on
+   screen, then drawn on a transparent canvas at twice its size (no side beyond 4000
+   pixels) and saved as a PNG, so a draft watermark shows through.
+3. The pictures go with `POST /documents/:docId/export` as multipart `diagram`
+   file parts whose file names are the hashes. The server accepts only PNG
+   within its limits, decodes and encodes each again (scaled down to the
+   largest size it prints at, transparency kept), and pairs it with its
+   diagram by hash. A diagram that appears more than once is drawn each time;
+   the DOCX stores its picture once and points every drawing at it.
+
+Mermaid's `initialize()` is global, so every use of the renderer, on-screen and
+export, goes through one queue in `useMermaid.js`. An export render sets the
+export configuration and puts the dark one back, even when the render fails;
+an on-screen render never runs in between.
+
+A diagram without a picture prints a short placeholder, never its source. That
+is every diagram of an export made with the CLI or the plain API, any diagram
+the browser could not draw, and one edited between the list and the export
+(its picture's hash no longer matches). The server counts them in
+`X-Export-Missing-Diagrams`, and the dialog warns with that number after the
+download; the CLI prints it on stderr and points to the web page.
+
+Closing the dialog (Cancel, Esc, the backdrop, or opening another document)
+cancels a running export: no more diagrams are drawn, no request is sent, and a
+request on its way is aborted (`runExport` in `documentExport.js`).
+
 ## Adding a Markdown display surface
 
 For a new field that uses the canonical free-text Markdown model:
@@ -142,6 +186,7 @@ For a new field that uses the canonical free-text Markdown model:
 |---|---|
 | `web/test/useRenderMd.test.js` | Mermaid placeholder detection and unchanged ordinary code rendering |
 | `web/test/useMermaid.test.js` | Safe configuration, real syntax errors, SVG sanitization, unique IDs, rerendering, and overlapping lifecycle calls |
+| `web/test/useMermaidExport.test.js` | Export configuration, the render queue, restoring the dark configuration, PNG sizing |
 | `web/test/mermaidDirective.test.js` | Vue mounted/updated directive hooks |
 | `web/test/useMarkdownConvert.test.js` | Fence source, info-token, language, wrapping, and trailing-line round-trips |
 | `web/test/codeBlockMetadata.test.js` | TipTap preservation of Mermaid metadata |

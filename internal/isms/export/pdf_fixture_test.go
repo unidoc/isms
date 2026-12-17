@@ -110,7 +110,8 @@ func richDoc(status string) *ExportDoc {
 			Quote{Blocks: []Block{para(txt("quoted text")), List{Items: []ListItem{{Blocks: []Block{para(txt("quoted bullet"))}}}}}},
 			Rule{},
 			CodeBlock{Lang: "go", Text: code},
-			CodeBlock{Lang: "mermaid", Text: "graph TD\n  A-->B"},
+			Diagram{Source: "graph TD\n  A-->B", PNG: diagramPNG(1000, 560)},
+			Diagram{Source: "graph TD\n  C-->D"},
 			Table{
 				Header: []Cell{{Inlines: []Inline{txt("Control ID")}}, {Inlines: []Inline{txt("Description")}}, {Inlines: []Inline{txt("Score")}}},
 				Align:  []Align{AlignLeft, AlignCenter, AlignRight},

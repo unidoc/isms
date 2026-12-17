@@ -3,6 +3,7 @@ package export
 import (
 	"bytes"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 
@@ -40,9 +41,13 @@ var (
 // Page geometry, in millimetres: the section and every width derived from it use
 // these, so the text width is stated once.
 const (
-	dxPageWidthMM = 210.0
-	dxMarginMM    = 20.0
-	dxTextWidthMM = dxPageWidthMM - 2*dxMarginMM
+	dxPageWidthMM  = 210.0
+	dxPageHeightMM = 297.0
+	// dxDiagramSlackMM is the height a picture leaves free on its page, for its
+	// paragraph's spacing (a safety margin, not a measured value).
+	dxDiagramSlackMM = 8.0
+	dxMarginMM       = 20.0
+	dxTextWidthMM    = dxPageWidthMM - 2*dxMarginMM
 )
 
 const (
@@ -137,6 +142,16 @@ type docxRender struct {
 	// blocks start from (zero in the body).
 	host paraHost
 	base dxStyle
+	// pictures holds the picture of each diagram already in the package, by
+	// DiagramHash, nil for one that could not be added: a diagram that repeats
+	// draws the same image part again instead of storing another copy.
+	pictures map[string]*diagramPicture
+}
+
+// diagramPicture is a diagram picture added to the DOCX package.
+type diagramPicture struct {
+	ref  common.ImageRef
+	w, h int // pixels
 }
 
 // paraHost is where paragraphs go: the document body or a table cell.
@@ -196,7 +211,7 @@ func (r *docxRender) styles() {
 // page is A4 with 20 mm margins.
 func (r *docxRender) page() {
 	s := r.doc.BodySection()
-	s.SetPageSizeAndOrientation(dxPageWidthMM*dxMM, 297*dxMM, wml.ST_PageOrientationPortrait)
+	s.SetPageSizeAndOrientation(dxPageWidthMM*dxMM, dxPageHeightMM*dxMM, wml.ST_PageOrientationPortrait)
 	m := dxMarginMM * dxMM
 	s.SetPageMargins(m, m, m, m, 10*dxMM, 10*dxMM, 0)
 	s.SetTitlePage(true) // the cover has its own, empty, header and footer
@@ -706,6 +721,8 @@ func (r *docxRender) blocks(bs []Block, ind measurement.Distance) {
 			r.list(b, 0, ind)
 		case CodeBlock:
 			r.codeBlock(b, ind)
+		case Diagram:
+			r.diagram(b, ind)
 		case Table:
 			r.tableBlock(b)
 		case Quote:
@@ -761,6 +778,81 @@ func (r *docxRender) codeBlock(cb CodeBlock, ind measurement.Distance) {
 	for _, l := range strings.Split(cb.Text, "\n") {
 		line(strings.ReplaceAll(l, "\t", "    "), dxStyle{size: 9})
 	}
+	r.spacer(4)
+}
+
+// diagram is one centred paragraph holding the picture, scaled down to the text
+// width and a page. Without a picture, or with one that cannot be read, or
+// inside a table cell, it is the placeholder: the source is never printed.
+func (r *docxRender) diagram(d Diagram, ind measurement.Distance) {
+	if len(d.PNG) == 0 || r.inCell() {
+		r.diagramPlaceholder(ind)
+		return
+	}
+	pic := r.diagramPicture(d)
+	if pic == nil {
+		r.diagramPlaceholder(ind)
+		return
+	}
+	maxW := float64(dxTextWidthMM*dxMM-ind) / float64(dxPt)
+	maxH := (dxPageHeightMM - 2*dxMarginMM - dxDiagramSlackMM) * float64(dxMM) / float64(dxPt)
+	w, h := diagramSize(pic.w, pic.h, maxW, maxH)
+	if w <= 0 || h <= 0 {
+		r.diagramPlaceholder(ind)
+		return
+	}
+	p := r.para()
+	r.indent(p, ind)
+	p.SetAlignment(wml.ST_JcCenter)
+	p.SetAfterSpacing(pts(6))
+	in, err := p.AddRun().AddDrawingInline(pic.ref)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		r.diagramPlaceholder(ind)
+		return
+	}
+	in.SetSize(pts(w), pts(h))
+}
+
+// diagramPicture is the picture of d in the package, added the first time its
+// hash is seen; nil when it cannot be read or added. Every diagram with the same
+// source carries the same picture (AttachDiagrams pairs them by hash).
+func (r *docxRender) diagramPicture(d Diagram) *diagramPicture {
+	key := DiagramHash(d.Source)
+	if pic, ok := r.pictures[key]; ok {
+		return pic
+	}
+	var pic *diagramPicture
+	if img, err := common.ImageFromBytes(d.PNG); err != nil {
+		log.Printf("export: diagram: %v", err)
+	} else if img.Size.X > 0 && img.Size.Y > 0 {
+		if ref, err := r.doc.AddImage(img); err != nil {
+			log.Printf("export: diagram: %v", err)
+		} else {
+			pic = &diagramPicture{ref: ref, w: img.Size.X, h: img.Size.Y}
+		}
+	}
+	if r.pictures == nil {
+		r.pictures = map[string]*diagramPicture{}
+	}
+	r.pictures[key] = pic
+	return pic
+}
+
+// diagramPlaceholder is a shaded paragraph, like a code line, with
+// DiagramPlaceholder in grey italics.
+func (r *docxRender) diagramPlaceholder(ind measurement.Distance) {
+	p := r.para()
+	r.indent(p, ind)
+	x := p.Properties().X()
+	x.Shd = wml.NewCT_Shd()
+	x.Shd.ValAttr = wml.ST_ShdClear
+	fill := *dxCode.AsRGBString()
+	x.Shd.FillAttr = &wml.ST_HexColor{ST_HexColorRGB: &fill}
+	run := p.AddRun()
+	run.AddText(DiagramPlaceholder)
+	g := dxGrey
+	r.format(run, dxStyle{italic: true, color: &g})
 	r.spacer(4)
 }
 

@@ -572,11 +572,25 @@ export const api = {
   // version is sent by its row id (`version_id`), because a version's label can
   // be empty and "" means the working copy; no versionId (or "") is the current
   // working copy and sends nothing. `unprintable` is how many distinct
-  // characters the server's PDF fonts could not print (shown as "?"), 0 if none.
-  exportDocument: async (docId, { format, versionId } = {}) => {
+  // characters the server's PDF fonts could not print (shown as "?"), 0 if none;
+  // `missingDiagrams` how many distinct Mermaid diagrams print as a placeholder,
+  // 0 if none. `signal` (an AbortSignal) cancels the request.
+  exportDocument: async (docId, { format, versionId, diagrams, signal } = {}) => {
     const q = new URLSearchParams({ format })
     if (versionId !== undefined && versionId !== null && String(versionId) !== '') q.set('version_id', String(versionId))
-    const res = await safeFetch(`${API}/documents/${encodeURIComponent(docId)}/export?${q}`, { headers: getHeaders() })
+    const url = `${API}/documents/${encodeURIComponent(docId)}/export?${q}`
+    let res
+    if (diagrams?.length) {
+      // The pictures of the document's Mermaid diagrams, each a file part named
+      // by its hash. No Content-Type: the browser sets the multipart boundary.
+      const fd = new FormData()
+      for (const { hash, blob } of diagrams) fd.append('diagram', blob, hash)
+      const headers = getHeaders()
+      delete headers['Content-Type']
+      res = await safeFetch(url, { method: 'POST', headers, body: fd, signal })
+    } else {
+      res = await safeFetch(url, { headers: getHeaders(), signal })
+    }
     checkAuth(res)
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
@@ -584,12 +598,31 @@ export const api = {
     }
     const cd = res.headers.get('content-disposition') || ''
     const m = /filename="?([^";]+)"?/.exec(cd)
-    const unprintable = Number.parseInt(res.headers.get('x-export-unprintable-characters') || '', 10)
+    const count = name => {
+      const n = Number.parseInt(res.headers.get(name) || '', 10)
+      return Number.isFinite(n) && n > 0 ? n : 0
+    }
     return {
       blob: await res.blob(),
       filename: m ? m[1] : `${docId}.${format}`,
-      unprintable: Number.isFinite(unprintable) && unprintable > 0 ? unprintable : 0,
+      unprintable: count('x-export-unprintable-characters'),
+      missingDiagrams: count('x-export-missing-diagrams'),
     }
+  },
+
+  // The Mermaid diagrams an export of that version prints: [{hash, source}].
+  getExportDiagrams: async (docId, { versionId, signal } = {}) => {
+    const q = new URLSearchParams()
+    if (versionId !== undefined && versionId !== null && String(versionId) !== '') q.set('version_id', String(versionId))
+    const qs = q.toString()
+    const res = await safeFetch(`${API}/documents/${encodeURIComponent(docId)}/export/diagrams${qs ? '?' + qs : ''}`, { headers: getHeaders(), signal })
+    checkAuth(res)
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      throw apiErrorFrom(res, body)
+    }
+    const body = await res.json()
+    return Array.isArray(body?.diagrams) ? body.diagrams : []
   },
 
   // Versions & Diff

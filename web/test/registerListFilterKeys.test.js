@@ -50,8 +50,9 @@ for (const [view, endpoint, handler, file] of registers) {
   })
 }
 
-// A new register page is only checked once it has a row above, so fail on any
-// list request in the views that the table does not name.
+// A new register page is only checked once it has a row above, so fail when a view
+// sends a list request as fetchRaw(`/api/v1/<x>?${params.toString()}`) and the table
+// has no row for it. A request built any other way is not seen here.
 test('every register list request in the views has a row in the table', () => {
   const views = new URL('../src/views/', import.meta.url)
   const found = readdirSync(views).filter(f => f.endsWith('.vue')).flatMap(f =>

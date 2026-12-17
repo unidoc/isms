@@ -136,14 +136,21 @@ Mermaid diagram again for the export and sends it as a picture:
    own, unlike the dark on-screen `mermaidConfig`. Its `secure` list stops a
    diagram from choosing its own theme (`%%{init}%%`, frontmatter config or
    `themeVariables`), which could print light text on the white page; on
-   screen a diagram keeps that choice. The SVG is sanitized as on
+   screen a diagram keeps that choice. Colours set on single parts of a
+   diagram (`classDef`, `style`, a sequence `rect`) are not themes and are
+   kept: one that sets a light text colour without a fill, or a dark box
+   behind default dark text, can be hard to read on paper; setting both the
+   fill and the text colour prints well. A Gantt chart is drawn 1000 pixels
+   wide (`gantt.useWidth`), not as wide as the window, so every reader gets
+   the same chart. The SVG is sanitized as on
    screen, then drawn on a transparent canvas at twice its size (no side beyond 4000
    pixels) and saved as a PNG, so a draft watermark shows through.
 3. The pictures go with `POST /documents/:docId/export` as multipart `diagram`
    file parts whose file names are the hashes. The server accepts only PNG
    within its limits, decodes and encodes each again (scaled down to the
    largest size it prints at, transparency kept), and pairs it with its
-   diagram by hash.
+   diagram by hash. A diagram that appears more than once is drawn each time;
+   the DOCX stores its picture once and points every drawing at it.
 
 Mermaid's `initialize()` is global, so every use of the renderer, on-screen and
 export, goes through one queue in `useMermaid.js`. An export render sets the

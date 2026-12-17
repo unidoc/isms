@@ -142,6 +142,16 @@ type docxRender struct {
 	// blocks start from (zero in the body).
 	host paraHost
 	base dxStyle
+	// pictures holds the picture of each diagram already in the package, by
+	// DiagramHash, nil for one that could not be added: a diagram that repeats
+	// draws the same image part again instead of storing another copy.
+	pictures map[string]*diagramPicture
+}
+
+// diagramPicture is a diagram picture added to the DOCX package.
+type diagramPicture struct {
+	ref  common.ImageRef
+	w, h int // pixels
 }
 
 // paraHost is where paragraphs go: the document body or a table cell.
@@ -779,22 +789,15 @@ func (r *docxRender) diagram(d Diagram, ind measurement.Distance) {
 		r.diagramPlaceholder(ind)
 		return
 	}
-	img, err := common.ImageFromBytes(d.PNG)
-	if err != nil {
-		log.Printf("export: diagram: %v", err)
+	pic := r.diagramPicture(d)
+	if pic == nil {
 		r.diagramPlaceholder(ind)
 		return
 	}
 	maxW := float64(dxTextWidthMM*dxMM-ind) / float64(dxPt)
 	maxH := (dxPageHeightMM - 2*dxMarginMM - dxDiagramSlackMM) * float64(dxMM) / float64(dxPt)
-	w, h := diagramSize(img.Size.X, img.Size.Y, maxW, maxH)
+	w, h := diagramSize(pic.w, pic.h, maxW, maxH)
 	if w <= 0 || h <= 0 {
-		r.diagramPlaceholder(ind)
-		return
-	}
-	ref, err := r.doc.AddImage(img)
-	if err != nil {
-		log.Printf("export: diagram: %v", err)
 		r.diagramPlaceholder(ind)
 		return
 	}
@@ -802,13 +805,38 @@ func (r *docxRender) diagram(d Diagram, ind measurement.Distance) {
 	r.indent(p, ind)
 	p.SetAlignment(wml.ST_JcCenter)
 	p.SetAfterSpacing(pts(6))
-	in, err := p.AddRun().AddDrawingInline(ref)
+	in, err := p.AddRun().AddDrawingInline(pic.ref)
 	if err != nil {
 		log.Printf("export: diagram: %v", err)
 		r.diagramPlaceholder(ind)
 		return
 	}
 	in.SetSize(pts(w), pts(h))
+}
+
+// diagramPicture is the picture of d in the package, added the first time its
+// hash is seen; nil when it cannot be read or added. Every diagram with the same
+// source carries the same picture (AttachDiagrams pairs them by hash).
+func (r *docxRender) diagramPicture(d Diagram) *diagramPicture {
+	key := DiagramHash(d.Source)
+	if pic, ok := r.pictures[key]; ok {
+		return pic
+	}
+	var pic *diagramPicture
+	if img, err := common.ImageFromBytes(d.PNG); err != nil {
+		log.Printf("export: diagram: %v", err)
+	} else if img.Size.X > 0 && img.Size.Y > 0 {
+		if ref, err := r.doc.AddImage(img); err != nil {
+			log.Printf("export: diagram: %v", err)
+		} else {
+			pic = &diagramPicture{ref: ref, w: img.Size.X, h: img.Size.Y}
+		}
+	}
+	if r.pictures == nil {
+		r.pictures = map[string]*diagramPicture{}
+	}
+	r.pictures[key] = pic
+	return pic
 }
 
 // diagramPlaceholder is a shaded paragraph, like a code line, with

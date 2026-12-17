@@ -96,6 +96,7 @@ func downloadExport(c *client.Client, docID, format, version, output string) err
 	if output == "-" {
 		_, err := os.Stdout.Write(f.Data)
 		warnUnprintable(f.Unprintable)
+		warnMissingDiagrams(f.MissingDiagrams)
 		return err
 	}
 	name := output
@@ -121,6 +122,7 @@ func downloadExport(c *client.Client, docID, format, version, output string) err
 	}
 	fmt.Fprintf(os.Stderr, "Saved %s (%d bytes)\n", name, len(f.Data))
 	warnUnprintable(f.Unprintable)
+	warnMissingDiagrams(f.MissingDiagrams)
 	return nil
 }
 
@@ -136,6 +138,21 @@ func warnUnprintable(n int) {
 	}
 	fmt.Fprintf(os.Stderr, "Warning: %d %s not in the server's PDF fonts and printed as \"?\". "+
 		"Export as DOCX, or ask the server administrator to set ISMS_EXPORT_FONT_DIR.\n", n, what)
+}
+
+// warnMissingDiagrams says, on stderr, that the file prints Mermaid diagrams as
+// a placeholder (the server's X-Export-Missing-Diagrams); only the web page
+// sends pictures of them.
+func warnMissingDiagrams(n int) {
+	if n <= 0 {
+		return
+	}
+	what := "diagrams are"
+	if n == 1 {
+		what = "diagram is"
+	}
+	fmt.Fprintf(os.Stderr, "Warning: %d Mermaid %s printed as a placeholder. "+
+		"Export from the web page to get the diagrams drawn.\n", n, what)
 }
 
 // stdoutIsTerminal reports whether stdout is a character device.
@@ -155,7 +172,9 @@ func exportPolicyCmd() *cobra.Command {
 			"ISMS server and downloaded; the server needs its export licence. Without -o the file\n" +
 			"is saved in the current directory under the server's name (never overwriting an\n" +
 			"existing file); -o <file> overwrites; -o - writes to stdout when it is not a terminal.\n" +
-			"--version picks an earlier version (default: the current working copy).",
+			"--version picks an earlier version (default: the current working copy).\n" +
+			"Mermaid diagrams print as a placeholder in a PDF or DOCX exported here; export from the\n" +
+			"web page to get the diagrams drawn.",
 		Example: "  isms export policy POL-AC-001\n" +
 			"  isms export policy POL-AC-001 --output policy.md\n" +
 			"  isms export policy POL-AC-001 --format pdf\n" +

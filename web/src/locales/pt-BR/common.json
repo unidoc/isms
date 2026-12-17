@@ -517,6 +517,7 @@
     "export_version_ambiguous": "informe version ou version_id, não ambos",
     "export_version_invalid": "version_id deve ser um número inteiro positivo",
     "export_rate_limited": "limite de exportação atingido, tente novamente em {count} min",
+    "export_diagram_invalid": "as imagens de diagramas devem ser arquivos PNG: no máximo 50, cada uma com até 4000 x 4000 pixels e 2 MiB, 8 MiB no total",
     "branding_svg_invalid": "não foi possível ler o arquivo SVG; exporte-o novamente como SVG simples (sem DTD) e envie-o de novo",
     "branding_logo_format": "o logotipo deve ser um arquivo PNG ou SVG",
     "trust_content_exists": "a central de confiança já tem um item deste tipo — há um FAQ e uma lista de novidades",

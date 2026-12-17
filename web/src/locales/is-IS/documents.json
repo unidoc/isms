@@ -180,7 +180,9 @@
     "unnumbered_version": "Ekkert útgáfunúmer",
     "download": "Sækja",
     "downloading": "Sæki...",
-    "unprintable": "PDF-skjalið var vistað, en {count} stafur er ekki í PDF-letri þjónsins og birtist sem „?“. Sæktu skjalið sem DOCX eða biddu kerfisstjóra að bæta við letri. | PDF-skjalið var vistað, en {count} stafir eru ekki í PDF-letri þjónsins og birtast sem „?“. Sæktu skjalið sem DOCX eða biddu kerfisstjóra að bæta við letri."
+    "preparing": "Undirbý skýringarmyndir...",
+    "unprintable": "PDF-skjalið var vistað, en {count} stafur er ekki í PDF-letri þjónsins og birtist sem „?“. Sæktu skjalið sem DOCX eða biddu kerfisstjóra að bæta við letri. | PDF-skjalið var vistað, en {count} stafir eru ekki í PDF-letri þjónsins og birtast sem „?“. Sæktu skjalið sem DOCX eða biddu kerfisstjóra að bæta við letri.",
+    "diagrams_missing": "{count} skýringarmynd var ekki teiknuð og birtist sem staðgengill í skjalinu. | {count} skýringarmyndir voru ekki teiknaðar og birtast sem staðgenglar í skjalinu."
   },
   "new_doc": {
     "heading": "Nýtt skjal",

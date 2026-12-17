@@ -38,7 +38,7 @@ test('exportDocument encodes the doc id and query, and sends the token', async (
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url, '/api/v1/documents/a%20b%2Fc/export?format=docx&version_id=42')
   assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok-123')
-  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1-v1.0.pdf', unprintable: 0 })
+  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1-v1.0.pdf', unprintable: 0, missingDiagrams: 0 })
 })
 
 test('exportDocument sends neither version nor version_id for the current copy', async () => {
@@ -149,4 +149,70 @@ test('the export dialog uses version ids as option values', () => {
   assert.doesNotMatch(sel, /:value="ver\.version"/)
   assert.match(sel, /t\('documents\.export\.unnumbered_version'\)/)
   assert.match(DOCUMENTS, /versionId: exportVersion\.value/)
+})
+
+test('getExportDiagrams asks for the version by id and returns the list', async () => {
+  localStorage.setItem('isms_api_token', 'tok-123')
+  const body = { diagrams: [{ hash: 'a'.repeat(64), source: 'graph TD' }] }
+  const calls = stubFetch(() => ({ ok: true, status: 200, json: async () => body }))
+  assert.deepEqual(await api.getExportDiagrams('a b', { versionId: '7' }), body.diagrams)
+  assert.equal(calls[0].url, '/api/v1/documents/a%20b/export/diagrams?version_id=7')
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok-123')
+  await api.getExportDiagrams('pol-1')
+  assert.equal(calls[1].url, '/api/v1/documents/pol-1/export/diagrams')
+})
+
+test('getExportDiagrams answers [] and throws the server error', async () => {
+  stubFetch(() => ({ ok: true, status: 200, json: async () => ({}) }))
+  assert.deepEqual(await api.getExportDiagrams('pol-1'), [])
+  stubFetch(() => ({ ok: false, status: 404, statusText: 'Not Found', json: async () => ({ code: 'export_version_not_found', message: 'no' }) }))
+  await assert.rejects(api.getExportDiagrams('pol-1', { versionId: '9' }), e => e.code === 'export_version_not_found' && e.status === 404)
+})
+
+test('exportDocument with diagrams POSTs one multipart part per picture, without a Content-Type', async () => {
+  localStorage.setItem('isms_api_token', 'tok-123')
+  const calls = stubFetch(() => fileResponse('attachment; filename=pol-1.pdf'))
+  const h1 = 'a'.repeat(64)
+  const h2 = 'b'.repeat(64)
+  const out = await api.exportDocument('pol-1', {
+    format: 'pdf',
+    versionId: '3',
+    diagrams: [{ hash: h1, blob: new Blob(['x'], { type: 'image/png' }) }, { hash: h2, blob: new Blob(['y'], { type: 'image/png' }) }],
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/v1/documents/pol-1/export?format=pdf&version_id=3')
+  assert.equal(calls[0].opts.method, 'POST')
+  assert.equal(calls[0].opts.headers.Authorization, 'Bearer tok-123')
+  assert.equal('Content-Type' in calls[0].opts.headers, false)
+  const parts = calls[0].opts.body.getAll('diagram')
+  assert.deepEqual(parts.map(p => p.name), [h1, h2])
+  assert.deepEqual(out, { blob: 'BLOB', filename: 'pol-1.pdf', unprintable: 0, missingDiagrams: 0 })
+})
+
+test('exportDocument passes the abort signal and returns the missing-diagram count', async () => {
+  const ctrl = new AbortController()
+  for (const diagrams of [undefined, [{ hash: 'a'.repeat(64), blob: new Blob(['x']) }]]) {
+    const calls = stubFetch(() => ({
+      ok: true,
+      status: 200,
+      headers: { get: (h) => ({ 'content-disposition': 'attachment; filename=x.pdf', 'x-export-missing-diagrams': '3' })[h.toLowerCase()] ?? null },
+      blob: async () => 'BLOB',
+    }))
+    const out = await api.exportDocument('pol-1', { format: 'pdf', diagrams, signal: ctrl.signal })
+    assert.equal(calls[0].opts.signal, ctrl.signal)
+    assert.equal(out.missingDiagrams, 3)
+  }
+  const calls = stubFetch(() => ({ ok: true, status: 200, json: async () => ({ diagrams: [] }) }))
+  await api.getExportDiagrams('pol-1', { signal: ctrl.signal })
+  assert.equal(calls[0].opts.signal, ctrl.signal)
+})
+
+test('exportDocument with an empty diagram list is the plain GET', async () => {
+  for (const diagrams of [undefined, []]) {
+    const calls = stubFetch(() => fileResponse('attachment; filename=x.pdf'))
+    await api.exportDocument('pol-1', { format: 'pdf', diagrams })
+    assert.equal(calls[0].opts.method, undefined)
+    assert.equal(calls[0].opts.body, undefined)
+    assert.equal(calls[0].opts.headers['Content-Type'], 'application/json')
+  }
 })

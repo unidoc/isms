@@ -68,7 +68,11 @@ func (w *walker) block(n ast.Node) Block {
 	case *ast.Blockquote:
 		return Quote{Blocks: w.blocks(n)}
 	case *ast.FencedCodeBlock:
-		return CodeBlock{Lang: string(n.Language(w.src)), Text: w.lines(n)}
+		lang := fenceLanguage(n, w.src)
+		if strings.EqualFold(lang, "mermaid") { // the web draws the same fences
+			return Diagram{Source: w.lines(n)}
+		}
+		return CodeBlock{Lang: lang, Text: w.lines(n)}
 	case *ast.CodeBlock:
 		return CodeBlock{Text: w.lines(n)}
 	case *ast.List:
@@ -84,6 +88,19 @@ func (w *walker) block(n ast.Node) Block {
 		return w.table(n)
 	}
 	return nil
+}
+
+// fenceLanguage is the first word of a fence's info string, split at any white
+// space as the web page does (goldmark's Language splits at a space only, so
+// "mermaid<TAB>wrap" would not be a diagram here while the page draws it).
+func fenceLanguage(n *ast.FencedCodeBlock, src []byte) string {
+	if n.Info == nil {
+		return ""
+	}
+	if f := strings.Fields(string(n.Info.Segment.Value(src))); len(f) > 0 {
+		return f[0]
+	}
+	return ""
 }
 
 // htmlBlock is a raw HTML block: a complete table (the editor's output) becomes

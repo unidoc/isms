@@ -1,9 +1,13 @@
 package export
 
 import (
+	"archive/zip"
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -95,5 +99,56 @@ func TestKeyedRenderSpannedDOCX(t *testing.T) {
 	}
 	if strings.Contains(all, "<t") {
 		t.Error("markup in the cells")
+	}
+}
+
+// A diagram with a picture is a w:drawing in the DOCX no wider than the text; one
+// without (or with a bad picture) is the placeholder; the Mermaid source is never
+// written.
+func TestKeyedRenderDOCXDiagrams(t *testing.T) {
+	needKey(t)
+	b, err := Render("docx", diagramFixture())
+	if err != nil {
+		t.Fatalf("Render docx: %v", err)
+	}
+	writeKeyedOut(t, "diagrams.docx", b)
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var xml string
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			xml = string(raw)
+		}
+	}
+	if n := strings.Count(xml, "<w:drawing"); n != 2 {
+		t.Errorf("w:drawing = %d, want 2", n)
+	}
+	if n := strings.Count(xml, DiagramPlaceholder); n != 2 {
+		t.Errorf("placeholders = %d, want 2", n)
+	}
+	for _, bad := range []string{"graph TD", "SECRET", "--&gt;"} {
+		if strings.Contains(xml, bad) {
+			t.Errorf("the DOCX writes diagram source %q", bad)
+		}
+	}
+	// The 1600 px wide picture is 211 mm at natural size: it must be clamped to
+	// the 170 mm text width (6120000 EMU, give or take the library's rounding).
+	m := regexp.MustCompile(`<wp:extent cx="(\d+)" cy="(\d+)"`).FindAllStringSubmatch(xml, -1)
+	if len(m) != 2 {
+		t.Fatalf("wp:extent = %d, want 2", len(m))
+	}
+	if cx, _ := strconv.Atoi(m[0][1]); cx <= 0 || cx > 6120000+100 {
+		t.Errorf("wide picture cx = %d EMU, want 1..6120100", cx)
 	}
 }

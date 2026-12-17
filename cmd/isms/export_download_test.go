@@ -16,6 +16,10 @@ var exportBytes = []byte("%PDF-1.7 fake\x00bytes")
 // server sends with a file ("" sends none).
 var exportUnprintable string
 
+// exportMissingDiagrams is the X-Export-Missing-Diagrams value the test server
+// sends with a file ("" sends none).
+var exportMissingDiagrams string
+
 // exportServer serves a document body (for md) and an export endpoint, and
 // points the CLI at itself. exportStatus 0 means 200 with the file.
 func exportServer(t *testing.T, exportStatus int) *[]string {
@@ -35,6 +39,9 @@ func exportServer(t *testing.T, exportStatus int) *[]string {
 			w.Header().Set("Content-Disposition", "attachment; filename=pol-1-v1.0.pdf")
 			if exportUnprintable != "" {
 				w.Header().Set("X-Export-Unprintable-Characters", exportUnprintable)
+			}
+			if exportMissingDiagrams != "" {
+				w.Header().Set("X-Export-Missing-Diagrams", exportMissingDiagrams)
 			}
 			_, _ = w.Write(exportBytes)
 		case strings.HasSuffix(r.URL.Path, "/body"):
@@ -232,6 +239,40 @@ func TestExportPolicyWarnsAboutUnprintableCharacters(t *testing.T) {
 			t.Errorf("%q: stderr = %q, want %q", tc.header, errOut, tc.want)
 		case tc.want != "" && !strings.Contains(errOut, "ISMS_EXPORT_FONT_DIR"):
 			t.Errorf("%q: the warning must name the fix: %q", tc.header, errOut)
+		}
+	}
+}
+
+// Diagrams the file prints as a placeholder are reported after the file is
+// saved, on stderr, pointing to the web page; the file is still written and
+// stdout stays clean.
+func TestExportPolicyWarnsAboutMissingDiagrams(t *testing.T) {
+	exportServer(t, 0)
+	t.Cleanup(func() { exportMissingDiagrams = "" })
+	for _, tc := range []struct{ header, want string }{
+		{"3", "Warning: 3 Mermaid diagrams are printed as a placeholder. Export from the web page"},
+		{"1", "Warning: 1 Mermaid diagram is printed as a placeholder."},
+		{"", ""},
+		{"0", ""},
+		{"-2", ""},
+		{"junk", ""},
+	} {
+		exportMissingDiagrams = tc.header
+		dir, out, errOut, err := runExport(t, "policy", "pol-1", "--format", "pdf")
+		if err != nil {
+			t.Fatalf("%q: %v", tc.header, err)
+		}
+		if _, rerr := os.Stat(filepath.Join(dir, "pol-1-v1.0.pdf")); rerr != nil {
+			t.Errorf("%q: file not saved: %v", tc.header, rerr)
+		}
+		if out != "" {
+			t.Errorf("%q: stdout must stay clean: %q", tc.header, out)
+		}
+		switch {
+		case tc.want == "" && strings.Contains(errOut, "Warning"):
+			t.Errorf("%q: unexpected warning: %q", tc.header, errOut)
+		case tc.want != "" && !strings.Contains(errOut, tc.want):
+			t.Errorf("%q: stderr = %q, want %q", tc.header, errOut, tc.want)
 		}
 	}
 }

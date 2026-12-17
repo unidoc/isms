@@ -245,6 +245,9 @@ type ExportFile struct {
 	// Unprintable is how many distinct characters the server's PDF fonts could
 	// not print (each printed as "?"); 0 when none, and always for DOCX.
 	Unprintable int
+	// MissingDiagrams is how many distinct Mermaid diagrams the file prints as
+	// a placeholder: every one, as the CLI sends no pictures of them.
+	MissingDiagrams int
 }
 
 // ExportDocument downloads a document as "pdf" or "docx". The server renders
@@ -260,8 +263,9 @@ func (c *Client) ExportDocument(docID, format, version string) (*ExportFile, err
 		return nil, err
 	}
 	unprintable, _ := strconv.Atoi(hdr.Get("X-Export-Unprintable-Characters"))
+	missing, _ := strconv.Atoi(hdr.Get("X-Export-Missing-Diagrams"))
 	return &ExportFile{Data: data, Filename: ExportFilename(hdr, docID, format), ContentType: hdr.Get("Content-Type"),
-		Unprintable: max(unprintable, 0)}, nil
+		Unprintable: max(unprintable, 0), MissingDiagrams: max(missing, 0)}, nil
 }
 
 // ExportFilename picks the local file name for a download: the server's

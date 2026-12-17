@@ -97,8 +97,10 @@ type pdfRender struct {
 	w     float64 // content width in points
 
 	// Counters for tests: pages given a running header, and pages given the draft
-	// header line.
-	pages, draftLines int
+	// header line; diagram pictures made since the last drawable was drawn, and
+	// the most there were when one was drawn.
+	pages, draftLines     int
+	pictures, maxPictures int
 }
 
 // buildPDF lays the document out and finalises it. It needs no licence; Write
@@ -131,10 +133,17 @@ func buildPDF(d *ExportDoc) (*pdfRender, error) {
 	r.hooks()
 	r.cover()
 	r.revisions()
-	for _, v := range r.blocks(d.Blocks, ctx{}) {
+	// Each drawable is drawn as soon as it is made, so at most one diagram
+	// picture is held at a time (see eachBlock).
+	if err := r.eachBlock(d.Blocks, ctx{}, func(v creator.VectorDrawable) error {
+		r.maxPictures = max(r.maxPictures, r.pictures)
 		if err := c.Draw(v); err != nil {
-			return nil, fmt.Errorf("export: drawing: %w", err)
+			return fmt.Errorf("export: drawing: %w", err)
 		}
+		r.pictures = 0
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if err := c.Finalize(); err != nil {
 		return nil, fmt.Errorf("export: layout: %w", err)
@@ -433,6 +442,15 @@ type ctx struct {
 	width float64 // width in points the block sits in; 0 is the page width
 	size  float64 // body text size; 0 is baseSize
 	bold  bool    // body text is bold (a header cell)
+	// inset is the width in points that quotes take from the right of the
+	// container on the page (their bar and text margin), which indent does not
+	// count: it is what a block of fixed size, a picture, must also leave.
+	inset float64
+	// inQuote is set inside a quote; vinset is the height in points that the
+	// quotes around add below a block (each nested quote's bottom margin), which
+	// a picture as tall as a page must leave too.
+	inQuote bool
+	vinset  float64
 }
 
 // avail is the width in points of the container the block sits in.
@@ -460,28 +478,50 @@ type margined interface {
 	SetMargins(left, right, top, bottom float64)
 }
 
-// blocks converts blocks to drawables, in order.
+// blocks converts blocks to drawables, in order, all at once: what a table
+// cell needs. The page body uses eachBlock.
 func (r *pdfRender) blocks(bs []Block, cx ctx) []creator.VectorDrawable {
 	var out []creator.VectorDrawable
+	_ = r.eachBlock(bs, cx, func(v creator.VectorDrawable) error {
+		out = append(out, v)
+		return nil
+	})
+	return out
+}
+
+// eachBlock converts blocks to drawables, in order, and hands each to emit as
+// soon as it is made, also inside a list or a quote; it stops at emit's first
+// error. The page body draws each drawable there and then, so a diagram's
+// decoded picture (about 16 MB for one that fills a page) is gone before the
+// next is decoded: building the whole document first held every picture at
+// once, gigabytes for a document of large or repeated diagrams. A diagram is
+// never in a table cell (cells hold inline text or HTML), which is drawn whole.
+func (r *pdfRender) eachBlock(bs []Block, cx ctx, emit func(creator.VectorDrawable) error) error {
 	for _, b := range bs {
+		var err error
 		switch b := b.(type) {
 		case Heading:
-			out = append(out, r.heading(b, cx))
+			err = emit(r.heading(b, cx))
 		case Paragraph:
-			out = append(out, r.paragraph(b, cx))
+			err = emit(r.paragraph(b, cx))
 		case List:
-			out = append(out, r.list(b, cx)...)
+			err = r.list(b, cx, emit)
 		case CodeBlock:
-			out = append(out, r.codeBlock(b, cx))
+			err = emit(r.codeBlock(b, cx))
+		case Diagram:
+			err = emit(r.diagram(b, cx))
 		case Table:
-			out = append(out, r.table(b, cx))
+			err = emit(r.table(b, cx))
 		case Quote:
-			out = append(out, r.quote(b, cx)...)
+			err = r.quote(b, cx, emit)
 		case Rule:
-			out = append(out, r.rule(colBorder, 0.7, 6, 8))
+			err = emit(r.rule(colBorder, 0.7, 6, 8))
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return out
+	return nil
 }
 
 var headingSizes = [...]float64{0, 20, 16, 13.5, 12, 11, 10.5}
@@ -603,8 +643,7 @@ const listMarkerMM = 8.0
 // side, so the marker shares the text's baseline whatever the font. The rest of
 // an item (further paragraphs, nested lists, code, tables, quotes) follows the
 // row, indented one level; numbering continues across them.
-func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
-	var out []creator.VectorDrawable
+func (r *pdfRender) list(l List, cx ctx, emit func(creator.VectorDrawable) error) error {
 	n := l.Start
 	if n == 0 && l.Ordered {
 		n = 1
@@ -634,10 +673,14 @@ func (r *pdfRender) list(l List, cx ctx) []creator.VectorDrawable {
 		if len(first.GetChunks()) == 0 {
 			r.text(first, r.f.regular, " ", r.body(cx).size, colText)
 		}
-		out = append(out, r.listRow(marker, first, cx))
-		out = append(out, r.blocks(rest, inner)...)
+		if err := emit(r.listRow(marker, first, cx)); err != nil {
+			return err
+		}
+		if err := r.eachBlock(rest, inner, emit); err != nil {
+			return err
+		}
 	}
-	return out
+	return nil
 }
 
 // listRow is one list item's first line: marker and text.
@@ -693,6 +736,54 @@ func (r *pdfRender) codeBlock(cb CodeBlock, cx ctx) *creator.Division {
 		ch.Style.Font, ch.Style.FontSize, ch.Style.Color = r.f.mono.font, codeSize, colText
 		_ = div.Add(p)
 	}
+	return div
+}
+
+// The space a diagram picture keeps above and below it, in points.
+const (
+	diagramMarginTop    = 2.0
+	diagramMarginBottom = paraGap + 2
+)
+
+// diagram is the picture of a diagram, centred and scaled down to fit the
+// container and a page. Without a picture, or with one that cannot be read, it
+// is the placeholder: the source is never printed.
+func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
+	if len(d.PNG) == 0 {
+		return r.diagramPlaceholder(cx)
+	}
+	img, err := r.c.NewImageFromData(d.PNG)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		return r.diagramPlaceholder(cx)
+	}
+	r.pictures++
+	// The picture must fit the container beside its margins, and the page body
+	// with them: a block taller than a fresh page would only move to the next one.
+	maxW := r.avail(cx) - cx.indent - cx.inset
+	maxH := r.c.Height() - 2*pageMarginMM*creator.PPMM - diagramMarginTop - diagramMarginBottom - cx.vinset
+	w, h := diagramSize(int(img.Width()), int(img.Height()), maxW, maxH)
+	if w <= 0 || h <= 0 {
+		log.Printf("export: diagram: empty picture")
+		return r.diagramPlaceholder(cx)
+	}
+	img.SetWidth(w)
+	img.SetHeight(h)
+	img.SetHorizontalAlignment(creator.HorizontalAlignmentCenter)
+	img.SetMargins(cx.indent, 0, diagramMarginTop, diagramMarginBottom)
+	return img
+}
+
+// diagramPlaceholder is a box like a code block with DiagramPlaceholder in grey
+// italics.
+func (r *pdfRender) diagramPlaceholder(cx ctx) *creator.Division {
+	div := r.c.NewDivision()
+	div.SetMargins(cx.indent, 0, 2, paraGap+2)
+	div.SetPadding(5, 5, 4, 4)
+	div.SetBackground(&creator.Background{FillColor: colLight, BorderColor: colBorder, BorderSize: 0.5})
+	p := r.para()
+	r.text(p, r.f.italic, DiagramPlaceholder, baseSize, colGrey)
+	_ = div.Add(p)
 	return div
 }
 
@@ -922,15 +1013,37 @@ func columnWidths(tb Table, cols int) []float64 {
 	return w
 }
 
-// quote draws each child with a grey bar on its left and grey text.
-func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
-	var out []creator.VectorDrawable
+// quoteTakesPt is the width a quote takes from its text: the bar (3 pt) and the
+// text's left margin (6 pt).
+const quoteTakesPt = 9.0
+
+// cellPaddingPt is the left space a table cell keeps before its content, which a
+// picture inside a quote's cell must leave as well.
+const cellPaddingPt = 5.0
+
+// quoteCtx is the position of the blocks inside a quote: no indent of their own
+// (the quote's table carries it), and less room, as the bar, the text margin and
+// the cell's padding come out of the container. Inside a table cell that is the
+// cell's width; on the page it is the inset a picture leaves.
+func quoteCtx(cx ctx) ctx {
 	inner := cx
 	inner.indent = 0
-	if cx.width > 0 { // inside a table cell: the bar and the text's left margin
-		inner.width = max(cx.width-cx.indent-9, minTextWidth)
+	if cx.inQuote {
+		inner.vinset = cx.vinset + paraGap
 	}
-	for _, v := range r.blocks(q.Blocks, inner) {
+	inner.inQuote = true
+	if cx.width > 0 {
+		inner.width = max(cx.width-cx.indent-quoteTakesPt, minTextWidth)
+	} else {
+		inner.inset = cx.inset + cx.indent + quoteTakesPt + cellPaddingPt
+	}
+	return inner
+}
+
+// quote draws each child with a grey bar on its left and grey text.
+func (r *pdfRender) quote(q Quote, cx ctx, emit func(creator.VectorDrawable) error) error {
+	inner := quoteCtx(cx)
+	return r.eachBlock(q.Blocks, inner, func(v creator.VectorDrawable) error {
 		t := r.c.NewTable(2)
 		barW := clampFrac(3.0 / (r.avail(cx) - cx.indent))
 		_ = t.SetColumnWidths(barW, 1-barW)
@@ -946,14 +1059,18 @@ func (r *pdfRender) quote(q Quote, cx ctx) []creator.VectorDrawable {
 				ch.Style.Color = colGrey
 			}
 			sp.SetMargins(6, 0, 0, paraGap)
+		} else if img, ok := v.(*creator.Image); ok {
+			// Left-aligned: in a cell the library centres a picture in the whole
+			// cell and then adds the margin, which would push it past the edge.
+			img.SetHorizontalAlignment(creator.HorizontalAlignmentLeft)
+			img.SetMargins(6, 0, diagramMarginTop, paraGap)
 		} else if m, ok := v.(margined); ok {
 			m.SetMargins(6, 0, 0, paraGap)
 		}
 		if err := body.SetContent(v); err != nil {
 			log.Printf("export: quote: %v", err)
-			continue
+			return nil
 		}
-		out = append(out, t)
-	}
-	return out
+		return emit(t)
+	})
 }

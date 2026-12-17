@@ -186,7 +186,9 @@
     "unnumbered_version": "No version number",
     "download": "Download",
     "downloading": "Downloading...",
-    "unprintable": "The PDF was saved, but {count} character is not in the server's PDF fonts and appears as \"?\". Download as DOCX instead, or ask an administrator to add fonts. | The PDF was saved, but {count} characters are not in the server's PDF fonts and appear as \"?\". Download as DOCX instead, or ask an administrator to add fonts."
+    "preparing": "Preparing diagrams...",
+    "unprintable": "The PDF was saved, but {count} character is not in the server's PDF fonts and appears as \"?\". Download as DOCX instead, or ask an administrator to add fonts. | The PDF was saved, but {count} characters are not in the server's PDF fonts and appear as \"?\". Download as DOCX instead, or ask an administrator to add fonts.",
+    "diagrams_missing": "{count} diagram could not be drawn and shows a placeholder in the file. | {count} diagrams could not be drawn and show a placeholder in the file."
   },
   "new_doc": {
     "heading": "New Document",

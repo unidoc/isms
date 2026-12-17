@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -638,5 +640,198 @@ func TestKeyedRenderNarrowBlockCells(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// diagramFixture holds a wide picture, a diagram with no picture, a picture in a
+// list item and a diagram whose picture cannot be read. The sources carry
+// words that must never reach the file.
+func diagramFixture() *ExportDoc {
+	return &ExportDoc{Meta: richDoc("approved").Meta, Org: OrgInfo{Name: "Acme Corp"}, Blocks: []Block{
+		para(txt("Before the diagrams.")),
+		Diagram{Source: "graph TD\n  SECRETWIDE-->B", PNG: diagramPNG(1600, 800)},
+		Diagram{Source: "graph TD\n  SECRETNONE-->B"},
+		List{Items: []ListItem{{Blocks: []Block{para(txt("item")), Diagram{Source: "graph TD\n  SECRETLIST-->B", PNG: diagramPNG(400, 300)}}}}},
+		Diagram{Source: "graph TD\n  SECRETBAD-->B", PNG: []byte("not a png")},
+		para(txt("After the diagrams.")),
+	}}
+}
+
+// pdfImages is the number of image XObjects on the pages of a PDF.
+func pdfImages(t *testing.T, b []byte) int {
+	t.Helper()
+	r, err := model.NewPdfReader(bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := r.GetNumPages()
+	count := 0
+	for i := 1; i <= n; i++ {
+		pg, err := r.GetPage(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pg.Resources == nil || pg.Resources.XObject == nil {
+			continue
+		}
+		xo, ok := core.TraceToDirectObject(pg.Resources.XObject).(*core.PdfObjectDictionary)
+		if !ok {
+			continue
+		}
+		for _, k := range xo.Keys() {
+			if d, ok := core.TraceToDirectObject(xo.Get(k)).(*core.PdfObjectStream); ok {
+				if st, _ := core.GetName(d.Get("Subtype")); st != nil && st.String() == "Image" {
+					count++
+				}
+			}
+		}
+	}
+	return count
+}
+
+// A diagram with a picture is an image in the PDF; one without (or with a bad
+// picture) is the placeholder; the Mermaid source is never printed.
+func TestKeyedRenderPDFDiagrams(t *testing.T) {
+	needKey(t)
+	b, err := Render("pdf", diagramFixture())
+	if err != nil {
+		t.Fatalf("Render pdf: %v", err)
+	}
+	writeKeyedOut(t, "diagrams.pdf", b)
+	if n := pdfImages(t, b); n != 2 {
+		t.Errorf("image XObjects = %d, want 2", n)
+	}
+	all := strings.Join(strings.Fields(strings.Join(parsePDF(t, b).pages, " ")), " ")
+	if n := strings.Count(all, DiagramPlaceholder); n != 2 {
+		t.Errorf("placeholders = %d, want 2", n)
+	}
+	for _, bad := range []string{"graph TD", "SECRET", "-->"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("the PDF prints diagram source %q", bad)
+		}
+	}
+	for _, want := range []string{"Before the diagrams.", "item", "After the diagrams."} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the PDF lacks %q", want)
+		}
+	}
+}
+
+// pdfImageBox is where an image is drawn: its page (from 1) and box in points.
+type pdfImageBox struct {
+	page          int
+	x, y, w, h    float64
+	right, bottom float64
+}
+
+var imageBoxRe = regexp.MustCompile(`1 0 0 1 ([\d.-]+) ([\d.-]+) cm\s+([\d.-]+) 0 0 ([\d.-]+) 0 0 cm\s+/\S+ Do`)
+
+// imageBoxes reads every drawn image's box from the page content streams.
+func (p *parsedPDF) imageBoxes(t *testing.T) []pdfImageBox {
+	t.Helper()
+	var out []pdfImageBox
+	for i, c := range p.content {
+		for _, m := range imageBoxRe.FindAllStringSubmatch(c, -1) {
+			var v [4]float64
+			for k := range v {
+				f, err := strconv.ParseFloat(m[k+1], 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				v[k] = f
+			}
+			out = append(out, pdfImageBox{page: i + 1, x: v[0], y: v[1], w: v[2], h: v[3], right: v[0] + v[2], bottom: v[1]})
+		}
+	}
+	return out
+}
+
+// A wide diagram stays inside the right margin at the top level, in a quote and
+// in a quote inside a list, and in a quote starts right of the quote's bar.
+func TestKeyedDiagramFitsItsContainer(t *testing.T) {
+	needKey(t)
+	wide := func(src string) Diagram { return Diagram{Source: src, PNG: diagramPNG(1600, 800)} }
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: []Block{
+		para(txt("Top")), wide("a"),
+		Quote{Blocks: []Block{para(txt("quoted")), wide("b")}},
+		List{Items: []ListItem{{Blocks: []Block{para(txt("item")), Quote{Blocks: []Block{wide("c")}}}}}},
+	}}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := parsePDF(t, b).imageBoxes(t)
+	if len(boxes) != 3 {
+		t.Fatalf("images = %d, want 3", len(boxes))
+	}
+	const left, pageW = pageMarginMM * 72 / 25.4, 595.2756
+	bodyRight := pageW - left
+	// The quote bar is 3 pt wide at the container's left edge: the page margin,
+	// plus the list's indent in the third case.
+	barRight := []float64{0, left + 3, left + indentMM*72/25.4 + 3}
+	for i, bx := range boxes {
+		if bx.right > bodyRight+0.1 {
+			t.Errorf("image %d: right edge %.2f is past the body's %.2f", i, bx.right, bodyRight)
+		}
+		if bx.x < left-0.1 {
+			t.Errorf("image %d: left edge %.2f is left of the margin", i, bx.x)
+		}
+		if i > 0 && bx.x < barRight[i]-0.01 {
+			t.Errorf("image %d: left edge %.2f covers the quote bar (ends at %.2f)", i, bx.x, barRight[i])
+		}
+	}
+}
+
+// A picture clamped to the page height, as the first body block, is drawn on the
+// first body page: it must not push itself to the next one and leave a blank.
+func TestKeyedTallDiagramFirstOnItsPage(t *testing.T) {
+	needKey(t)
+	d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: []Block{Diagram{Source: "tall", PNG: diagramPNG(400, 4000)}, para(txt("After"))}}
+	b, err := Render("pdf", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := parsePDF(t, b)
+	boxes := p.imageBoxes(t)
+	if len(boxes) != 1 {
+		t.Fatalf("images = %d, want 1", len(boxes))
+	}
+	rev := 0 // the page of the revision table: the body starts on the next one
+	for i, pg := range p.pages {
+		if strings.Contains(pg, "Revision history") {
+			rev = i + 1
+		}
+	}
+	if rev == 0 || boxes[0].page != rev+1 {
+		t.Errorf("the picture is on page %d, want %d (the first body page)", boxes[0].page, rev+1)
+	}
+}
+
+// A page-tall picture in a quote inside a quote still fits a fresh page: the
+// outer quote's margin is part of the row.
+func TestKeyedTallDiagramInNestedQuote(t *testing.T) {
+	needKey(t)
+	tall := Diagram{Source: "tall", PNG: diagramPNG(400, 4000)}
+	for name, blocks := range map[string][]Block{
+		"one quote":  {Quote{Blocks: []Block{tall}}},
+		"two quotes": {Quote{Blocks: []Block{Quote{Blocks: []Block{tall}}}}},
+		"three":      {Quote{Blocks: []Block{Quote{Blocks: []Block{Quote{Blocks: []Block{tall}}}}}}},
+	} {
+		d := &ExportDoc{Meta: richDoc("approved").Meta, Blocks: append(blocks, para(txt("After")))}
+		b, err := Render("pdf", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := parsePDF(t, b)
+		boxes := p.imageBoxes(t)
+		rev := 0
+		for i, pg := range p.pages {
+			if strings.Contains(pg, "Revision history") {
+				rev = i + 1
+			}
+		}
+		if len(boxes) != 1 || rev == 0 || boxes[0].page != rev+1 {
+			t.Errorf("%s: images %d, on page %v, want the first body page %d", name, len(boxes), boxes, rev+1)
+		}
 	}
 }

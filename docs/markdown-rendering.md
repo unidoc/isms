@@ -155,7 +155,7 @@ is every diagram of an export made with the CLI or the plain API, any diagram
 the browser could not draw, and one edited between the list and the export
 (its picture's hash no longer matches). The server counts them in
 `X-Export-Missing-Diagrams`, and the dialog warns with that number after the
-download.
+download; the CLI prints it on stderr and points to the web page.
 
 Closing the dialog (Cancel, Esc, the backdrop, or opening another document)
 cancels a running export: no more diagrams are drawn, no request is sent, and a

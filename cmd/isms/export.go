@@ -96,6 +96,7 @@ func downloadExport(c *client.Client, docID, format, version, output string) err
 	if output == "-" {
 		_, err := os.Stdout.Write(f.Data)
 		warnUnprintable(f.Unprintable)
+		warnMissingDiagrams(f.MissingDiagrams)
 		return err
 	}
 	name := output
@@ -121,6 +122,7 @@ func downloadExport(c *client.Client, docID, format, version, output string) err
 	}
 	fmt.Fprintf(os.Stderr, "Saved %s (%d bytes)\n", name, len(f.Data))
 	warnUnprintable(f.Unprintable)
+	warnMissingDiagrams(f.MissingDiagrams)
 	return nil
 }
 
@@ -136,6 +138,21 @@ func warnUnprintable(n int) {
 	}
 	fmt.Fprintf(os.Stderr, "Warning: %d %s not in the server's PDF fonts and printed as \"?\". "+
 		"Export as DOCX, or ask the server administrator to set ISMS_EXPORT_FONT_DIR.\n", n, what)
+}
+
+// warnMissingDiagrams says, on stderr, that the file prints Mermaid diagrams as
+// a placeholder (the server's X-Export-Missing-Diagrams); only the web page
+// sends pictures of them.
+func warnMissingDiagrams(n int) {
+	if n <= 0 {
+		return
+	}
+	what := "diagrams are"
+	if n == 1 {
+		what = "diagram is"
+	}
+	fmt.Fprintf(os.Stderr, "Warning: %d Mermaid %s printed as a placeholder. "+
+		"Export from the web page to get the diagrams drawn.\n", n, what)
 }
 
 // stdoutIsTerminal reports whether stdout is a character device.

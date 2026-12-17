@@ -609,7 +609,8 @@ set `ISMS_EXPORT_FONT_DIR`. The count reaches clients in the
 `X-Export-Unprintable-Characters` response header. Likewise, a Mermaid diagram
 without a picture prints as a placeholder (always from the CLI), and the number
 of such diagrams reaches clients in `X-Export-Missing-Diagrams`; the web dialog
-warns with it.
+warns with it, and the CLI prints the number on stderr and points to the web
+page.
 
 ### CLI-only variables
 

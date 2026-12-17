@@ -68,11 +68,13 @@ Version numbers increment when an approved document is edited into a new draft (
 
 ### Review status transitions
 Review status is a state machine. Only dedicated endpoints may transition between states:
-- `open` → `approved` (via approve endpoint)
-- `open` → `changes_requested` (via approve endpoint with changes_requested/proposed_revision)
+- `open`/`changes_requested` → `approved` (via approve endpoint, once every assigned reviewer has approved; a `changes_requested` from an admin/manager who has no assignment is not recorded on any assignment, so it does not block this)
+- `open`/`approved` → `changes_requested` (via approve endpoint with changes_requested/proposed_revision, also from an admin/manager who has no assignment)
 - `changes_requested` → `open` (via resubmit) — refused when the reviewer edited the review branch and the document file changed since it was sent
 - `approved` → `open` (via resubmit, only when the document file changed since the review was sent and the review has no reviewer edits; send refuses otherwise)
 - `approved` → `merged` (via merge endpoint)
+- `changes_requested` → `approved` → `merged` (via accept-and-merge, in one request: the author accepts a proposed revision)
+- Forward (`POST /reviews/:id/forward`) only adds reviewers and never changes the status: it works on `open` and `changes_requested` reviews, checked under the review row lock. It refuses an `approved` one with 409 `review_awaiting_publication`, as send does, and a `changes_requested` one that holds a proposed revision with 409 `review_has_proposed_revision` (accept-and-merge does not wait for pending reviewers)
 - Any active status → `closed` (via status endpoint — the ONLY transition it allows), and also by the system when the review's document is deleted or leaves the repository (archiving; see Document versioning model)
 - `closed` and `merged` are final: approve, forward, resubmit and the status endpoint refuse them (400 `review_wrong_status` / 409), and every status UPDATE is conditional on the status it starts from
 

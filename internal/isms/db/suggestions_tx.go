@@ -973,6 +973,15 @@ func UpdateReviewStatusFromTx(ctx context.Context, tx pgx.Tx, orgID int, id int,
 	return nil
 }
 
+// LockReviewTx locks the review row until the transaction ends and returns its
+// status. It serialises the writers that read the assignments and set the status
+// (approve) with the ones that add assignments (forward, send).
+func LockReviewTx(ctx context.Context, tx pgx.Tx, orgID int, id int) (string, error) {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM reviews WHERE id = $1 AND organization_id = $2 FOR UPDATE`, id, orgID).Scan(&status)
+	return status, err
+}
+
 // ListAssignmentsForReviewTx lists review assignments within an existing transaction.
 func ListAssignmentsForReviewTx(ctx context.Context, tx pgx.Tx, orgID int, reviewID int) ([]ReviewAssignment, error) {
 	rows, err := tx.Query(ctx, `

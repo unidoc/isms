@@ -159,8 +159,12 @@ an on-screen render never runs in between.
 
 A diagram without a picture prints a short placeholder, never its source. That
 is every diagram of an export made with the CLI or the plain API, any diagram
-the browser could not draw, and one edited between the list and the export
-(its picture's hash no longer matches). The server counts them in
+the browser could not draw, and one edited between the list and the export (its
+picture's hash no longer matches). A PDF makes pictures up to the pixels of 20
+full pages in all (about half a second of work a page); a diagram past that
+prints the placeholder as well. A diagram that repeats reuses its picture while
+pictures of up to 4 full pages are kept for repeats; one not kept is made again
+and counts against the limit. The server counts them in
 `X-Export-Missing-Diagrams`, and the dialog warns with that number after the
 download; the CLI prints it on stderr and points to the web page.
 

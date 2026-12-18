@@ -59,7 +59,9 @@ const headerExportUnprintable = "X-Export-Unprintable-Characters"
 // headerExportMissingDiagrams carries the number of distinct Mermaid diagrams
 // the file prints as a placeholder: every diagram of a GET, and on a POST each
 // one without a usable picture (none sent, or sent under a hash that no longer
-// matches because the diagram was edited meanwhile). Absent when there are none.
+// matches because the diagram was edited meanwhile), and each one the renderer
+// had a picture for but printed as a placeholder (a PDF draws pictures only up
+// to a fixed number of pixels). Absent when there are none.
 const headerExportMissingDiagrams = "X-Export-Missing-Diagrams"
 
 var exportNameUnsafe = regexp.MustCompile(`[^a-z0-9._-]`)
@@ -231,6 +233,10 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	h.Set("Content-Disposition", disp)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
+	// Diagrams given a picture that the renderer still printed as the placeholder
+	// (past its picture budget, or a picture it could not read) are missing too;
+	// none of them is counted above, which only saw the diagrams without one.
+	missing += report.DiagramsNotDrawn
 	if report.Unprintable > 0 {
 		h.Set(headerExportUnprintable, strconv.Itoa(report.Unprintable))
 	}

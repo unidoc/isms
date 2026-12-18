@@ -650,6 +650,49 @@ func TestExportMissingDiagramsHeader(t *testing.T) {
 	}
 }
 
+// Diagrams the renderer was given a picture for and printed as the placeholder
+// (past its picture budget) are counted in the header with the ones that had no
+// picture to begin with.
+func TestExportMissingDiagramsHeaderCountsNotDrawn(t *testing.T) {
+	f := newExFx(t, "expn")
+	f.save(diagramDoc)
+	orig := f.s.exportRender
+	var notDrawn int
+	f.s.exportRender = func(format string, d *export.ExportDoc) ([]byte, export.Report, error) {
+		b, rep, err := orig(format, d)
+		rep.DiagramsNotDrawn = notDrawn
+		return b, rep, err
+	}
+	both := func() *httptest.ResponseRecorder {
+		return f.postParts("?format=pdf", goodPart(srcOne, diagTestPNG(t, 4, 4)), goodPart(srcTwo, diagTestPNG(t, 4, 4)))
+	}
+	one := func() *httptest.ResponseRecorder {
+		return f.postParts("?format=pdf", goodPart(srcOne, diagTestPNG(t, 4, 4)))
+	}
+	cases := []struct {
+		name     string
+		notDrawn int
+		run      func() *httptest.ResponseRecorder
+		want     string
+	}{
+		{"both pictures, none dropped", 0, both, ""},
+		{"both pictures, one dropped", 1, both, "1"},
+		{"both pictures, both dropped", 2, both, "2"},
+		{"one picture sent, it was dropped", 1, one, "2"},
+		{"one picture sent, none dropped", 0, one, "1"},
+	}
+	for _, tc := range cases {
+		notDrawn = tc.notDrawn
+		rec := tc.run()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		if got := rec.Header().Get(headerExportMissingDiagrams); got != tc.want {
+			t.Errorf("%s: %s = %q, want %q", tc.name, headerExportMissingDiagrams, got, tc.want)
+		}
+	}
+}
+
 // A client that has gone gets no file and no activity row. Before the render
 // nothing is rendered and a GET's credit goes back; a client that leaves during
 // the render keeps its credit spent (the render was done). Neither is a 500.

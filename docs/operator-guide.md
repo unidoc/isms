@@ -565,6 +565,13 @@ that leaves (the person cancels the export) before any of that gets its credit
 back; one that leaves during the render does not, but no activity is recorded,
 as no file was delivered.
 
+A PDF render draws pictures of diagrams up to the pixels of 20 full pages, about
+half a second of work for each full page of picture, so at most the time of 20
+such pages; the rest print a placeholder. A diagram that repeats reuses its
+picture while pictures of up to 4 full pages are kept for repeats; one not kept
+is made again and counts against the limit. The server does not limit how many
+renders run at once.
+
 `0` turns that one limit off; a value that is not a whole number logs a warning
 and keeps the default. `ISMS_RATE_LIMIT=0` turns both off. The counts are kept in
 memory per server process, so a restart resets them and several server processes
@@ -607,10 +614,12 @@ characters printed as `?`, and the CLI prints the same on stderr. Either one
 suggests DOCX (whose text is drawn by the reader's own fonts) or asking you to
 set `ISMS_EXPORT_FONT_DIR`. The count reaches clients in the
 `X-Export-Unprintable-Characters` response header. Likewise, a Mermaid diagram
-without a picture prints as a placeholder (always from the CLI), and the number
-of such diagrams reaches clients in `X-Export-Missing-Diagrams`; the web dialog
-warns with it, and the CLI prints the number on stderr and points to the web
-page.
+without a picture prints as a placeholder (always from the CLI), and so does
+one past the picture limit of a PDF (the pixels of 20 full pages of pictures in
+one export; a repeat reuses its picture only while it is kept, see above); the
+number of such diagrams reaches clients in `X-Export-Missing-Diagrams`; the web
+dialog warns with it, and the CLI prints the number on stderr and points to the
+web page.
 
 ### CLI-only variables
 

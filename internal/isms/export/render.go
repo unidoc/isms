@@ -23,6 +23,12 @@ type Report struct {
 	// (no ISMS_EXPORT_FONT_DIR) cover Western European text only. Always 0 for
 	// DOCX, whose text is drawn by the reader's own fonts.
 	Unprintable int
+	// DiagramsNotDrawn is the number of distinct Mermaid diagrams that were given
+	// a picture and still print as the placeholder at least once: a PDF makes
+	// pictures up to a fixed number of pixels, and a picture that cannot be read
+	// is not drawn. A diagram given no picture is not counted. Always 0 for DOCX,
+	// which draws every picture it is given.
+	DiagramsNotDrawn int
 }
 
 // Render renders d in the given format ("pdf" or "docx").

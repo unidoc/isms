@@ -2897,8 +2897,10 @@ paths:
                 Only when non-zero: how many distinct Mermaid diagrams the file prints
                 as a placeholder. For this GET that is every diagram; for the `POST`
                 variant, each diagram without a usable picture, including one sent under
-                a hash the document no longer holds (the diagram was edited meanwhile).
-                Clients warn after saving the file.
+                a hash the document no longer holds (the diagram was edited meanwhile),
+                and each diagram with a picture the PDF left out because one export
+                draws pictures only up to the pixels of 20 full pages. Clients warn
+                after saving the file.
               schema: { type: integer, minimum: 1 }
           content:
             application/pdf: { schema: { type: string, format: binary } }
@@ -2987,7 +2989,8 @@ paths:
             X-Export-Missing-Diagrams:
               description: >-
                 Only when non-zero: how many distinct diagrams print as a placeholder
-                (no picture sent, a picture under a stale hash, or none usable).
+                (no picture sent, a picture under a stale hash, or none usable), or
+                a picture left out of a PDF past its limit of 20 full pages of pixels.
               schema: { type: integer, minimum: 1 }
           content:
             application/pdf: { schema: { type: string, format: binary } }

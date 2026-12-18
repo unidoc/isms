@@ -383,3 +383,74 @@ func TestPDFDiagramPictureCacheIsBounded(t *testing.T) {
 		t.Errorf("diagrams used once: held at most %d pixels, made %d, want 0 and 4", r.maxCachedPx, r.made)
 	}
 }
+
+// A render makes pictures up to a budget of pixels; an occurrence past it prints
+// the placeholder, and the report counts the distinct diagrams that had a picture
+// but printed one. A repeat of a picture already made makes nothing, so the
+// budget never refuses it.
+func TestPDFDiagramPictureBudget(t *testing.T) {
+	pic := diagramPNG(400, 300)
+	px := 400 * 300
+	old := pdfDiagramMadeBudgetPx
+	pdfDiagramMadeBudgetPx = 2*px + px/2
+	t.Cleanup(func() { pdfDiagramMadeBudgetPx = old })
+
+	var bs []Block
+	for _, src := range []string{"a", "a", "b", "c", "a", "c", "d"} {
+		bs = append(bs, Diagram{Source: src, PNG: pic})
+	}
+	// A diagram with no picture is not counted, whatever the budget.
+	bs = append(bs, Diagram{Source: "none"}, Diagram{Source: "broken", PNG: []byte("not a png")})
+	r := buildWith(t, "", &ExportDoc{Blocks: bs})
+	if r.made != 2 { // a (kept for its repeats) and b; c and d go past the budget
+		t.Errorf("pictures made = %d, want 2", r.made)
+	}
+	rep := r.report()
+	if rep.DiagramsNotDrawn != 3 { // c, d and the unreadable picture
+		t.Errorf("DiagramsNotDrawn = %d, want 3 (c, d, broken)", rep.DiagramsNotDrawn)
+	}
+	for _, src := range []string{"a", "b", "none"} {
+		if r.notDrawn[DiagramHash(src)] {
+			t.Errorf("diagram %q is counted as not drawn", src)
+		}
+	}
+	if len(r.c.Errors) > 0 {
+		t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
+	}
+}
+
+// A picture that is not held for its repeats is made again at the next one, and
+// that counts against the budget like any other: it can be refused too.
+func TestPDFRemadeDiagramPictureSpendsBudget(t *testing.T) {
+	pic := diagramPNG(400, 300)
+	px := 400 * 300
+	oldMade, oldCache := pdfDiagramMadeBudgetPx, pdfDiagramCacheBudgetPx
+	pdfDiagramCacheBudgetPx = px + px/2  // room for one picture
+	pdfDiagramMadeBudgetPx = 3*px + px/2 // and three made in all
+	t.Cleanup(func() { pdfDiagramMadeBudgetPx, pdfDiagramCacheBudgetPx = oldMade, oldCache })
+
+	var bs []Block
+	for _, src := range []string{"a", "b", "a", "b", "a", "b"} {
+		bs = append(bs, Diagram{Source: src, PNG: pic})
+	}
+	r := buildWith(t, "", &ExportDoc{Blocks: bs})
+	// a is held for its repeats; b is not (the cache is full), so it is made again
+	// at its second occurrence, and refused at its third.
+	if r.made != 3 {
+		t.Errorf("pictures made = %d, want 3 (a, b, b again)", r.made)
+	}
+	if rep := r.report(); rep.DiagramsNotDrawn != 1 || !r.notDrawn[DiagramHash("b")] || r.notDrawn[DiagramHash("a")] {
+		t.Errorf("DiagramsNotDrawn = %d (b: %v, a: %v), want only b", rep.DiagramsNotDrawn, r.notDrawn[DiagramHash("b")], r.notDrawn[DiagramHash("a")])
+	}
+}
+
+// The default budgets are twenty and four pictures that fill a page, in pixels.
+func TestPDFDiagramPictureBudgetDefault(t *testing.T) {
+	w, h := DiagramBoxPx()
+	if want := 20 * w * h; pdfDiagramMadeBudgetPx != want {
+		t.Errorf("made budget = %d px, want %d", pdfDiagramMadeBudgetPx, want)
+	}
+	if want := 4 * w * h; pdfDiagramCacheBudgetPx != want {
+		t.Errorf("cache budget = %d px, want %d", pdfDiagramCacheBudgetPx, want)
+	}
+}

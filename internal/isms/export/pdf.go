@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/png"
 	"log"
 	"net/url"
 	"strings"
@@ -57,7 +59,12 @@ func renderPDF(d *ExportDoc) ([]byte, Report, error) {
 	if buf.Len() == 0 {
 		return nil, Report{}, errors.New("export: the PDF library produced no output")
 	}
-	return buf.Bytes(), Report{Unprintable: r.f.miss.count()}, nil
+	return buf.Bytes(), r.report(), nil
+}
+
+// report is what the render could not reproduce faithfully.
+func (r *pdfRender) report() Report {
+	return Report{Unprintable: r.f.miss.count(), DiagramsNotDrawn: len(r.notDrawn)}
 }
 
 func pdfLicensed() bool {
@@ -106,9 +113,13 @@ type pdfRender struct {
 
 	// Diagram pictures. uses counts the occurrences of each diagram with a
 	// picture that are still to come; cache holds the pictures made for a diagram
-	// that occurs again, until its last occurrence.
-	uses  map[string]int
-	cache map[string]*pdfPicture
+	// that occurs again, until its last occurrence; madePx is the pixels of the
+	// pictures made so far, against the budget; notDrawn is the diagrams with a
+	// picture that printed the placeholder.
+	uses     map[string]int
+	cache    map[string]*pdfPicture
+	madePx   int
+	notDrawn map[string]bool
 }
 
 // pdfPicture is a picture made for a diagram, with its size in pixels: the
@@ -118,9 +129,14 @@ type pdfPicture struct {
 	pxW, pxH int
 }
 
-// The most pixels of pictures one PDF render holds for the later repeats of a
-// diagram: four pictures that fill a page.
-var pdfDiagramCacheBudgetPx = 4 * diagramBoxArea()
+// The pixels of the pictures one PDF render makes in all, past which a diagram
+// prints the placeholder: 20 pictures that fill a page, roughly half a second
+// each. And the pixels it holds for the later repeats of a diagram: 4 such
+// pictures.
+var (
+	pdfDiagramMadeBudgetPx  = 20 * diagramBoxArea()
+	pdfDiagramCacheBudgetPx = 4 * diagramBoxArea()
+)
 
 func diagramBoxArea() int {
 	w, h := DiagramBoxPx()
@@ -154,7 +170,7 @@ func buildPDF(d *ExportDoc) (*pdfRender, error) {
 		c.SetOptimizer(&watermarkOptimizer{pageW: c.Width(), pageH: c.Height(), next: c.GetOptimizer()})
 	}
 	r := &pdfRender{d: d, c: c, f: f, brand: brandColor(d.Org.BrandColor), w: c.Width() - 2*m,
-		uses: diagramUses(d.Blocks), cache: map[string]*pdfPicture{}}
+		uses: diagramUses(d.Blocks), cache: map[string]*pdfPicture{}, notDrawn: map[string]bool{}}
 	r.hooks()
 	r.cover()
 	r.revisions()
@@ -774,7 +790,8 @@ const (
 // container and a page. Without a picture, or with one that cannot be read, it
 // is the placeholder: the source is never printed. A diagram that occurs again
 // keeps its picture until its last occurrence, since making one is what costs
-// the time.
+// the time. The pictures one render makes are capped: a diagram that would go
+// past the cap is the placeholder as well.
 func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	if len(d.PNG) == 0 {
 		return r.diagramPlaceholder(cx)
@@ -786,6 +803,7 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	if p == nil {
 		var ok bool
 		if p, ok = r.makePicture(d.PNG); !ok {
+			r.notDrawn[hash] = true
 			return r.diagramPlaceholder(cx)
 		}
 		if px := p.pxW * p.pxH; left > 0 && r.cachedPx+px <= pdfDiagramCacheBudgetPx {
@@ -805,6 +823,7 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	w, h := diagramSize(p.pxW, p.pxH, maxW, maxH)
 	if w <= 0 || h <= 0 {
 		log.Printf("export: diagram: empty picture")
+		r.notDrawn[hash] = true
 		return r.diagramPlaceholder(cx)
 	}
 	// Everything a placement sets is set again, for a picture made for an earlier
@@ -817,16 +836,29 @@ func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	return p.img
 }
 
-// makePicture makes the picture of a diagram from its PNG.
+// makePicture makes the picture of a diagram from its PNG, unless the pictures
+// made so far plus this one would go past the budget. The size is read from the
+// PNG header first, so a picture past the budget costs nothing.
 func (r *pdfRender) makePicture(png []byte) (*pdfPicture, bool) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(png))
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		return nil, false
+	}
+	if cfg.Width*cfg.Height+r.madePx > pdfDiagramMadeBudgetPx {
+		log.Printf("export: diagram: past the picture budget of one export")
+		return nil, false
+	}
 	img, err := r.c.NewImageFromData(png)
 	if err != nil {
 		log.Printf("export: diagram: %v", err)
 		return nil, false
 	}
+	p := &pdfPicture{img: img, pxW: int(img.Width()), pxH: int(img.Height())}
+	r.madePx += p.pxW * p.pxH
 	r.pictures++
 	r.made++
-	return &pdfPicture{img: img, pxW: int(img.Width()), pxH: int(img.Height())}, true
+	return p, true
 }
 
 // diagramPlaceholder is a box like a code block with DiagramPlaceholder in grey

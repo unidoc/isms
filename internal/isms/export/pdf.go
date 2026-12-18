@@ -101,6 +101,30 @@ type pdfRender struct {
 	// the most there were when one was drawn.
 	pages, draftLines     int
 	pictures, maxPictures int
+	made                  int // diagram pictures made, in all
+	cachedPx, maxCachedPx int // pixels of the pictures held for repeats, now and at most
+
+	// Diagram pictures. uses counts the occurrences of each diagram with a
+	// picture that are still to come; cache holds the pictures made for a diagram
+	// that occurs again, until its last occurrence.
+	uses  map[string]int
+	cache map[string]*pdfPicture
+}
+
+// pdfPicture is a picture made for a diagram, with its size in pixels: the
+// creator's own width and height are in points once a size is set.
+type pdfPicture struct {
+	img      *creator.Image
+	pxW, pxH int
+}
+
+// The most pixels of pictures one PDF render holds for the later repeats of a
+// diagram: four pictures that fill a page.
+var pdfDiagramCacheBudgetPx = 4 * diagramBoxArea()
+
+func diagramBoxArea() int {
+	w, h := DiagramBoxPx()
+	return w * h
 }
 
 // buildPDF lays the document out and finalises it. It needs no licence; Write
@@ -129,7 +153,8 @@ func buildPDF(d *ExportDoc) (*pdfRender, error) {
 		// Behind the content of every page, cover included, in this same pass.
 		c.SetOptimizer(&watermarkOptimizer{pageW: c.Width(), pageH: c.Height(), next: c.GetOptimizer()})
 	}
-	r := &pdfRender{d: d, c: c, f: f, brand: brandColor(d.Org.BrandColor), w: c.Width() - 2*m}
+	r := &pdfRender{d: d, c: c, f: f, brand: brandColor(d.Org.BrandColor), w: c.Width() - 2*m,
+		uses: diagramUses(d.Blocks), cache: map[string]*pdfPicture{}}
 	r.hooks()
 	r.cover()
 	r.revisions()
@@ -747,31 +772,61 @@ const (
 
 // diagram is the picture of a diagram, centred and scaled down to fit the
 // container and a page. Without a picture, or with one that cannot be read, it
-// is the placeholder: the source is never printed.
+// is the placeholder: the source is never printed. A diagram that occurs again
+// keeps its picture until its last occurrence, since making one is what costs
+// the time.
 func (r *pdfRender) diagram(d Diagram, cx ctx) creator.VectorDrawable {
 	if len(d.PNG) == 0 {
 		return r.diagramPlaceholder(cx)
 	}
-	img, err := r.c.NewImageFromData(d.PNG)
-	if err != nil {
-		log.Printf("export: diagram: %v", err)
-		return r.diagramPlaceholder(cx)
+	hash := DiagramHash(d.Source)
+	left := max(r.uses[hash]-1, 0)
+	r.uses[hash] = left
+	p := r.cache[hash]
+	if p == nil {
+		var ok bool
+		if p, ok = r.makePicture(d.PNG); !ok {
+			return r.diagramPlaceholder(cx)
+		}
+		if px := p.pxW * p.pxH; left > 0 && r.cachedPx+px <= pdfDiagramCacheBudgetPx {
+			r.cache[hash] = p
+			r.cachedPx += px
+			r.maxCachedPx = max(r.maxCachedPx, r.cachedPx)
+		}
 	}
-	r.pictures++
+	if left == 0 && r.cache[hash] != nil {
+		delete(r.cache, hash)
+		r.cachedPx -= p.pxW * p.pxH
+	}
 	// The picture must fit the container beside its margins, and the page body
 	// with them: a block taller than a fresh page would only move to the next one.
 	maxW := r.avail(cx) - cx.indent - cx.inset
 	maxH := r.c.Height() - 2*pageMarginMM*creator.PPMM - diagramMarginTop - diagramMarginBottom - cx.vinset
-	w, h := diagramSize(int(img.Width()), int(img.Height()), maxW, maxH)
+	w, h := diagramSize(p.pxW, p.pxH, maxW, maxH)
 	if w <= 0 || h <= 0 {
 		log.Printf("export: diagram: empty picture")
 		return r.diagramPlaceholder(cx)
 	}
-	img.SetWidth(w)
-	img.SetHeight(h)
-	img.SetHorizontalAlignment(creator.HorizontalAlignmentCenter)
-	img.SetMargins(cx.indent, 0, diagramMarginTop, diagramMarginBottom)
-	return img
+	// Everything a placement sets is set again, for a picture made for an earlier
+	// placement may have been given another size, margins and alignment (a quote
+	// sets its own).
+	p.img.SetWidth(w)
+	p.img.SetHeight(h)
+	p.img.SetHorizontalAlignment(creator.HorizontalAlignmentCenter)
+	p.img.SetMargins(cx.indent, 0, diagramMarginTop, diagramMarginBottom)
+	return p.img
+}
+
+// makePicture makes the picture of a diagram from its PNG.
+func (r *pdfRender) makePicture(png []byte) (*pdfPicture, bool) {
+	img, err := r.c.NewImageFromData(png)
+	if err != nil {
+		log.Printf("export: diagram: %v", err)
+		return nil, false
+	}
+	r.pictures++
+	r.made++
+	return &pdfPicture{img: img, pxW: int(img.Width()), pxH: int(img.Height())}, true
 }
 
 // diagramPlaceholder is a box like a code block with DiagramPlaceholder in grey

@@ -61,6 +61,37 @@ func Diagrams(bs []Block) []DiagramRef {
 	return out
 }
 
+// diagramUses counts the occurrences of each diagram that has a picture, by
+// hash, at any depth.
+func diagramUses(bs []Block) map[string]int {
+	out := map[string]int{}
+	var walk func(bs []Block)
+	walk = func(bs []Block) {
+		for _, b := range bs {
+			switch b := b.(type) {
+			case Diagram:
+				if len(b.PNG) > 0 {
+					out[DiagramHash(b.Source)]++
+				}
+			case List:
+				for _, it := range b.Items {
+					walk(it.Blocks)
+				}
+			case Quote:
+				walk(b.Blocks)
+			case Table:
+				for _, row := range append([][]Cell{b.Header}, b.Rows...) {
+					for _, c := range row {
+						walk(c.Blocks)
+					}
+				}
+			}
+		}
+	}
+	walk(bs)
+	return out
+}
+
 // AttachDiagrams sets PNG on every diagram whose hash is in pngs, in place, at
 // any depth. A diagram with no entry is left as it is.
 func AttachDiagrams(bs []Block, pngs map[string][]byte) {

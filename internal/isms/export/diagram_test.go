@@ -276,3 +276,110 @@ func TestPDFHoldsOneDiagramPictureAtATime(t *testing.T) {
 		t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
 	}
 }
+
+// diagramPlacement is the k-th placement of a diagram: at the top level, in a
+// list item, in a quote and in a quote inside a quote, round and round.
+func diagramPlacement(k int, source string, pic []byte) Block {
+	d := Diagram{Source: source, PNG: pic}
+	switch k % 4 {
+	case 1:
+		return List{Items: []ListItem{{Blocks: []Block{Paragraph{Inlines: []Inline{Text{Text: "item"}}}, d}}}}
+	case 2:
+		return Quote{Blocks: []Block{d}}
+	case 3:
+		return Quote{Blocks: []Block{Quote{Blocks: []Block{d}}}}
+	}
+	return d
+}
+
+// A diagram that occurs more than once has its picture made once: every repeat,
+// at any depth, draws the one already made.
+func TestPDFMakesARepeatedDiagramPictureOnce(t *testing.T) {
+	pic := diagramPNG(400, 300)
+	var bs []Block
+	for k := 0; k < 12; k++ {
+		bs = append(bs, diagramPlacement(k, "same", pic))
+	}
+	r := buildWith(t, "", &ExportDoc{Blocks: bs})
+	if r.made != 1 {
+		t.Errorf("pictures made for one diagram repeated 12 times = %d, want 1", r.made)
+	}
+	if len(r.c.Errors) > 0 {
+		t.Errorf("%d layout errors, first: %v", len(r.c.Errors), r.c.Errors[0])
+	}
+}
+
+// Drawing a repeat from the picture of an earlier placement gives the layout
+// that a picture of its own does, whatever size, margins and alignment that
+// placement gave it: a picture wider than a quote, placed at the top level, in a
+// list item and in quotes, with page breaks. The position after each prefix of
+// the document is compared, since the creator has no way to read the pages
+// without a licence.
+func TestPDFRepeatedDiagramLayoutMatchesOwnPictures(t *testing.T) {
+	pic := diagramPNG(1250, 300)
+	const n = 8
+	type pos struct {
+		page   int
+		x, y   float64
+		errors int
+	}
+	at := func(k int, distinct bool) pos {
+		var bs []Block
+		for i := 0; i < k; i++ {
+			src := "same"
+			if distinct {
+				src = "own " + string(rune('a'+i))
+			}
+			bs = append(bs, diagramPlacement(i, src, pic), Paragraph{Inlines: []Inline{Text{Text: "after"}}})
+		}
+		r := buildWith(t, "", &ExportDoc{Blocks: bs})
+		ctx := r.c.Context()
+		return pos{ctx.Page, ctx.X, ctx.Y, len(r.c.Errors)}
+	}
+	pages := map[int]bool{}
+	for k := 2; k <= n; k += 2 {
+		same, own := at(k, false), at(k, true)
+		pages[same.page] = true
+		if same.page != own.page || abs(same.x-own.x) > 0.001 || abs(same.y-own.y) > 0.001 || same.errors != own.errors {
+			t.Errorf("%d placements: repeated one picture ends at %+v, own pictures at %+v", k, same, own)
+		}
+	}
+	if len(pages) < 2 {
+		t.Errorf("the document never changed page (%v): the trap needs a page break", pages)
+	}
+}
+
+// The pictures held for later repeats never exceed the cache budget, a picture
+// that does not fit is made again at its next use, and none is held after its
+// last use or when each diagram is used once.
+func TestPDFDiagramPictureCacheIsBounded(t *testing.T) {
+	pic := diagramPNG(400, 300)
+	px := 400 * 300
+	old := pdfDiagramCacheBudgetPx
+	pdfDiagramCacheBudgetPx = 2*px + px/2
+	t.Cleanup(func() { pdfDiagramCacheBudgetPx = old })
+
+	var bs []Block
+	for _, src := range []string{"a", "b", "c", "a", "b", "c"} {
+		bs = append(bs, Diagram{Source: src, PNG: pic})
+	}
+	r := buildWith(t, "", &ExportDoc{Blocks: bs})
+	if r.made != 4 { // a and b held for their repeat, c does not fit: made twice
+		t.Errorf("pictures made = %d, want 4", r.made)
+	}
+	if r.maxCachedPx > pdfDiagramCacheBudgetPx || r.maxCachedPx != 2*px {
+		t.Errorf("most pixels held = %d, budget %d, want %d", r.maxCachedPx, pdfDiagramCacheBudgetPx, 2*px)
+	}
+	if r.cachedPx != 0 || len(r.cache) != 0 {
+		t.Errorf("after the last use %d pixels in %d pictures are still held", r.cachedPx, len(r.cache))
+	}
+
+	bs = nil
+	for _, src := range []string{"a", "b", "c", "d"} {
+		bs = append(bs, Diagram{Source: src, PNG: pic})
+	}
+	r = buildWith(t, "", &ExportDoc{Blocks: bs})
+	if r.maxCachedPx != 0 || r.made != 4 {
+		t.Errorf("diagrams used once: held at most %d pixels, made %d, want 0 and 4", r.maxCachedPx, r.made)
+	}
+}

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -81,14 +82,13 @@ func (d *DB) DeleteApprovalPolicy(ctx context.Context, orgID int, id int) error 
 	return err
 }
 
-// GetPoliciesForDocument returns all active policies whose path_pattern matches the given document path.
-// A pattern of "*" matches everything. Otherwise the pattern is matched as a prefix of the document path.
+// GetPoliciesForDocument returns all active policies whose path_pattern matches the given document path,
+// most specific first (see policyMatches for the pattern forms).
 func (d *DB) GetPoliciesForDocument(ctx context.Context, orgID int, documentPath string) ([]ApprovalPolicy, error) {
 	rows, err := d.pool.Query(ctx, `
 		SELECT id, organization_id, name, path_pattern, min_approvals, required_roles, required_users, require_human, auto_merge, active, created_at, updated_at
 		FROM approval_policies
 		WHERE organization_id = $1 AND active = true
-		ORDER BY path_pattern DESC
 	`, orgID)
 	if err != nil {
 		return nil, err
@@ -105,22 +105,108 @@ func (d *DB) GetPoliciesForDocument(ctx context.Context, orgID int, documentPath
 			matching = append(matching, p)
 		}
 	}
+	sort.SliceStable(matching, func(i, j int) bool { return moreSpecific(matching[i], matching[j]) })
 	return matching, nil
 }
 
-// policyMatches checks whether a path_pattern matches a document path.
-// "*" matches everything; otherwise the pattern is a prefix match (with normalization).
+// policyMatches checks whether a path_pattern matches a document path. Both sides are
+// normalized (see policyKey), so "iso27001/clauses", "/iso27001/clauses/" and
+// "documents/iso27001/clauses" all match documents/iso27001/clauses/4-1.md. "*" matches
+// everything; otherwise the pattern is a whole-segment prefix of the path, case-insensitive.
 func policyMatches(pattern, documentPath string) bool {
+	pattern = normalizePolicyPattern(pattern)
 	if pattern == "*" {
 		return true
 	}
-	// Normalize: strip trailing slashes for consistent prefix matching
-	pattern = strings.TrimRight(pattern, "/")
-	documentPath = strings.TrimRight(documentPath, "/")
-	if documentPath == pattern {
-		return true
+	documentPath = policyKey(documentPath)
+	return documentPath == pattern || strings.HasPrefix(documentPath, pattern+"/")
+}
+
+// policySegments lowercases a path and returns its clean segments: separators unified,
+// repeated and trailing slashes and "." segments dropped.
+func policySegments(p string) []string {
+	var out []string
+	for _, seg := range strings.Split(strings.ToLower(strings.ReplaceAll(strings.TrimSpace(p), `\`, "/")), "/") {
+		if seg != "" && seg != "." {
+			out = append(out, seg)
+		}
 	}
-	return strings.HasPrefix(documentPath, pattern+"/")
+	return out
+}
+
+// policyKey is a document path in comparable form: policySegments with one leading
+// "documents" segment dropped (the server passes repo-relative paths, patterns are
+// written under documents/).
+func policyKey(p string) string {
+	segs := policySegments(p)
+	if len(segs) > 0 && segs[0] == "documents" {
+		segs = segs[1:]
+	}
+	return strings.Join(segs, "/")
+}
+
+// normalizePolicyPattern is policyKey for a pattern, plus the wildcard: a trailing "*"
+// segment is dropped and a pattern left with nothing ("*", "documents", "documents/*")
+// becomes "*". A pattern with no segments at all stays empty.
+func normalizePolicyPattern(pattern string) string {
+	segs := policySegments(pattern)
+	if len(segs) > 0 && segs[0] == "documents" {
+		segs = segs[1:]
+	}
+	wildcard := len(segs) < len(policySegments(pattern))
+	if len(segs) > 0 && segs[len(segs)-1] == "*" {
+		segs, wildcard = segs[:len(segs)-1], true
+	}
+	if len(segs) == 0 && wildcard {
+		return "*"
+	}
+	return strings.Join(segs, "/")
+}
+
+// ValidatePolicyPattern returns the normalized pattern to store, or an error when it is
+// empty, has a ".." segment, or has a "*" other than as the whole pattern or a trailing "/*".
+func ValidatePolicyPattern(pattern string) (string, error) {
+	for _, seg := range strings.Split(strings.ReplaceAll(pattern, `\`, "/"), "/") {
+		if strings.TrimSpace(seg) == ".." {
+			return "", fmt.Errorf("path_pattern must not contain a .. segment")
+		}
+	}
+	norm := normalizePolicyPattern(pattern)
+	if norm == "" {
+		return "", fmt.Errorf("path_pattern is empty")
+	}
+	if norm != "*" && strings.Contains(norm, "*") {
+		return "", fmt.Errorf("path_pattern may only use * as the whole pattern or a trailing /*")
+	}
+	return norm, nil
+}
+
+// NormalizePolicyUsers trims and lowercases required user emails and drops empty entries.
+func NormalizePolicyUsers(users []string) []string {
+	out := make([]string, 0, len(users))
+	for _, u := range users {
+		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// policySpecificity is the number of path segments in the normalized pattern; "*" is 0.
+func policySpecificity(pattern string) int {
+	pattern = normalizePolicyPattern(pattern)
+	if pattern == "" || pattern == "*" {
+		return 0
+	}
+	return strings.Count(pattern, "/") + 1
+}
+
+// moreSpecific orders policies: more path segments first, then the lowest id.
+func moreSpecific(a, b ApprovalPolicy) bool {
+	if sa, sb := policySpecificity(a.PathPattern), policySpecificity(b.PathPattern); sa != sb {
+		return sa > sb
+	}
+	return a.ID < b.ID
 }
 
 // PolicyStatus describes whether a review meets its policy requirements.
@@ -144,43 +230,68 @@ func (d *DB) CheckReviewPolicy(ctx context.Context, orgID int, documentPath stri
 		return nil, err
 	}
 
-	// Use the most specific (first) matching policy
-	policy := policies[0]
+	policy := *mostSpecificPolicy(policies)
 
-	approvedBy := map[string]bool{} // track unique approvers
+	approvedBy := approverSet(assignments, approvals)
 
-	// Count from assignments (assigned reviewers)
-	for _, a := range assignments {
-		if a.Status == "approved" {
-			approvedBy[a.Reviewer] = true
+	isHuman := map[string]bool{}
+	roles := map[string]string{}
+	for email := range approvedBy {
+		var isAgent bool
+		_ = d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent)
+		isHuman[email] = !isAgent
+		if role, err := d.GetUserRoleByEmail(ctx, orgID, email); err == nil {
+			roles[email] = role
 		}
 	}
 
-	// Count from approval records (admin/manager who approved without assignment)
+	return evaluatePolicy(policyInput{policy: policy, approvedBy: approvedBy, humanFlags: isHuman, userRoles: roles}), nil
+}
+
+// approverSet returns the unique approvers: assigned reviewers who approved and
+// approval records (an admin/manager can approve without an assignment). Emails
+// are not stored in a fixed case, so one person is one key.
+func approverSet(assignments []ReviewAssignment, approvals []Approval) map[string]bool {
+	approvedBy := map[string]bool{}
+	for _, a := range assignments {
+		if a.Status == "approved" {
+			approvedBy[strings.ToLower(a.Reviewer)] = true
+		}
+	}
 	for _, a := range approvals {
 		if a.Decision == "approved" {
 			approvedBy[strings.ToLower(a.ApprovedBy)] = true
 		}
 	}
+	return approvedBy
+}
 
-	approvalCount := len(approvedBy)
+// policyInput is what evaluatePolicy decides on, after the database lookups.
+type policyInput struct {
+	policy     ApprovalPolicy
+	approvedBy map[string]bool   // unique approvers
+	humanFlags map[string]bool   // email -> is human (true) or agent (false)
+	userRoles  map[string]string // email -> org role
+}
+
+// evaluatePolicy decides whether the approvers meet the policy.
+func evaluatePolicy(in policyInput) *PolicyStatus {
+	policy := in.policy
+	approvalCount := len(in.approvedBy)
 	humanApproved := false
 	rolesSatisfied := map[string]bool{}
 	usersSatisfied := map[string]bool{}
 
-	for email := range approvedBy {
-		var isAgent bool
-		_ = d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent)
-		if !isAgent {
+	for email := range in.approvedBy {
+		if in.humanFlags[email] {
 			humanApproved = true
 		}
-		if role, err := d.GetUserRoleByEmail(ctx, orgID, email); err == nil {
+		if role, ok := in.userRoles[email]; ok {
 			rolesSatisfied[role] = true
 		}
 		usersSatisfied[email] = true
 	}
 
-	// Check all requirements
 	met := true
 	if approvalCount < policy.MinApprovals {
 		met = false
@@ -191,7 +302,7 @@ func (d *DB) CheckReviewPolicy(ctx context.Context, orgID int, documentPath stri
 		}
 	}
 	for _, email := range policy.RequiredUsers {
-		if !usersSatisfied[email] {
+		if !usersSatisfied[strings.ToLower(strings.TrimSpace(email))] {
 			met = false
 		}
 	}
@@ -211,7 +322,7 @@ func (d *DB) CheckReviewPolicy(ctx context.Context, orgID int, documentPath stri
 		Approvals:     approvalCount,
 		MinApprovals:  policy.MinApprovals,
 		CanAutoMerge:  canAutoMerge,
-	}, nil
+	}
 }
 
 // GetUserRoleByEmail returns the org role for a user identified by email.
@@ -227,4 +338,16 @@ func (d *DB) GetUserRoleByEmail(ctx context.Context, orgID int, email string) (s
 		return "", fmt.Errorf("user role lookup: %w", err)
 	}
 	return role, nil
+}
+
+// mostSpecificPolicy picks the policy that applies from those that match the document,
+// or nil when there are none.
+func mostSpecificPolicy(policies []ApprovalPolicy) *ApprovalPolicy {
+	var best *ApprovalPolicy
+	for i := range policies {
+		if best == nil || moreSpecific(policies[i], *best) {
+			best = &policies[i]
+		}
+	}
+	return best
 }

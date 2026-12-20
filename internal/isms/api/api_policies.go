@@ -42,6 +42,12 @@ func (s *Server) handleAdminCreatePolicy(c echo.Context) error {
 	if p.PathPattern == "" {
 		return errRequired("path_pattern")
 	}
+	pattern, err := db.ValidatePolicyPattern(p.PathPattern)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	p.PathPattern = pattern
+	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
 	p.Active = true // new policies are always active
 	if p.MinApprovals < 1 {
 		p.MinApprovals = 1
@@ -96,6 +102,12 @@ func (s *Server) handleAdminUpdatePolicy(c echo.Context) error {
 	if p.PathPattern == "" {
 		return errRequired("path_pattern")
 	}
+	pattern, err := db.ValidatePolicyPattern(p.PathPattern)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	p.PathPattern = pattern
+	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
 	if p.MinApprovals < 1 {
 		p.MinApprovals = 1
 	}

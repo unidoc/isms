@@ -1,0 +1,148 @@
+package api
+
+// Postgres-gated tests for approval policies matching documents (#591): the
+// documented folder pattern (iso27001/clauses) must apply to a document whose
+// repo path is documents/iso27001/clauses/..., and the create/update handlers
+// store a normalized pattern. Run with:
+//
+//	ISMS_TEST_DATABASE_URL=... go test ./internal/isms/api/ -run ApprovalPolicy
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"isms.sh/internal/isms/db"
+)
+
+// policyDocFx is a document in documents/iso27001/clauses/ with one assigned
+// reviewer, sent for review.
+func policyDocFx(t *testing.T, tag string) *tdFx {
+	t.Helper()
+	f := newTDFx(t, tag, "seed-"+tag)
+	body := `{"folder":"iso27001/clauses","filename":"4-1.md","document_id":"iso-4-1","title":"Context"}`
+	f.mustOK(f.call(f.s.handleCreateDocument, http.MethodPost, "/api/v1/documents", body, "manager", f.mgr, "", ""), "create document")
+	g := f.doc("iso-4-1")
+	g.save("clause text\n")
+	return g
+}
+
+func (f *tdFx) addPolicy(pattern string, min int) {
+	f.t.Helper()
+	p := &db.ApprovalPolicy{Name: "p " + pattern, PathPattern: pattern, MinApprovals: min, RequiredRoles: []string{}, RequiredUsers: []string{}, Active: true}
+	if err := f.s.db.CreateApprovalPolicy(context.Background(), f.o.id, p); err != nil {
+		f.t.Fatalf("CreateApprovalPolicy: %v", err)
+	}
+}
+
+func (f *tdFx) policyStatus(rid string) (code int, out struct {
+	Policies []struct {
+		PolicyName string `json:"policy_name"`
+	} `json:"policies"`
+	AllSatisfied bool `json:"all_satisfied"`
+}) {
+	f.t.Helper()
+	r := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+rid+"/policy-status", "", "manager", f.mgr, "id", rid)
+	if err := json.Unmarshal([]byte(r.body), &out); err != nil {
+		f.t.Fatalf("policy-status %d %s: %v", r.code, r.body, err)
+	}
+	return r.code, out
+}
+
+func TestApprovalPolicyAppliesToTheDocumentedFolderPattern(t *testing.T) {
+	for i, pattern := range []string{"iso27001/clauses", "documents/iso27001/clauses", "ISO27001/Clauses/"} {
+		t.Run(pattern, func(t *testing.T) {
+			f := policyDocFx(t, "pol591a"+string(rune('a'+i)))
+			f.addPolicy(pattern, 2)
+
+			b, _ := jsonMarshal(map[string]any{"reviewers": []string{f.rev}})
+			r := f.mustOK(f.docCall(f.s.handleReviewSend, http.MethodPost, string(b), "admin", f.admin), "send")
+			rid := reviewIDOf(t, r.body)
+			f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+				`{"decision":"approved","comment":"ok"}`, "contributor", f.rev, "id", rid), "assigned reviewer approves")
+
+			code, st := f.policyStatus(rid)
+			if code != http.StatusOK || len(st.Policies) != 1 || st.AllSatisfied {
+				t.Fatalf("policy-status = %d, policies %d, all_satisfied %v; want the policy listed and unmet", code, len(st.Policies), st.AllSatisfied)
+			}
+			if m := f.mergeReviewID(rid); m.code != http.StatusForbidden {
+				t.Fatalf("merge with one of two approvals = %d %s, want 403", m.code, m.body)
+			}
+
+			// A manager without an assignment gives the second approval.
+			f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+				`{"decision":"approved","comment":"second"}`, "manager", f.mgr, "id", rid), "unassigned manager approves")
+			if _, st := f.policyStatus(rid); !st.AllSatisfied {
+				t.Errorf("policy-status after the second approval: all_satisfied false")
+			}
+			if m := f.mergeReviewID(rid); m.code != http.StatusOK {
+				t.Fatalf("merge with both approvals = %d %s, want 200", m.code, m.body)
+			}
+		})
+	}
+}
+
+func TestApprovalPolicyMixedCaseRequiredUserIsSatisfied(t *testing.T) {
+	f := policyDocFx(t, "pol591m")
+	// A row stored before the handlers normalized, and a mixed-case user email.
+	p := &db.ApprovalPolicy{Name: "mixed", PathPattern: "iso27001/clauses", MinApprovals: 1, RequiredRoles: []string{}, RequiredUsers: []string{"Rev@Pol591m.Test"}, Active: true}
+	if err := f.s.db.CreateApprovalPolicy(context.Background(), f.o.id, p); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := jsonMarshal(map[string]any{"reviewers": []string{f.rev}})
+	r := f.mustOK(f.docCall(f.s.handleReviewSend, http.MethodPost, string(b), "admin", f.admin), "send")
+	rid := reviewIDOf(t, r.body)
+	f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+		`{"decision":"approved","comment":"ok"}`, "contributor", f.rev, "id", rid), "approve")
+	if code, st := f.policyStatus(rid); code != http.StatusOK || len(st.Policies) != 1 || !st.AllSatisfied {
+		t.Errorf("policy-status = %d, policies %d, all_satisfied %v; want the required user satisfied", code, len(st.Policies), st.AllSatisfied)
+	}
+}
+
+func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
+	f := newTDFx(t, "pol591h", "seed-h")
+	post := func(body string) tdResp {
+		return f.call(f.s.handleAdminCreatePolicy, http.MethodPost, "/api/v1/admin/policies", body, "admin", f.admin, "", "")
+	}
+	create := post(`{"name":"n","path_pattern":" ./Documents/ISO27001\\Clauses/* ","min_approvals":1,"required_users":[" Alice@Example.com ","","BOB@example.com"]}`)
+	f.mustOK(create, "create")
+	var p db.ApprovalPolicy
+	if err := json.Unmarshal([]byte(create.body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.PathPattern != "iso27001/clauses" {
+		t.Errorf("stored pattern = %q, want iso27001/clauses", p.PathPattern)
+	}
+	if got := strings.Join(p.RequiredUsers, ","); got != "alice@example.com,bob@example.com" {
+		t.Errorf("stored required_users = %q", got)
+	}
+	if w := post(`{"name":"n","path_pattern":"documents/*","min_approvals":1}`); w.code != http.StatusCreated || !strings.Contains(w.body, `"path_pattern":"*"`) {
+		t.Errorf("documents/* = %d %s, want stored as *", w.code, w.body)
+	}
+
+	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**"} {
+		if w := post(`{"name":"n","path_pattern":"` + bad + `","min_approvals":1}`); w.code != http.StatusBadRequest {
+			t.Errorf("create with pattern %q = %d %s, want 400", bad, w.code, w.body)
+		}
+	}
+
+	put := func(pattern string) tdResp {
+		return f.call(f.s.handleAdminUpdatePolicy, http.MethodPut, "/api/v1/admin/policies/"+itoa(p.ID),
+			`{"path_pattern":"`+pattern+`","required_users":["Carol@Example.com"]}`, "admin", f.admin, "id", itoa(p.ID))
+	}
+	if w := put("Documents/Policies/"); w.code != http.StatusOK || !strings.Contains(w.body, `"path_pattern":"policies"`) || !strings.Contains(w.body, `"carol@example.com"`) {
+		t.Errorf("update = %d %s, want the normalized pattern and user", w.code, w.body)
+	}
+	for _, bad := range []string{"..", "a/*/b", "x*"} {
+		if w := put(bad); w.code != http.StatusBadRequest {
+			t.Errorf("update with pattern %q = %d %s, want 400", bad, w.code, w.body)
+		}
+	}
+	// The refused updates left the stored policy alone.
+	got, err := f.s.db.GetApprovalPolicy(context.Background(), f.o.id, p.ID)
+	if err != nil || got.PathPattern != "policies" {
+		t.Errorf("stored policy after refused updates: %+v (%v)", got, err)
+	}
+}

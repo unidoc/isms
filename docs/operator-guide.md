@@ -553,11 +553,16 @@ key. Two limits cap the spend:
 Exports that draw Mermaid diagram pictures (a PDF or DOCX request that carries
 pictures matching a diagram of the document) are also held to a server-wide
 number of renders at once, `ISMS_EXPORT_DIAGRAM_RENDERS` (default half the CPUs
-available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit), because each can take several seconds of CPU. This
-applies under any licence, and `ISMS_RATE_LIMIT=0` does not turn it off. When
-every slot is busy the request is refused at once with `503` `export_busy` and
-`Retry-After: 10`; no credit is spent, and the web dialog shows the message.
-Exports without pictures (a GET, the CLI) are never held back.
+available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit),
+because each can take several seconds of CPU. This applies under any licence,
+and `ISMS_RATE_LIMIT=0` does not turn it off. When every slot is busy the
+request is refused at once with `503` `export_busy` and `Retry-After: 10`; no
+credit is spent, and the web dialog shows the message. Exports without pictures
+(a GET, the CLI) are never held back. These `503` answers are expected when
+several people export diagram-heavy documents at the same time, not a server
+fault: alerts on 5xx answers can leave out a `503` to a `POST` on
+`/api/v1/documents/<id>/export`, and if these answers are frequent and the server
+has CPU to spare, raise `ISMS_EXPORT_DIAGRAM_RENDERS`.
 
 Each limit is a bucket that holds half the configured number (rounded up) and
 refills evenly at the full rate. With the defaults a member can export 15

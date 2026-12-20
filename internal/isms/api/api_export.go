@@ -144,6 +144,7 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	for _, p := range parts {
 		if wanted[p.hash] {
 			drawsPictures = true
+			break
 		}
 	}
 	releaseSlot := func() {}

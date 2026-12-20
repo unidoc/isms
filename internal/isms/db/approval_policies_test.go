@@ -695,7 +695,7 @@ func TestValidatePolicyPattern(t *testing.T) {
 			t.Errorf("ValidatePolicyPattern(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "  ", "/", "./", "..", "a/../b", "documents/../x", "iso*", "a/*/b", "*/x", "**", "a/**"} {
+	for _, in := range []string{"", "  ", "/", "./", "..", "a/../b", "documents/../x", "iso*", "a/*/b", "*/x", "**", "a/**", "documents/documents", "Documents/DOCUMENTS/x", "/documents/documents/"} {
 		if got, err := ValidatePolicyPattern(in); err == nil {
 			t.Errorf("ValidatePolicyPattern(%q) = %q, want an error", in, got)
 		}

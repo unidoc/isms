@@ -298,7 +298,7 @@ The `approval_policies` table defines rules per document path pattern:
 | `require_human` | At least one human must approve (true by default) |
 | `auto_merge` | Automatically merge when all required approvals are met |
 
-A pattern is a folder path under `documents/`, written with or without the `documents/` prefix (`iso27001/clauses` or `documents/iso27001/clauses`). It matches that folder and everything below it, by whole folder names: `iso27001/clauses` does not match `iso27001/clauses-old`. A trailing `/*` means the same, and `*` matches every document. Matching ignores upper and lower case, and patterns are saved in normalized form (lowercase, without the `documents/` prefix). A pattern may not contain `..`, and may use `*` only as the whole pattern or as a trailing `/*`.
+A pattern is a folder path under `documents/`, written with or without the `documents/` prefix (`iso27001/clauses` or `documents/iso27001/clauses`). It matches that folder and everything below it, by whole folder names: `iso27001/clauses` does not match `iso27001/clauses-old`. A trailing `/*` means the same, and `*` matches every document. Matching ignores upper and lower case, and patterns are saved in normalized form (lowercase, without the `documents/` prefix). A pattern may not contain `..`, and may use `*` only as the whole pattern or as a trailing `/*`. A folder named `documents` directly under `documents/` cannot be used as a pattern.
 
 When several policies match a document, the one with the most specific pattern (the most folder levels) applies, `*` last; on a tie the oldest policy applies.
 

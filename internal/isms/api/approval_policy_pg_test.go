@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,7 +123,7 @@ func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
 		t.Errorf("documents/* = %d %s, want stored as *", w.code, w.body)
 	}
 
-	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**", "   "} {
+	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**", "   ", "documents/documents", "documents/documents/x"} {
 		want := CodePolicyPatternInvalid
 		if strings.TrimSpace(strings.Trim(bad, "./")) == "" {
 			want = CodeRequired
@@ -201,4 +202,69 @@ func TestApprovalPolicyListCountsMatchedDocuments(t *testing.T) {
 			t.Errorf("policy %q (active %v): matched_documents = %v, want %d", p.PathPattern, p.Active, p.MatchedDocuments, w)
 		}
 	}
+}
+
+// An approval record whose author has no users row is an unknown identity: it
+// counts as an approval, not as a human one.
+func TestApprovalPolicyUnknownApproverIsNotHuman(t *testing.T) {
+	f := newTDFx(t, "pol591u", "unk-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1, RequireHuman: true})
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+	rv, err := f.s.db.GetReview(context.Background(), f.o.id, atoiT(t, rid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.db.AddApproval(context.Background(), f.o.id, &db.Approval{ReviewID: &rv.ID, DocumentID: rv.DocumentID, Version: rv.Version, Round: rv.Round, Decision: "approved", ApprovedBy: "ghost@nowhere.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, st := f.policyStatus(rid); code != http.StatusOK || len(st.Policies) != 1 || st.AllSatisfied {
+		t.Errorf("policy-status = %d, policies %d, all_satisfied %v; want unmet (no human approved)", code, len(st.Policies), st.AllSatisfied)
+	}
+}
+
+// Control for the fail-closed test: with a working check the same review
+// auto-merges.
+func TestApprovalPolicyEnforceAutoMergeControl(t *testing.T) {
+	f := newTDFx(t, "pol591g", "am-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1, AutoMerge: true})
+	f.save("text\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+	f.mustOK(f.decide(rid, f.rev, "approved"), "approve")
+	if st := f.reviewStatus(rid); st != "merged" {
+		t.Errorf("review is %s, want merged by the auto-merge policy", st)
+	}
+}
+
+// Two policies match a document under iso27001/clauses: the deeper pattern applies.
+// A document elsewhere only matches the wildcard.
+func TestApprovalPolicyMostSpecificAppliesThroughTheAPI(t *testing.T) {
+	f := policyDocFx(t, "pol591s")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1})
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "iso27001/clauses", MinApprovals: 2})
+	rid := f.sendAndApprove()
+	_, st := f.policyStatus(rid)
+	if len(st.Policies) != 1 || st.Policies[0].PolicyName != "p iso27001/clauses" || st.AllSatisfied {
+		t.Fatalf("policy-status = %+v, want the iso27001/clauses policy, unmet", st)
+	}
+	if m := f.mergeReviewID(rid); m.code != http.StatusForbidden {
+		t.Errorf("merge with one of two approvals = %d %s, want 403", m.code, m.body)
+	}
+
+	g := f.doc("seed-pol591s") // documents/test/..., only the wildcard matches
+	g.save("elsewhere\n")
+	rid2 := g.sendAndApprove()
+	if _, st := g.policyStatus(rid2); len(st.Policies) != 1 || st.Policies[0].PolicyName != "p *" || !st.AllSatisfied {
+		t.Fatalf("policy-status elsewhere = %+v, want the wildcard policy, met", st)
+	}
+	g.mustOK(g.mergeReviewID(rid2), "merge elsewhere")
+}
+
+func atoiT(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

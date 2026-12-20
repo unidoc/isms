@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // ApprovalPolicy defines an enforced review policy for documents matching a path pattern.
@@ -106,6 +108,9 @@ func (d *DB) GetPoliciesForDocument(ctx context.Context, orgID int, documentPath
 			matching = append(matching, p)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	sort.SliceStable(matching, func(i, j int) bool { return moreSpecific(matching[i], matching[j]) })
 	return matching, nil
 }
@@ -192,6 +197,11 @@ func ValidatePolicyPattern(pattern string) (string, error) {
 	if norm != "*" && strings.Contains(norm, "*") {
 		return "", ErrPolicyPatternInvalid
 	}
+	// A folder named "documents" directly under documents/ cannot be told apart from
+	// the prefix once stored (normalizing again would strip it), so it is refused.
+	if norm == "documents" || strings.HasPrefix(norm, "documents/") {
+		return "", ErrPolicyPatternInvalid
+	}
 	return norm, nil
 }
 
@@ -256,11 +266,22 @@ func (d *DB) CheckReviewPolicy(ctx context.Context, orgID int, documentPath stri
 	isHuman := map[string]bool{}
 	roles := map[string]string{}
 	for email := range approvedBy {
+		// An approver with no users row is an unknown identity: not counted as human.
 		var isAgent bool
-		_ = d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent)
-		isHuman[email] = !isAgent
-		if role, err := d.GetUserRoleByEmail(ctx, orgID, email); err == nil {
+		switch err := d.pool.QueryRow(ctx, `SELECT COALESCE(is_agent, false) FROM users WHERE lower(email) = lower($1)`, email).Scan(&isAgent); {
+		case errors.Is(err, pgx.ErrNoRows):
+			isHuman[email] = false
+		case err != nil:
+			return nil, fmt.Errorf("approver lookup: %w", err)
+		default:
+			isHuman[email] = !isAgent
+		}
+		role, err := d.GetUserRoleByEmail(ctx, orgID, email)
+		switch {
+		case err == nil:
 			roles[email] = role
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, err
 		}
 	}
 

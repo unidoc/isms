@@ -1,6 +1,9 @@
 package db
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPolicyMatches(t *testing.T) {
 	tests := []struct {
@@ -696,5 +699,27 @@ func TestValidatePolicyPattern(t *testing.T) {
 		if got, err := ValidatePolicyPattern(in); err == nil {
 			t.Errorf("ValidatePolicyPattern(%q) = %q, want an error", in, got)
 		}
+	}
+}
+
+func TestEvaluatePolicy_MissingRequirementsAndPattern(t *testing.T) {
+	result := evaluatePolicy(policyInput{
+		policy: ApprovalPolicy{ID: 1, PathPattern: "iso27001/clauses", MinApprovals: 1,
+			RequiredRoles: []string{"admin", "manager"}, RequiredUsers: []string{"CISO@Example.com", "alice@example.com"}},
+		approvedBy: map[string]bool{"alice@example.com": true},
+		humanFlags: map[string]bool{"alice@example.com": true},
+		userRoles:  map[string]string{"alice@example.com": "manager"},
+	})
+	if result.PathPattern != "iso27001/clauses" {
+		t.Errorf("PathPattern = %q", result.PathPattern)
+	}
+	if got := strings.Join(result.MissingUsers, ","); got != "ciso@example.com" {
+		t.Errorf("MissingUsers = %q, want ciso@example.com", got)
+	}
+	if got := strings.Join(result.MissingRoles, ","); got != "admin" {
+		t.Errorf("MissingRoles = %q, want admin", got)
+	}
+	if result.Met {
+		t.Error("Met = true with a required user and role missing")
 	}
 }

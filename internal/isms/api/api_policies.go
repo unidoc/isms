@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -173,6 +174,56 @@ type PolicyViolation struct {
 	Details      []string `json:"details,omitempty"`
 }
 
+// reviewPolicy runs the approval policy check for a review: it opens the
+// repository, resolves the document path (falling back to the document id) and
+// checks the assignments and approval records. Every caller treats an error as
+// "cannot tell" and refuses; a nil status means no policy applies.
+func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review, assignments []db.ReviewAssignment, approvals []db.Approval) (*db.PolicyStatus, string, error) {
+	st, err := s.storeForOrg(ctx, orgID)
+	if err != nil {
+		return nil, "", fmt.Errorf("opening repository: %w", err)
+	}
+	docPath := resolveDocPathFromStore(st, review.DocumentID)
+	if docPath == "" {
+		docPath = review.DocumentID // fallback to document_id itself
+	}
+	check := s.db.CheckReviewPolicy
+	if s.checkPolicy != nil {
+		check = s.checkPolicy
+	}
+	status, err := check(ctx, orgID, docPath, assignments, approvals...)
+	if err != nil {
+		return nil, docPath, fmt.Errorf("checking approval policy: %w", err)
+	}
+	return status, docPath, nil
+}
+
+// policyDetails says what an unmet policy still needs.
+func policyDetails(p *db.PolicyStatus) []string {
+	var details []string
+	if p.Approvals < p.MinApprovals {
+		details = append(details, fmt.Sprintf("need %d approval(s), have %d", p.MinApprovals, p.Approvals))
+	}
+	if p.RequireHuman && !p.HumanApproved {
+		details = append(details, "at least one human approval is required")
+	}
+	for _, u := range p.MissingUsers {
+		details = append(details, "approval required from "+u)
+	}
+	for _, r := range p.MissingRoles {
+		details = append(details, "approval required from role "+r)
+	}
+	return details
+}
+
+// policyUnmetResponse is the 403 body for a merge the policy refuses.
+func policyUnmetResponse(c echo.Context, p *db.PolicyStatus) error {
+	return c.JSON(http.StatusForbidden, map[string]interface{}{
+		"error":   "approval policy requirements not met",
+		"details": policyDetails(p),
+	})
+}
+
 // handleReviewPolicyStatus returns the policy compliance status for a review.
 func (s *Server) handleReviewPolicyStatus(c echo.Context) error {
 	orgID := getOrgID(c)
@@ -188,20 +239,13 @@ func (s *Server) handleReviewPolicyStatus(c echo.Context) error {
 		return errNotFound("review")
 	}
 
-	// Get the document path for policy matching
-	st, err := s.storeForOrg(ctx, orgID)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "opening repository")
-	}
-	docPath := resolveDocPathFromStore(st, review.DocumentID)
-	if docPath == "" {
-		docPath = review.DocumentID // fallback to document_id itself
-	}
-
-	// Canonical policy check — same source of truth as auto-merge
 	assignments, _ := s.db.ListAssignmentsForReview(ctx, orgID, id)
 	approvals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
-	policyResult, _ := s.db.CheckReviewPolicy(ctx, orgID, docPath, assignments, approvals...)
+	// Canonical policy check — same source of truth as merge and auto-merge
+	policyResult, docPath, err := s.reviewPolicy(ctx, orgID, review, assignments, approvals)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
 
 	// No policies = no requirements = satisfied
 	allSatisfied := policyResult == nil || policyResult.Met
@@ -213,17 +257,12 @@ func (s *Server) handleReviewPolicyStatus(c echo.Context) error {
 		v := PolicyViolation{
 			PolicyID:     policyResult.PolicyID,
 			PolicyName:   policyResult.PolicyName,
-			PathPattern:  docPath,
+			PathPattern:  policyResult.PathPattern,
 			Satisfied:    policyResult.Met,
 			RequireHuman: policyResult.RequireHuman,
 			AutoMerge:    policyResult.AutoMerge,
 		}
-		if policyResult.Approvals < policyResult.MinApprovals {
-			v.Details = append(v.Details, fmt.Sprintf("need %d approval(s), have %d", policyResult.MinApprovals, policyResult.Approvals))
-		}
-		if policyResult.RequireHuman && !policyResult.HumanApproved {
-			v.Details = append(v.Details, "at least one human approval is required")
-		}
+		v.Details = policyDetails(policyResult)
 		results = append(results, v)
 	}
 

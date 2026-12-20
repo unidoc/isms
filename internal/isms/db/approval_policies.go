@@ -213,6 +213,7 @@ func moreSpecific(a, b ApprovalPolicy) bool {
 type PolicyStatus struct {
 	PolicyID      int    `json:"policy_id"`
 	PolicyName    string `json:"policy_name"`
+	PathPattern   string `json:"path_pattern"`
 	Met           bool   `json:"met"`
 	RequireHuman  bool   `json:"require_human"`
 	AutoMerge     bool   `json:"auto_merge"`
@@ -220,6 +221,10 @@ type PolicyStatus struct {
 	Approvals     int    `json:"approvals"`
 	MinApprovals  int    `json:"min_approvals"`
 	CanAutoMerge  bool   `json:"can_auto_merge"`
+	// MissingUsers and MissingRoles are the required users (lowercase) and roles
+	// no approver satisfies.
+	MissingUsers []string `json:"missing_users,omitempty"`
+	MissingRoles []string `json:"missing_roles,omitempty"`
 }
 
 // CheckReviewPolicy checks if a review meets the approval policy for its document.
@@ -296,14 +301,18 @@ func evaluatePolicy(in policyInput) *PolicyStatus {
 	if approvalCount < policy.MinApprovals {
 		met = false
 	}
+	var missingRoles, missingUsers []string
 	for _, role := range policy.RequiredRoles {
 		if !rolesSatisfied[role] {
 			met = false
+			missingRoles = append(missingRoles, role)
 		}
 	}
 	for _, email := range policy.RequiredUsers {
-		if !usersSatisfied[strings.ToLower(strings.TrimSpace(email))] {
+		email = strings.ToLower(strings.TrimSpace(email))
+		if !usersSatisfied[email] {
 			met = false
+			missingUsers = append(missingUsers, email)
 		}
 	}
 	if policy.RequireHuman && !humanApproved {
@@ -315,6 +324,7 @@ func evaluatePolicy(in policyInput) *PolicyStatus {
 	return &PolicyStatus{
 		PolicyID:      policy.ID,
 		PolicyName:    policy.Name,
+		PathPattern:   policy.PathPattern,
 		Met:           met,
 		RequireHuman:  policy.RequireHuman,
 		AutoMerge:     policy.AutoMerge,
@@ -322,6 +332,8 @@ func evaluatePolicy(in policyInput) *PolicyStatus {
 		Approvals:     approvalCount,
 		MinApprovals:  policy.MinApprovals,
 		CanAutoMerge:  canAutoMerge,
+		MissingUsers:  missingUsers,
+		MissingRoles:  missingRoles,
 	}
 }
 

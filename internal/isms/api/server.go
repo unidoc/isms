@@ -37,9 +37,11 @@ import (
 
 // Server is the ISMS API server.
 type Server struct {
-	db       *db.DB
-	notifier *notify.Notifier
-	mailer   *mail.Mailer
+	db *db.DB
+	// checkPolicy replaces db.CheckReviewPolicy in tests (see reviewPolicy).
+	checkPolicy func(ctx context.Context, orgID int, documentPath string, assignments []db.ReviewAssignment, approvals ...db.Approval) (*db.PolicyStatus, error)
+	notifier    *notify.Notifier
+	mailer      *mail.Mailer
 	// trustLinkLimit is the per-IP limit on trust center sign-in link requests.
 	trustLinkLimit *trustLinkLimiter
 	echo           *echo.Echo

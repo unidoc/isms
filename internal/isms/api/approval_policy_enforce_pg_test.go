@@ -1,0 +1,155 @@
+package api
+
+// Postgres-gated tests for enforcing approval policies on every way a review
+// publishes (#591): accept-and-merge, the merge and policy-status details, and
+// refusing (not allowing) when the policy check itself fails. Run with:
+//
+//	ISMS_TEST_DATABASE_URL=... go test ./internal/isms/api/ -run ApprovalPolicyEnforce
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"isms.sh/internal/isms/db"
+)
+
+func (f *tdFx) addPolicyRow(p db.ApprovalPolicy) {
+	f.t.Helper()
+	if p.RequiredRoles == nil {
+		p.RequiredRoles = []string{}
+	}
+	if p.RequiredUsers == nil {
+		p.RequiredUsers = []string{}
+	}
+	p.Name, p.Active = "p "+p.PathPattern, true
+	if err := f.s.db.CreateApprovalPolicy(context.Background(), f.o.id, &p); err != nil {
+		f.t.Fatalf("CreateApprovalPolicy: %v", err)
+	}
+}
+
+func (f *tdFx) approvedRecords(rid string) (n int) {
+	f.t.Helper()
+	rawQuery(f.t, `SELECT count(*) FROM approvals WHERE review_id = $1::int AND decision = 'approved'`, []any{rid}, &n)
+	return
+}
+
+// proposedRevisionReview sends the document to f.rev, who edits the review
+// branch and proposes the revision: the review is changes_requested.
+func (f *tdFx) proposedRevisionReview() string {
+	f.t.Helper()
+	f.save("text\n")
+	rid := mustReviewID(f.t, f.sendReviewers(f.rev))
+	b, _ := json.Marshal(map[string]string{"content": "---\ndocument_id: " + f.docID + "\ntitle: Test Doc\nversion: \"1.0\"\nstatus: draft\n---\nrevised by the reviewer\n"})
+	f.mustOK(f.call(f.s.handleUpdateReviewContent, http.MethodPut, "/api/v1/reviews/"+rid+"/content", string(b), "contributor", f.rev, "id", rid), "reviewer edits")
+	f.mustOK(f.decide(rid, f.rev, "proposed_revision"), "propose")
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		f.t.Fatalf("precondition: review is %s", st)
+	}
+	return rid
+}
+
+func TestApprovalPolicyEnforceAcceptAndMerge(t *testing.T) {
+	f := newTDFx(t, "pol591e", "enf-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 2})
+	rid := f.proposedRevisionReview()
+
+	r := f.acceptAndMerge(rid)
+	if r.code != http.StatusForbidden || !strings.Contains(r.body, "approval policy requirements not met") || !strings.Contains(r.body, "need 2 approval(s), have 1") {
+		t.Fatalf("accept-and-merge with one of two approvals = %d %s, want the merge 403 body", r.code, r.body)
+	}
+	if st := f.reviewStatus(rid); st != "changes_requested" {
+		t.Errorf("review is %s after the refusal, want changes_requested", st)
+	}
+	if a := f.assignment(rid, f.rev); a != "proposed_revision" {
+		t.Errorf("assignment is %s after the refusal, want proposed_revision", a)
+	}
+	if n := f.approvedRecords(rid); n != 0 {
+		t.Errorf("%d approved records after the refusal", n)
+	}
+
+	// A manager without an assignment adds the second approval; the proposer counts as the first.
+	f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+		`{"decision":"approved","comment":"second"}`, "manager", f.mgr, "id", rid), "unassigned manager approves")
+	f.mustOK(f.acceptAndMerge(rid), "accept-and-merge with both")
+	if st := f.reviewStatus(rid); st != "merged" {
+		t.Errorf("review is %s, want merged", st)
+	}
+}
+
+func TestApprovalPolicyEnforceDetailsAndPattern(t *testing.T) {
+	f := newTDFx(t, "pol591d", "det-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1, RequiredUsers: []string{"Nobody@Pol591d.Test"}, RequiredRoles: []string{"admin"}})
+	f.save("text\n")
+	rid := f.sendAndApprove()
+
+	m := f.mergeReviewID(rid)
+	if m.code != http.StatusForbidden || !strings.Contains(m.body, "approval required from nobody@pol591d.test") || !strings.Contains(m.body, "approval required from role admin") {
+		t.Errorf("merge = %d %s, want details naming the missing user and role", m.code, m.body)
+	}
+	r := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+rid+"/policy-status", "", "manager", f.mgr, "id", rid)
+	var out struct {
+		DocumentPath string `json:"document_path"`
+		Policies     []struct {
+			PathPattern string   `json:"path_pattern"`
+			Details     []string `json:"details"`
+		} `json:"policies"`
+	}
+	if err := json.Unmarshal([]byte(r.body), &out); err != nil || len(out.Policies) != 1 {
+		t.Fatalf("policy-status = %d %s (%v)", r.code, r.body, err)
+	}
+	if out.Policies[0].PathPattern != "*" {
+		t.Errorf("path_pattern = %q, want the policy's pattern *", out.Policies[0].PathPattern)
+	}
+	if !strings.HasPrefix(out.DocumentPath, "documents/") {
+		t.Errorf("document_path = %q, want the document path", out.DocumentPath)
+	}
+	if d := strings.Join(out.Policies[0].Details, "|"); !strings.Contains(d, "approval required from nobody@pol591d.test") || !strings.Contains(d, "approval required from role admin") {
+		t.Errorf("policy-status details = %q", d)
+	}
+}
+
+func TestApprovalPolicyEnforceFailsClosed(t *testing.T) {
+	f := newTDFx(t, "pol591f", "fc-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1, AutoMerge: true})
+	f.save("text\n")
+	b, _ := jsonMarshal(map[string]any{"reviewers": []string{f.rev}})
+	r := f.mustOK(f.docCall(f.s.handleReviewSend, http.MethodPost, string(b), "admin", f.admin), "send")
+	rid := reviewIDOf(t, r.body)
+	// A second review for accept-and-merge, on another document.
+	g := f.doc("fc-doc2")
+	f.mustOK(f.createDocument("fc-doc2", "Two"), "create")
+	pid := g.proposedRevisionReview()
+
+	f.s.checkPolicy = func(context.Context, int, string, []db.ReviewAssignment, ...db.Approval) (*db.PolicyStatus, error) {
+		return nil, errors.New("policy lookup down")
+	}
+	t.Cleanup(func() { f.s.checkPolicy = nil })
+
+	// The decision is recorded, the auto-merge is skipped.
+	f.mustOK(f.decide(rid, f.rev, "approved"), "approve")
+	if st := f.reviewStatus(rid); st != "approved" {
+		t.Errorf("review is %s after the approve, want approved (not auto-merged)", st)
+	}
+	if n := f.approvedRecords(rid); n != 1 {
+		t.Errorf("%d approved records, want the decision recorded", n)
+	}
+	if m := f.mergeReviewID(rid); m.code < 500 {
+		t.Errorf("merge with a failing policy check = %d %s, want 5xx", m.code, m.body)
+	}
+	if st := f.reviewStatus(rid); st != "approved" {
+		t.Errorf("review is %s after the refused merge", st)
+	}
+	if ps := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+rid+"/policy-status", "", "manager", f.mgr, "id", rid); ps.code < 500 {
+		t.Errorf("policy-status with a failing check = %d %s, want 5xx", ps.code, ps.body)
+	}
+	if a := f.acceptAndMerge(pid); a.code < 500 {
+		t.Errorf("accept-and-merge with a failing check = %d %s, want 5xx", a.code, a.body)
+	}
+	if st := f.reviewStatus(pid); st != "changes_requested" {
+		t.Errorf("review is %s after the refused accept-and-merge", st)
+	}
+}

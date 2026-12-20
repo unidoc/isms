@@ -293,7 +293,7 @@ The `approval_policies` table defines rules per document path pattern:
 |-------|-------------|
 | `path_pattern` | Folder under `documents/` to match (e.g. `iso27001/clauses`, `*` for all) |
 | `min_approvals` | Minimum number of approvals required |
-| `required_roles` | Roles that must approve (e.g. manager, admin) |
+| `required_roles` | Roles that must approve: `admin`, `manager`, `contributor` or `reader` (saved lowercase; any other name is refused) |
 | `required_users` | Specific users who must approve |
 | `require_human` | At least one human must approve (true by default) |
 | `auto_merge` | Automatically merge when all required approvals are met |

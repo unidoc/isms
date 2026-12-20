@@ -173,7 +173,7 @@
     "matches_none": "Não corresponde a nenhum documento: esta política nunca é aplicada.",
     "min_approvals": "Aprovações Mínimas",
     "required_roles": "Funções Necessárias (separadas por vírgula)",
-    "required_roles_placeholder": "ex.: gestor, administrador",
+    "required_roles_placeholder": "ex.: manager, admin",
     "required_users": "Usuários Necessários (e-mails separados por vírgula)",
     "required_users_placeholder": "ex.: ciso{'@'}empresa.com",
     "require_human": "Exigir pelo menos uma aprovação humana",

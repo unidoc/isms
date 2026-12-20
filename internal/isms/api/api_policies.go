@@ -64,7 +64,26 @@ func policyPatternError(err error) *echo.HTTPError {
 	if errors.Is(err, db.ErrPolicyPatternEmpty) {
 		return errRequired("path_pattern")
 	}
+	if errors.Is(err, db.ErrPolicyPatternDocumentsFolder) {
+		return apiError(http.StatusBadRequest, CodePolicyPatternDocumentsFolder)
+	}
 	return apiError(http.StatusBadRequest, CodePolicyPatternInvalid)
+}
+
+// normalizePolicyLists normalizes a policy's required users and roles in place, or
+// returns the coded error for a role no member can have.
+func normalizePolicyLists(p *db.ApprovalPolicy) *echo.HTTPError {
+	roles, err := db.NormalizePolicyRoles(p.RequiredRoles)
+	if err != nil {
+		var unknown *db.UnknownPolicyRoleError
+		if errors.As(err, &unknown) {
+			return apiError(http.StatusBadRequest, CodePolicyRoleInvalid, Value(unknown.Role))
+		}
+		return apiError(http.StatusBadRequest, CodeInvalidRequest)
+	}
+	p.RequiredRoles = roles
+	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
+	return nil
 }
 
 func (s *Server) handleAdminCreatePolicy(c echo.Context) error {
@@ -89,16 +108,12 @@ func (s *Server) handleAdminCreatePolicy(c echo.Context) error {
 		return policyPatternError(err)
 	}
 	p.PathPattern = pattern
-	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
+	if herr := normalizePolicyLists(&p); herr != nil {
+		return herr
+	}
 	p.Active = true // new policies are always active
 	if p.MinApprovals < 1 {
 		p.MinApprovals = 1
-	}
-	if p.RequiredRoles == nil {
-		p.RequiredRoles = []string{}
-	}
-	if p.RequiredUsers == nil {
-		p.RequiredUsers = []string{}
 	}
 
 	if err := s.db.CreateApprovalPolicy(ctx, orgID, &p); err != nil {
@@ -149,15 +164,11 @@ func (s *Server) handleAdminUpdatePolicy(c echo.Context) error {
 		return policyPatternError(err)
 	}
 	p.PathPattern = pattern
-	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
+	if herr := normalizePolicyLists(&p); herr != nil {
+		return herr
+	}
 	if p.MinApprovals < 1 {
 		p.MinApprovals = 1
-	}
-	if p.RequiredRoles == nil {
-		p.RequiredRoles = []string{}
-	}
-	if p.RequiredUsers == nil {
-		p.RequiredUsers = []string{}
 	}
 
 	if err := s.db.UpdateApprovalPolicy(ctx, orgID, &p); err != nil {

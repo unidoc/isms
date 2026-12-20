@@ -125,8 +125,11 @@ func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
 
 	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**", "   ", "documents/documents", "documents/documents/x"} {
 		want := CodePolicyPatternInvalid
-		if strings.TrimSpace(strings.Trim(bad, "./")) == "" {
+		switch {
+		case strings.TrimSpace(strings.Trim(bad, "./")) == "":
 			want = CodeRequired
+		case strings.HasPrefix(bad, "documents/documents"):
+			want = CodePolicyPatternDocumentsFolder
 		}
 		if w := post(`{"name":"n","path_pattern":"` + bad + `","min_approvals":1}`); w.code != http.StatusBadRequest || !strings.Contains(w.body, `"code":"`+want+`"`) {
 			t.Errorf("create with pattern %q = %d %s, want 400 %s", bad, w.code, w.body, want)
@@ -145,9 +148,26 @@ func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
 			t.Errorf("update with pattern %q = %d %s, want 400 %s", bad, w.code, w.body, CodePolicyPatternInvalid)
 		}
 	}
+
+	// Required roles are stored trimmed, lowercase and once each; a role no member
+	// can have is refused on create and on update, naming the role.
+	roles := post(`{"name":"r","path_pattern":"policies","min_approvals":1,"required_roles":[" Manager ","manager","","ADMIN"]}`)
+	if roles.code != http.StatusCreated || !strings.Contains(roles.body, `"required_roles":["manager","admin"]`) {
+		t.Errorf("create with roles = %d %s, want stored as [manager admin]", roles.code, roles.body)
+	}
+	if w := post(`{"name":"r","path_pattern":"policies","min_approvals":1,"required_roles":["Managers"]}`); w.code != http.StatusBadRequest ||
+		!strings.Contains(w.body, `"code":"`+CodePolicyRoleInvalid+`"`) || !strings.Contains(w.body, `managers`) {
+		t.Errorf("create with role Managers = %d %s, want 400 %s naming managers", w.code, w.body, CodePolicyRoleInvalid)
+	}
+	if w := f.call(f.s.handleAdminUpdatePolicy, http.MethodPut, "/api/v1/admin/policies/"+itoa(p.ID),
+		`{"required_roles":["manager","owner"]}`, "admin", f.admin, "id", itoa(p.ID)); w.code != http.StatusBadRequest ||
+		!strings.Contains(w.body, `"code":"`+CodePolicyRoleInvalid+`"`) {
+		t.Errorf("update with role owner = %d %s, want 400 %s", w.code, w.body, CodePolicyRoleInvalid)
+	}
+
 	// The refused updates left the stored policy alone.
 	got, err := f.s.db.GetApprovalPolicy(context.Background(), f.o.id, p.ID)
-	if err != nil || got.PathPattern != "policies" {
+	if err != nil || got.PathPattern != "policies" || len(got.RequiredRoles) != 0 {
 		t.Errorf("stored policy after refused updates: %+v (%v)", got, err)
 	}
 }

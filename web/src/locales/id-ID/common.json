@@ -521,6 +521,8 @@
     "branding_svg_invalid": "file SVG tidak dapat dibaca; ekspor ulang sebagai SVG biasa (tanpa DTD) lalu unggah lagi",
     "branding_logo_format": "logo harus berupa file PNG atau SVG",
     "policy_pattern_invalid": "pola path tidak boleh berisi .. dan hanya boleh memakai * sebagai seluruh pola atau /* di akhir",
+    "policy_pattern_documents_folder": "pola path tidak dapat menyebut folder tingkat atas bernama documents (dibaca sebagai awalan documents/); ganti nama folder itu untuk memberinya kebijakan",
+    "policy_role_invalid": "{value} bukan peran: gunakan admin, manager, contributor, atau reader",
     "trust_content_exists": "trust center sudah memiliki item jenis ini — hanya ada satu FAQ dan satu daftar pembaruan",
     "trust_card_limit": "trust center sudah memiliki {count} kartu, jumlah maksimum yang diizinkan",
     "trust_document_has_other_role": "dokumen ini sudah dipublikasikan di trust center sebagai kartu, FAQ, atau pembaruan"

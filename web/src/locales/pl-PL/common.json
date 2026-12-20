@@ -521,6 +521,8 @@
     "branding_svg_invalid": "nie udało się odczytać pliku SVG; wyeksportuj go ponownie jako zwykły SVG (bez DTD) i prześlij ponownie",
     "branding_logo_format": "logo musi być plikiem PNG lub SVG",
     "policy_pattern_invalid": "wzorzec ścieżki nie może zawierać .. , a * może być tylko całym wzorcem lub końcowym /*",
+    "policy_pattern_documents_folder": "wzorzec ścieżki nie może wskazywać folderu najwyższego poziomu o nazwie documents (jest odczytywany jako przedrostek documents/); zmień nazwę tego folderu, aby nadać mu zasadę",
+    "policy_role_invalid": "{value} nie jest rolą: użyj admin, manager, contributor lub reader",
     "trust_content_exists": "centrum zaufania ma już element tego rodzaju — jest jedno FAQ i jedna lista aktualności",
     "trust_card_limit": "centrum zaufania ma już {count} kart, czyli maksimum",
     "trust_document_has_other_role": "ten dokument jest już opublikowany w centrum zaufania jako karta, FAQ lub aktualności"

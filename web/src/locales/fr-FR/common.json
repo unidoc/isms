@@ -521,6 +521,8 @@
     "branding_svg_invalid": "le fichier SVG n’a pas pu être lu ; exportez-le à nouveau en SVG simple (sans DTD) et importez-le de nouveau",
     "branding_logo_format": "le logo doit être un fichier PNG ou SVG",
     "policy_pattern_invalid": "le motif de chemin ne peut pas contenir .. et n'accepte * que comme motif entier ou en /* final",
+    "policy_pattern_documents_folder": "un motif de chemin ne peut pas désigner un dossier de premier niveau nommé documents (il est lu comme le préfixe documents/) ; renommez ce dossier pour lui attribuer une politique",
+    "policy_role_invalid": "{value} n'est pas un rôle : utilisez admin, manager, contributor ou reader",
     "trust_content_exists": "le centre de confiance contient déjà un élément de ce type — il y a une FAQ et une liste d'actualités",
     "trust_card_limit": "le centre de confiance contient déjà {count} cartes, le maximum autorisé",
     "trust_document_has_other_role": "ce document est déjà publié dans le centre de confiance comme carte, FAQ ou actualités"

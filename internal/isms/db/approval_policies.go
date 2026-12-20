@@ -173,6 +173,9 @@ func normalizePolicyPattern(pattern string) string {
 var (
 	ErrPolicyPatternEmpty   = errors.New("path_pattern is empty")
 	ErrPolicyPatternInvalid = errors.New("path_pattern must not contain a .. segment and may only use * as the whole pattern or a trailing /*")
+	// ErrPolicyPatternDocumentsFolder: the pattern names a folder called "documents"
+	// directly under documents/, which cannot be told apart from the prefix.
+	ErrPolicyPatternDocumentsFolder = errors.New("path_pattern may not name a folder called documents directly under documents/")
 )
 
 // PolicyMatchesPath reports whether a policy's path_pattern matches a document's
@@ -183,7 +186,8 @@ func PolicyMatchesPath(pattern, documentPath string) bool {
 
 // ValidatePolicyPattern returns the normalized pattern to store, or an error when it is
 // empty (ErrPolicyPatternEmpty), has a ".." segment, or has a "*" other than as the whole
-// pattern or a trailing "/*" (ErrPolicyPatternInvalid).
+// pattern or a trailing "/*" (ErrPolicyPatternInvalid), or names a folder called
+// "documents" directly under documents/ (ErrPolicyPatternDocumentsFolder).
 func ValidatePolicyPattern(pattern string) (string, error) {
 	for _, seg := range strings.Split(strings.ReplaceAll(pattern, `\`, "/"), "/") {
 		if strings.TrimSpace(seg) == ".." {
@@ -200,7 +204,7 @@ func ValidatePolicyPattern(pattern string) (string, error) {
 	// A folder named "documents" directly under documents/ cannot be told apart from
 	// the prefix once stored (normalizing again would strip it), so it is refused.
 	if norm == "documents" || strings.HasPrefix(norm, "documents/") {
-		return "", ErrPolicyPatternInvalid
+		return "", ErrPolicyPatternDocumentsFolder
 	}
 	return norm, nil
 }
@@ -214,6 +218,38 @@ func NormalizePolicyUsers(users []string) []string {
 		}
 	}
 	return out
+}
+
+// policyRoles are the organization roles a policy may require, as
+// organization_members.role stores them.
+var policyRoles = map[string]bool{"admin": true, "manager": true, "contributor": true, "reader": true}
+
+// UnknownPolicyRoleError is NormalizePolicyRoles refusing a role no member can have.
+type UnknownPolicyRoleError struct{ Role string }
+
+func (e *UnknownPolicyRoleError) Error() string {
+	return fmt.Sprintf("required role %q is not admin, manager, contributor or reader", e.Role)
+}
+
+// NormalizePolicyRoles trims and lowercases required roles, drops empty and repeated
+// entries, and refuses a role that is not an organization role
+// (*UnknownPolicyRoleError): no approver could ever satisfy it, so the policy would
+// block every publish it applies to.
+func NormalizePolicyRoles(roles []string) ([]string, error) {
+	out := make([]string, 0, len(roles))
+	seen := map[string]bool{}
+	for _, r := range roles {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if r == "" || seen[r] {
+			continue
+		}
+		if !policyRoles[r] {
+			return nil, &UnknownPolicyRoleError{Role: r}
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 // policySpecificity is the number of path segments in the normalized pattern; "*" is 0.
@@ -338,6 +374,8 @@ func evaluatePolicy(in policyInput) *PolicyStatus {
 	}
 	var missingRoles, missingUsers []string
 	for _, role := range policy.RequiredRoles {
+		// A policy saved before roles were normalized may hold "Manager".
+		role = strings.ToLower(strings.TrimSpace(role))
 		if !rolesSatisfied[role] {
 			met = false
 			missingRoles = append(missingRoles, role)

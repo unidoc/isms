@@ -521,6 +521,8 @@
     "branding_svg_invalid": "no se pudo leer el archivo SVG; expórtelo de nuevo como SVG simple (sin DTD) y vuelva a subirlo",
     "branding_logo_format": "el logotipo debe ser un archivo PNG o SVG",
     "policy_pattern_invalid": "el patrón de ruta no puede contener .. y solo puede usar * como patrón completo o como /* final",
+    "policy_pattern_documents_folder": "un patrón de ruta no puede nombrar una carpeta de primer nivel llamada documents (se lee como el prefijo documents/); cambie el nombre de esa carpeta para darle una política",
+    "policy_role_invalid": "{value} no es un rol: use admin, manager, contributor o reader",
     "trust_content_exists": "el centro de confianza ya tiene un elemento de este tipo: hay unas preguntas frecuentes y una lista de novedades",
     "trust_card_limit": "el centro de confianza ya tiene {count} tarjetas, el máximo permitido",
     "trust_document_has_other_role": "este documento ya está publicado en el centro de confianza como tarjeta, preguntas frecuentes o novedades"

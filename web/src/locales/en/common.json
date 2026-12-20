@@ -531,7 +531,9 @@
     "export_diagram_invalid": "diagram pictures must be PNG files: at most 50, each at most 4000 x 4000 pixels and 2 MiB, 8 MiB in all",
     "branding_svg_invalid": "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
     "branding_logo_format": "the logo must be a PNG or SVG file",
-    "policy_pattern_invalid": "the path pattern may not contain .. and may only use * as the whole pattern or as a trailing /*"
+    "policy_pattern_invalid": "the path pattern may not contain .. and may only use * as the whole pattern or as a trailing /*",
+    "policy_pattern_documents_folder": "a path pattern cannot name a top-level folder called documents (it reads as the documents/ prefix); rename that folder to give it a policy",
+    "policy_role_invalid": "{value} is not a role: use admin, manager, contributor or reader"
   },
   "region": {
     "global": "Global",

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -695,10 +696,46 @@ func TestValidatePolicyPattern(t *testing.T) {
 			t.Errorf("ValidatePolicyPattern(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "  ", "/", "./", "..", "a/../b", "documents/../x", "iso*", "a/*/b", "*/x", "**", "a/**", "documents/documents", "Documents/DOCUMENTS/x", "/documents/documents/"} {
+	for _, in := range []string{"", "  ", "/", "./", "..", "a/../b", "documents/../x", "iso*", "a/*/b", "*/x", "**", "a/**"} {
 		if got, err := ValidatePolicyPattern(in); err == nil {
 			t.Errorf("ValidatePolicyPattern(%q) = %q, want an error", in, got)
 		}
+	}
+	// A folder called documents directly under documents/ has its own error, so the
+	// admin is told why.
+	for _, in := range []string{"documents/documents", "Documents/DOCUMENTS/x", "/documents/documents/"} {
+		if got, err := ValidatePolicyPattern(in); !errors.Is(err, ErrPolicyPatternDocumentsFolder) {
+			t.Errorf("ValidatePolicyPattern(%q) = %q, %v; want ErrPolicyPatternDocumentsFolder", in, got, err)
+		}
+	}
+}
+
+func TestNormalizePolicyRoles(t *testing.T) {
+	got, err := NormalizePolicyRoles([]string{" Manager ", "manager", "", "ADMIN", "reader", "contributor"})
+	if err != nil || strings.Join(got, ",") != "manager,admin,reader,contributor" {
+		t.Errorf("NormalizePolicyRoles = %v, %v; want manager,admin,reader,contributor", got, err)
+	}
+	if got, err := NormalizePolicyRoles(nil); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("NormalizePolicyRoles(nil) = %#v, %v; want an empty, non-nil list", got, err)
+	}
+	for _, bad := range []string{"managers", "Owner", "auditor"} {
+		var unknown *UnknownPolicyRoleError
+		if _, err := NormalizePolicyRoles([]string{"manager", bad}); !errors.As(err, &unknown) || unknown.Role != strings.ToLower(bad) {
+			t.Errorf("NormalizePolicyRoles(%q) error = %v, want UnknownPolicyRoleError for %q", bad, err, strings.ToLower(bad))
+		}
+	}
+}
+
+func TestEvaluatePolicy_MixedCaseRequiredRole(t *testing.T) {
+	// A row saved before roles were normalized.
+	result := evaluatePolicy(policyInput{
+		policy:     ApprovalPolicy{ID: 1, MinApprovals: 1, RequiredRoles: []string{" Manager "}},
+		approvedBy: map[string]bool{"mgr@example.com": true},
+		humanFlags: map[string]bool{"mgr@example.com": true},
+		userRoles:  map[string]string{"mgr@example.com": "manager"},
+	})
+	if !result.Met || len(result.MissingRoles) != 0 {
+		t.Errorf("Met = %v, MissingRoles = %v; a role stored as Manager must be satisfied by a manager", result.Met, result.MissingRoles)
 	}
 }
 

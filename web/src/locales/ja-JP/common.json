@@ -508,6 +508,8 @@
     "branding_svg_invalid": "SVG ファイルを読み取れませんでした。DTD なしの通常の SVG として書き出し直して、もう一度アップロードしてください",
     "branding_logo_format": "ロゴは PNG または SVG ファイルにしてください",
     "policy_pattern_invalid": "パスパターンに .. は使えません。* はパターン全体か末尾の /* としてのみ使えます",
+    "policy_pattern_documents_folder": "パスパターンには最上位の documents という名前のフォルダーを指定できません（documents/ 接頭辞として扱われます）。ポリシーを設定するにはフォルダー名を変更してください",
+    "policy_role_invalid": "{value} は役割ではありません。admin、manager、contributor、reader のいずれかを使用してください",
     "trust_content_exists": "トラストセンターにはすでにこの種類の項目があります（FAQと更新情報は各1つまで）",
     "trust_card_limit": "トラストセンターにはすでに {count} 枚のカードがあり、これ以上は追加できません",
     "trust_document_has_other_role": "この文書はすでにトラストセンターにカード、FAQ、更新情報として公開されています"

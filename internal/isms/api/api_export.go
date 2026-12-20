@@ -129,6 +129,34 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 		d.Org.BrandColor = color
 	}
 
+	// A render that draws diagram pictures costs seconds of CPU, so only a
+	// bounded number run at once on the server. Only a POST with a picture for
+	// a diagram this version holds draws any; a GET, or a POST whose parts match
+	// no diagram, prints placeholders and is never limited. The slot is taken
+	// without waiting, before the credit, so a busy server refuses without
+	// spending one, and it is held until the handler returns, whichever way.
+	refs := export.Diagrams(d.Blocks)
+	wanted := map[string]bool{}
+	for _, r := range refs {
+		wanted[r.Hash] = true
+	}
+	drawsPictures := false
+	for _, p := range parts {
+		if wanted[p.hash] {
+			drawsPictures = true
+		}
+	}
+	if drawsPictures {
+		releaseSlot, got := s.tryTakeDiagramRender()
+		if !got {
+			h := c.Response().Header()
+			h.Set("Retry-After", "10")
+			h.Set("Cache-Control", "no-store")
+			return apiError(http.StatusServiceUnavailable, CodeExportBusy)
+		}
+		defer releaseSlot()
+	}
+
 	// A metered render spends a credit: take one from the caller's and the
 	// organization's allowance only now, after every check that can refuse. An
 	// offline licence is not credit-based, so its formats have no limit.
@@ -153,13 +181,8 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	// only at its end, or a client that leaves half-way, must not make the
 	// decoding free. A client that leaves before any decoding (say, while waiting
 	// for a slot) gets it back.
-	refs := export.Diagrams(d.Blocks)
 	var pngs map[string][]byte
 	if parts != nil {
-		wanted := map[string]bool{}
-		for _, r := range refs {
-			wanted[r.Hash] = true
-		}
 		if pngs, err = decodeDiagramPictures(ctx, parts, wanted); err != nil {
 			// Only the context's own error says no decoding started: a picture
 			// that fails to decode while the client leaves keeps the credit.

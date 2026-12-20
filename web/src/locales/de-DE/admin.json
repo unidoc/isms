@@ -168,7 +168,7 @@
     "name": "Richtlinienname",
     "name_placeholder": "z. B. Rechtliche Dokumente",
     "path_pattern": "Pfadmuster",
-    "path_pattern_placeholder": "z. B. iso27001/richtlinien oder *",
+    "path_pattern_placeholder": "z. B. iso27001/clauses oder *",
     "matches_documents": "Trifft auf {count} Dokument zu | Trifft auf {count} Dokumente zu",
     "matches_none": "Trifft auf keine Dokumente zu: Diese Richtlinie wird nie angewendet.",
     "min_approvals": "Mindestanzahl Genehmigungen",

@@ -291,12 +291,20 @@ The `approval_policies` table defines rules per document path pattern:
 
 | Field | Description |
 |-------|-------------|
-| `path_pattern` | Folder/path prefix to match (e.g. `iso27001/policies`, `*` for all) |
+| `path_pattern` | Folder under `documents/` to match (e.g. `iso27001/clauses`, `*` for all) |
 | `min_approvals` | Minimum number of approvals required |
 | `required_roles` | Roles that must approve (e.g. manager, admin) |
 | `required_users` | Specific users who must approve |
 | `require_human` | At least one human must approve (true by default) |
 | `auto_merge` | Automatically merge when all required approvals are met |
+
+A pattern is a folder path under `documents/`, written with or without the `documents/` prefix (`iso27001/clauses` or `documents/iso27001/clauses`). It matches that folder and everything below it, by whole folder names: `iso27001/clauses` does not match `iso27001/clauses-old`. A trailing `/*` means the same, and `*` matches every document. Matching ignores upper and lower case, and patterns are saved in normalized form (lowercase, without the `documents/` prefix). A pattern may not contain `..`, and may use `*` only as the whole pattern or as a trailing `/*`.
+
+When several policies match a document, the one with the most specific pattern (the most folder levels) applies, `*` last; on a tie the oldest policy applies.
+
+The policy is checked when a review is published: on merge, on accept-and-merge (the accepted proposal counts as that reviewer's approval) and on auto-merge. If the check cannot run, publishing is refused and auto-merge is skipped. Required users are compared without regard to case. A review author cannot approve their own review, so listing the usual author of a document as a required user blocks publishing of their documents.
+
+Admin > Approval Policies shows how many documents each pattern matches and warns when a pattern matches none.
 
 The `require_human` flag ensures that even when agents participate in review, a human decision-maker is always in the loop for governance-critical documents.
 

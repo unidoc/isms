@@ -94,8 +94,12 @@ func TestApprovalPolicyEnforceDetailsAndPattern(t *testing.T) {
 	var out struct {
 		DocumentPath string `json:"document_path"`
 		Policies     []struct {
-			PathPattern string   `json:"path_pattern"`
-			Details     []string `json:"details"`
+			PathPattern      string   `json:"path_pattern"`
+			Details          []string `json:"details"`
+			MinApprovals     int      `json:"min_approvals"`
+			CurrentApprovals int      `json:"current_approvals"`
+			MissingUsers     []string `json:"missing_users"`
+			MissingRoles     []string `json:"missing_roles"`
 		} `json:"policies"`
 	}
 	if err := json.Unmarshal([]byte(r.body), &out); err != nil || len(out.Policies) != 1 {
@@ -103,6 +107,11 @@ func TestApprovalPolicyEnforceDetailsAndPattern(t *testing.T) {
 	}
 	if out.Policies[0].PathPattern != "*" {
 		t.Errorf("path_pattern = %q, want the policy's pattern *", out.Policies[0].PathPattern)
+	}
+	// The review page renders these fields.
+	if p := out.Policies[0]; p.MinApprovals != 1 || p.CurrentApprovals != 1 ||
+		strings.Join(p.MissingUsers, ",") != "nobody@pol591d.test" || strings.Join(p.MissingRoles, ",") != "admin" {
+		t.Errorf("policy-status counts = min %d, current %d, missing users %v, roles %v", p.MinApprovals, p.CurrentApprovals, p.MissingUsers, p.MissingRoles)
 	}
 	if !strings.HasPrefix(out.DocumentPath, "documents/") {
 		t.Errorf("document_path = %q, want the document path", out.DocumentPath)

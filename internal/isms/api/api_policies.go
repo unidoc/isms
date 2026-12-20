@@ -213,6 +213,11 @@ type PolicyViolation struct {
 	RequireHuman bool     `json:"require_human"`
 	AutoMerge    bool     `json:"auto_merge"`
 	Details      []string `json:"details,omitempty"`
+	// What the review page shows for each policy.
+	MinApprovals     int      `json:"min_approvals"`
+	CurrentApprovals int      `json:"current_approvals"`
+	MissingUsers     []string `json:"missing_users,omitempty"`
+	MissingRoles     []string `json:"missing_roles,omitempty"`
 }
 
 // reviewPolicy runs the approval policy check for a review: it opens the
@@ -322,6 +327,11 @@ func (s *Server) handleReviewPolicyStatus(c echo.Context) error {
 			Satisfied:    policyResult.Met,
 			RequireHuman: policyResult.RequireHuman,
 			AutoMerge:    policyResult.AutoMerge,
+
+			MinApprovals:     policyResult.MinApprovals,
+			CurrentApprovals: policyResult.Approvals,
+			MissingUsers:     policyResult.MissingUsers,
+			MissingRoles:     policyResult.MissingRoles,
 		}
 		v.Details = policyDetails(policyResult)
 		results = append(results, v)

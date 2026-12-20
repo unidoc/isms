@@ -482,7 +482,7 @@
                 <div v-for="p in policyStatus.policies" :key="p.policy_id" class="text-xs">
                   <div class="flex items-center gap-1.5 mb-1">
                     <span class="w-2 h-2 rounded-full flex-shrink-0" :class="p.satisfied ? 'bg-emerald-400' : 'bg-amber-400'" />
-                    <span class="text-slate-300 font-medium">{{ p.name }}</span>
+                    <span class="text-slate-300 font-medium">{{ p.policy_name }}</span>
                   </div>
                   <div class="pl-3.5 space-y-0.5 text-slate-500">
                     <div>{{ t('reviews.policy.approvals', { current: p.current_approvals, min: p.min_approvals }) }}</div>

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"isms.sh/internal/isms/db"
@@ -227,6 +228,7 @@ func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review,
 	if docPath == "" {
 		docPath = review.DocumentID // fallback to document_id itself
 	}
+	assignments, approvals = currentRoundEvidence(review, assignments, approvals)
 	check := s.db.CheckReviewPolicy
 	if s.checkPolicy != nil {
 		check = s.checkPolicy
@@ -236,6 +238,25 @@ func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review,
 		return nil, docPath, fmt.Errorf("checking approval policy: %w", err)
 	}
 	return status, docPath, nil
+}
+
+// currentRoundEvidence keeps what may count toward a policy: approval records of the
+// review's current round only (a resubmitted review needs fresh approvals), and never
+// anything from the review's author, who cannot approve their own review.
+func currentRoundEvidence(review *db.Review, assignments []db.ReviewAssignment, approvals []db.Approval) ([]db.ReviewAssignment, []db.Approval) {
+	var as []db.ReviewAssignment
+	for _, a := range assignments {
+		if !strings.EqualFold(a.Reviewer, review.RequestedBy) {
+			as = append(as, a)
+		}
+	}
+	var ap []db.Approval
+	for _, a := range approvals {
+		if a.Round == review.Round && !strings.EqualFold(a.ApprovedBy, review.RequestedBy) {
+			ap = append(ap, a)
+		}
+	}
+	return as, ap
 }
 
 // policyDetails says what an unmet policy still needs.

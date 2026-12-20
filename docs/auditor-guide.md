@@ -302,7 +302,7 @@ A pattern is a folder path under `documents/`, written with or without the `docu
 
 When several policies match a document, the one with the most specific pattern (the most folder levels) applies, `*` last; on a tie the oldest policy applies.
 
-The policy is checked when a review is published: on merge, on accept-and-merge (the accepted proposal counts as that reviewer's approval) and on auto-merge. If the check cannot run, publishing is refused and auto-merge is skipped. Required users are compared without regard to case. A review author cannot approve their own review, so listing the usual author of a document as a required user blocks publishing of their documents.
+The policy is checked when a review is published: on merge, on accept-and-merge (the accepted proposal counts as that reviewer's approval) and on auto-merge. If the check cannot run, publishing is refused and auto-merge is skipped. Only approvals given in the review's current round count, so a resubmitted review needs fresh approvals, and the review's author never counts as an approver. Required users are compared without regard to case. A review author cannot approve their own review, so listing the usual author of a document as a required user blocks publishing of their documents.
 
 Admin > Approval Policies shows how many documents each pattern matches and warns when a pattern matches none.
 

@@ -268,3 +268,55 @@ func atoiT(t *testing.T, s string) int {
 	}
 	return n
 }
+
+// Approvals of an earlier round do not count for the rewritten content: the
+// required user has to approve again after a resubmit.
+func TestApprovalPolicyOnlyCurrentRoundApprovalsCount(t *testing.T) {
+	f := newTDFx(t, "pol591r", "rnd-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 1, RequiredUsers: []string{f.mgr}})
+	f.save("v1\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+	f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+		`{"decision":"approved","comment":"round 1"}`, "manager", f.mgr, "id", rid), "manager approves round 1")
+	f.mustOK(f.decide(rid, f.rev, "changes_requested"), "reviewer requests changes")
+	f.save("v2\n")
+	f.mustOK(f.sendReviewers(f.rev), "author resubmits")
+	if r, err := f.s.db.GetReview(context.Background(), f.o.id, atoiT(t, rid)); err != nil || r.Round != 2 {
+		t.Fatalf("precondition: review %+v (%v), want round 2", r, err)
+	}
+	f.mustOK(f.decide(rid, f.rev, "approved"), "reviewer approves round 2")
+
+	_, st := f.policyStatus(rid)
+	if len(st.Policies) != 1 || st.AllSatisfied {
+		t.Fatalf("policy-status = %+v, want the required manager unmet in round 2", st)
+	}
+	if m := f.mergeReviewID(rid); m.code != http.StatusForbidden || !strings.Contains(m.body, "approval required from "+f.mgr) {
+		t.Errorf("merge = %d %s, want 403 naming %s", m.code, m.body, f.mgr)
+	}
+	f.mustOK(f.call(f.s.handleReviewApprove, http.MethodPost, "/api/v1/reviews/"+rid+"/approve",
+		`{"decision":"approved","comment":"round 2"}`, "manager", f.mgr, "id", rid), "manager approves round 2")
+	f.mustOK(f.mergeReviewID(rid), "merge after the fresh approval")
+}
+
+// An approval record in the author's name never counts, whatever its round.
+func TestApprovalPolicyAuthorRecordDoesNotCount(t *testing.T) {
+	f := newTDFx(t, "pol591t", "auth-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "*", MinApprovals: 2})
+	f.save("v1\n")
+	rid := mustReviewID(t, f.sendReviewers(f.rev))
+	f.mustOK(f.decide(rid, f.rev, "approved"), "reviewer approves")
+	rv, err := f.s.db.GetReview(context.Background(), f.o.id, atoiT(t, rid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What a failed accept-and-merge leaves behind: an approved record by the author.
+	if err := f.s.db.AddApproval(context.Background(), f.o.id, &db.Approval{ReviewID: &rv.ID, DocumentID: rv.DocumentID, Version: rv.Version, Round: rv.Round, Decision: "approved", ApprovedBy: strings.ToUpper(f.admin)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, st := f.policyStatus(rid); len(st.Policies) != 1 || st.AllSatisfied {
+		t.Errorf("policy-status = %+v, want unmet: the author does not count", st)
+	}
+	if m := f.mergeReviewID(rid); m.code != http.StatusForbidden {
+		t.Errorf("merge = %d %s, want 403", m.code, m.body)
+	}
+}

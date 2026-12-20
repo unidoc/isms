@@ -125,7 +125,7 @@
                     <div class="text-emerald-400/80">{{ comment.suggestion_body }}</div>
                   </div>
                   <div v-if="comment.suggestion_status === 'pending' && props.canAcceptSuggestions" class="flex gap-2">
-                    <button @click="acceptSuggestion(comment.id)" class="text-[10px] px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-medium transition-colors">{{ $t('components.viewer.accept') }}</button>
+                    <button v-if="props.canApplySuggestions" @click="acceptSuggestion(comment.id)" class="text-[10px] px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-medium transition-colors">{{ $t('components.viewer.accept') }}</button>
                     <button @click="rejectSuggestion(comment.id)" class="text-[10px] px-2.5 py-1 rounded bg-slate-700 hover:bg-red-800 text-slate-300 hover:text-red-200 font-medium transition-colors">{{ $t('components.viewer.reject') }}</button>
                   </div>
                   <div v-else-if="comment.suggestion_status === 'pending'" class="text-[10px] text-amber-400/70">{{ $t('components.viewer.awaiting_author') }}</div>
@@ -271,6 +271,9 @@ const props = defineProps({
   showComments: { type: Boolean, default: true },
   showReviewProgress: { type: Boolean, default: false },
   canAcceptSuggestions: { type: Boolean, default: false },
+  // False while the review is approved: its text is what gets published and can
+  // no longer change, so a suggestion can be rejected but not applied.
+  canApplySuggestions: { type: Boolean, default: true },
   // Whether the viewer may write comments here, and whether they may resolve
   // other people's. Both default to true because without a review in play these
   // are plain document comments, which readers are entitled to (the deliberate

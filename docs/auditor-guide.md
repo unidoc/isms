@@ -125,7 +125,7 @@ Each decision record contains:
 
 Decision records are append-only. They cannot be updated or deleted. The `content_hash` field is computed from the raw file bytes using SHA-256, providing a tamper-evident seal: if the document content were modified after the fact, the hash would no longer match.
 
-The hash of an approval (or a proposed revision) is the hash of the text the reviewer approved. A review is published only when every approval that counts carries the hash of the text being published. If the review text changed after an approval (for example, an edit after one reviewer approved, or an author's change to a proposed revision), publishing is refused and the document must go through a new review round. The text of an approved review cannot be edited. (The `merged` record's own hash is taken after publishing sets the document's status, so it differs from the approvals' hash by that change.)
+The hash of an approval (or a proposed revision) is the hash of the review text at the moment the decision was recorded. A review is published only when every approval that counts carries the hash of the text being published. If the review text changed after an approval (for example, an edit after one reviewer approved, or an author's change to a proposed revision), publishing is refused and the document must go through a new review round. The text of an approved review cannot be edited. (The `merged` record's own hash is taken after publishing sets the document's status, so it differs from the approvals' hash by that change.)
 
 ## Version history
 

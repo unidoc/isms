@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
+
+	"isms.sh/internal/isms/db"
 )
 
 // Postgres-gated tests: a review publishes only the text its approvals were
@@ -154,4 +157,88 @@ func TestApprovedTextAcceptProposal(t *testing.T) {
 		f.mustOK(f.decideAs(rid, f.rev, "contributor", "proposed_revision"), "propose")
 		wantCode(t, "accept", f.acceptAndMerge(rid), http.StatusConflict, CodeReviewChangedSinceApproval)
 	})
+}
+
+func (f *tdFx) suggest(rid, who, text string) string {
+	f.t.Helper()
+	b, _ := jsonMarshal(map[string]any{"body": "suggestion", "quote": "body", "paragraph_index": 0, "suggestion_body": text})
+	r := f.mustOK(f.call(f.s.handleAddReviewComment, http.MethodPost, "/api/v1/reviews/"+rid+"/comment", string(b), "contributor", who, "id", rid), "suggest")
+	var c struct {
+		ID int `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(r.body), &c); err != nil || c.ID == 0 {
+		f.t.Fatalf("comment response %s: %v", r.body, err)
+	}
+	return itoa(c.ID)
+}
+
+func (f *tdFx) acceptSuggestion(cid string) tdResp {
+	return f.call(f.s.handleAcceptSuggestion, http.MethodPost, "/api/v1/comments/"+cid+"/accept", `{}`, "admin", f.admin, "id", cid)
+}
+
+// Accepting a comment suggestion writes the review branch: refused on an
+// approved review, and an accept after a partial approval is not published
+// with that approval.
+func TestApprovedTextSuggestionAccept(t *testing.T) {
+	t.Run("on an approved review", func(t *testing.T) {
+		f := approvedTextFx(t, "atx7")
+		rid := f.sendTo(f.rev)
+		cid := f.suggest(rid, f.rev, "Suggested body")
+		f.mustOK(f.decideAs(rid, f.rev, "contributor", "approved"), "approve")
+		wantCode(t, "accept suggestion", f.acceptSuggestion(cid), http.StatusConflict, CodeReviewApprovedNoEdits)
+		f.mustOK(f.mergeReviewID(rid), "merge")
+		if strings.Contains(f.docText(), "Suggested body") {
+			t.Errorf("published text holds the refused suggestion:\n%s", f.docText())
+		}
+	})
+	t.Run("after a partial approval", func(t *testing.T) {
+		f := approvedTextFx(t, "atx8")
+		rid := f.sendTo(f.rev, f.contr)
+		cid := f.suggest(rid, f.contr, "Suggested body")
+		f.mustOK(f.decideAs(rid, f.rev, "contributor", "approved"), "first approval")
+		f.mustOK(f.acceptSuggestion(cid), "accept suggestion while open")
+		f.mustOK(f.decideAs(rid, f.contr, "contributor", "approved"), "second approval")
+		wantCode(t, "merge", f.mergeReviewID(rid), http.StatusConflict, CodeReviewChangedSinceApproval)
+	})
+}
+
+// Auto-merge does not publish a review whose approvals are stale; the review
+// stays approved and the failure is recorded.
+func TestApprovedTextAutoMergeRefusesStale(t *testing.T) {
+	f := approvedTextFx(t, "atx9")
+	pol := &db.ApprovalPolicy{Name: "auto", PathPattern: "*", MinApprovals: 1, RequiredRoles: []string{}, RequiredUsers: []string{}, AutoMerge: true, Active: true}
+	if err := f.s.db.CreateApprovalPolicy(context.Background(), f.o.id, pol); err != nil {
+		t.Fatal(err)
+	}
+	rid := f.sendTo(f.rev, f.contr)
+	f.mustOK(f.decideAs(rid, f.rev, "contributor", "approved"), "first approval")
+	f.mustOK(f.editReview(rid, f.admin, "admin", "Edited after the first approval\n"), "author edit while open")
+	before := f.docText()
+	f.mustOK(f.decideAs(rid, f.contr, "contributor", "approved"), "last approval")
+	if st := f.reviewStatus(rid); st != "approved" {
+		t.Fatalf("status = %s, want approved (not auto-merged)", st)
+	}
+	if f.docText() != before {
+		t.Errorf("auto-merge published stale text:\n%s", f.docText())
+	}
+	var n int
+	rawQuery(t, `SELECT count(*) FROM activity WHERE review_id = $1::int AND action = 'auto_merge_failed'`, []any{rid}, &n)
+	if n != 1 {
+		t.Errorf("auto_merge_failed rows = %d, want 1", n)
+	}
+
+	// Control: approvals on the text auto-merge.
+	g := approvedTextFx(t, "atx10")
+	if err := g.s.db.CreateApprovalPolicy(context.Background(), g.o.id, &db.ApprovalPolicy{Name: "auto", PathPattern: "*", MinApprovals: 1, RequiredRoles: []string{}, RequiredUsers: []string{}, AutoMerge: true, Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	rid2 := g.sendTo(g.rev)
+	g.mustOK(g.editReview(rid2, g.rev, "contributor", "Edited before approval\n"), "edit before approval")
+	g.mustOK(g.decideAs(rid2, g.rev, "contributor", "approved"), "approve")
+	if st := g.reviewStatus(rid2); st != "merged" {
+		t.Errorf("status = %s, want merged by auto-merge", st)
+	}
+	if !strings.Contains(g.docText(), "Edited before approval") {
+		t.Errorf("auto-merged text lacks the approved edit:\n%s", g.docText())
+	}
 }

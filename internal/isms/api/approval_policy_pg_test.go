@@ -122,9 +122,13 @@ func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
 		t.Errorf("documents/* = %d %s, want stored as *", w.code, w.body)
 	}
 
-	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**"} {
-		if w := post(`{"name":"n","path_pattern":"` + bad + `","min_approvals":1}`); w.code != http.StatusBadRequest {
-			t.Errorf("create with pattern %q = %d %s, want 400", bad, w.code, w.body)
+	for _, bad := range []string{"/", "./", "documents/../x", "a/../b", "iso*", "iso27001/*/x", "*/x", "**", "a/**", "   "} {
+		want := CodePolicyPatternInvalid
+		if strings.TrimSpace(strings.Trim(bad, "./")) == "" {
+			want = CodeRequired
+		}
+		if w := post(`{"name":"n","path_pattern":"` + bad + `","min_approvals":1}`); w.code != http.StatusBadRequest || !strings.Contains(w.body, `"code":"`+want+`"`) {
+			t.Errorf("create with pattern %q = %d %s, want 400 %s", bad, w.code, w.body, want)
 		}
 	}
 
@@ -136,13 +140,65 @@ func TestApprovalPolicyHandlersNormalizeAndValidate(t *testing.T) {
 		t.Errorf("update = %d %s, want the normalized pattern and user", w.code, w.body)
 	}
 	for _, bad := range []string{"..", "a/*/b", "x*"} {
-		if w := put(bad); w.code != http.StatusBadRequest {
-			t.Errorf("update with pattern %q = %d %s, want 400", bad, w.code, w.body)
+		if w := put(bad); w.code != http.StatusBadRequest || !strings.Contains(w.body, `"code":"`+CodePolicyPatternInvalid+`"`) {
+			t.Errorf("update with pattern %q = %d %s, want 400 %s", bad, w.code, w.body, CodePolicyPatternInvalid)
 		}
 	}
 	// The refused updates left the stored policy alone.
 	got, err := f.s.db.GetApprovalPolicy(context.Background(), f.o.id, p.ID)
 	if err != nil || got.PathPattern != "policies" {
 		t.Errorf("stored policy after refused updates: %+v (%v)", got, err)
+	}
+}
+
+// matched_documents counts the org's documents each pattern matches, whatever
+// the form of the pattern, for active and inactive policies alike.
+func TestApprovalPolicyListCountsMatchedDocuments(t *testing.T) {
+	f := newTDFx(t, "pol591c", "seed-c") // one document under documents/test/
+	for _, d := range []struct{ folder, id string }{
+		{"iso27001/clauses", "c-4-1"}, {"iso27001/clauses", "c-4-2"}, {"iso27001/clauses/sub", "c-4-3"},
+		{"iso27001/policies", "c-pol"}, {"elsewhere", "c-else"},
+	} {
+		body := `{"folder":"` + d.folder + `","filename":"` + d.id + `.md","document_id":"` + d.id + `","title":"T"}`
+		f.mustOK(f.call(f.s.handleCreateDocument, http.MethodPost, "/api/v1/documents", body, "manager", f.mgr, "", ""), "create "+d.id)
+	}
+	for _, pattern := range []string{"iso27001/clauses", "documents/iso27001/clauses", "*", "nonexistent/folder", "ISO27001/"} {
+		f.addPolicyRow(db.ApprovalPolicy{PathPattern: pattern, MinApprovals: 1})
+	}
+	inactive := &db.ApprovalPolicy{Name: "off", PathPattern: "iso27001/policies", MinApprovals: 1, RequiredRoles: []string{}, RequiredUsers: []string{}, Active: true}
+	if err := f.s.db.CreateApprovalPolicy(context.Background(), f.o.id, inactive); err != nil {
+		t.Fatal(err)
+	}
+	inactive.Active = false
+	if err := f.s.db.UpdateApprovalPolicy(context.Background(), f.o.id, inactive); err != nil {
+		t.Fatal(err)
+	}
+
+	r := f.mustOK(f.call(f.s.handleAdminListPolicies, http.MethodGet, "/api/v1/admin/policies", "", "admin", f.admin, "", ""), "list")
+	var out struct {
+		Data []struct {
+			PathPattern      string `json:"path_pattern"`
+			Active           bool   `json:"active"`
+			MatchedDocuments *int   `json:"matched_documents"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(r.body), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int{"iso27001/clauses": 3, "documents/iso27001/clauses": 3, "*": 6, "nonexistent/folder": 0, "ISO27001/": 4}
+	if len(out.Data) != 6 {
+		t.Fatalf("listed %d policies, want 6: %s", len(out.Data), r.body)
+	}
+	for _, p := range out.Data {
+		w, ok := want[p.PathPattern]
+		if !p.Active {
+			w, ok = 1, true
+		}
+		if !ok {
+			continue
+		}
+		if p.MatchedDocuments == nil || *p.MatchedDocuments != w {
+			t.Errorf("policy %q (active %v): matched_documents = %v, want %d", p.PathPattern, p.Active, p.MatchedDocuments, w)
+		}
 	}
 }

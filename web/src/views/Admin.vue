@@ -473,6 +473,8 @@
                 <div>
                   <div class="text-sm font-medium text-slate-200">{{ p.name }}</div>
                   <div class="text-xs text-slate-500 font-mono mt-0.5">{{ p.path_pattern }}</div>
+                  <div v-if="p.matched_documents === 0" class="text-xs text-amber-400 mt-0.5">{{ t('admin.policies.matches_none') }}</div>
+                  <div v-else-if="p.matched_documents != null" class="text-xs text-slate-500 mt-0.5">{{ t('admin.policies.matches_documents', p.matched_documents) }}</div>
                   <div class="flex items-center gap-3 mt-2 text-xs text-slate-400">
                     <span>{{ t('admin.policies.approvals_required', p.min_approvals) }}</span>
                     <span v-if="p.required_roles?.length">{{ t('admin.policies.roles', { roles: policyRoles(p) }) }}</span>

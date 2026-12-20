@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/labstack/echo/v4"
@@ -20,10 +22,48 @@ func (s *Server) handleAdminListPolicies(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	if policies == nil {
-		policies = []db.ApprovalPolicy{}
+
+	// One walk of the org's documents serves every policy. When the repository
+	// cannot be read the list still answers, without the counts.
+	var docPaths []string
+	if st, stErr := s.storeForOrg(ctx, orgID); stErr == nil {
+		docPaths = make([]string, 0)
+		for _, abs := range st.DocumentPaths() {
+			if rel, relErr := filepath.Rel(st.Root(), abs); relErr == nil {
+				docPaths = append(docPaths, rel)
+			}
+		}
 	}
-	return c.JSON(http.StatusOK, map[string]interface{}{"data": policies})
+
+	// matched_documents counts the documents the pattern matches, not the ones the
+	// policy applies to: a more specific policy may win for some of them.
+	type policyRow struct {
+		db.ApprovalPolicy
+		MatchedDocuments *int `json:"matched_documents,omitempty"`
+	}
+	rows := make([]policyRow, 0, len(policies))
+	for _, p := range policies {
+		row := policyRow{ApprovalPolicy: p}
+		if docPaths != nil {
+			n := 0
+			for _, path := range docPaths {
+				if db.PolicyMatchesPath(p.PathPattern, path) {
+					n++
+				}
+			}
+			row.MatchedDocuments = &n
+		}
+		rows = append(rows, row)
+	}
+	return c.JSON(http.StatusOK, map[string]interface{}{"data": rows})
+}
+
+// policyPatternError maps a ValidatePolicyPattern failure to the coded error.
+func policyPatternError(err error) *echo.HTTPError {
+	if errors.Is(err, db.ErrPolicyPatternEmpty) {
+		return errRequired("path_pattern")
+	}
+	return apiError(http.StatusBadRequest, CodePolicyPatternInvalid)
 }
 
 func (s *Server) handleAdminCreatePolicy(c echo.Context) error {
@@ -45,7 +85,7 @@ func (s *Server) handleAdminCreatePolicy(c echo.Context) error {
 	}
 	pattern, err := db.ValidatePolicyPattern(p.PathPattern)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return policyPatternError(err)
 	}
 	p.PathPattern = pattern
 	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)
@@ -105,7 +145,7 @@ func (s *Server) handleAdminUpdatePolicy(c echo.Context) error {
 	}
 	pattern, err := db.ValidatePolicyPattern(p.PathPattern)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return policyPatternError(err)
 	}
 	p.PathPattern = pattern
 	p.RequiredUsers = db.NormalizePolicyUsers(p.RequiredUsers)

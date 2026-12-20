@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -163,20 +164,33 @@ func normalizePolicyPattern(pattern string) string {
 	return strings.Join(segs, "/")
 }
 
+// Why ValidatePolicyPattern refused a pattern.
+var (
+	ErrPolicyPatternEmpty   = errors.New("path_pattern is empty")
+	ErrPolicyPatternInvalid = errors.New("path_pattern must not contain a .. segment and may only use * as the whole pattern or a trailing /*")
+)
+
+// PolicyMatchesPath reports whether a policy's path_pattern matches a document's
+// repo-relative path, as GetPoliciesForDocument decides it.
+func PolicyMatchesPath(pattern, documentPath string) bool {
+	return policyMatches(pattern, documentPath)
+}
+
 // ValidatePolicyPattern returns the normalized pattern to store, or an error when it is
-// empty, has a ".." segment, or has a "*" other than as the whole pattern or a trailing "/*".
+// empty (ErrPolicyPatternEmpty), has a ".." segment, or has a "*" other than as the whole
+// pattern or a trailing "/*" (ErrPolicyPatternInvalid).
 func ValidatePolicyPattern(pattern string) (string, error) {
 	for _, seg := range strings.Split(strings.ReplaceAll(pattern, `\`, "/"), "/") {
 		if strings.TrimSpace(seg) == ".." {
-			return "", fmt.Errorf("path_pattern must not contain a .. segment")
+			return "", ErrPolicyPatternInvalid
 		}
 	}
 	norm := normalizePolicyPattern(pattern)
 	if norm == "" {
-		return "", fmt.Errorf("path_pattern is empty")
+		return "", ErrPolicyPatternEmpty
 	}
 	if norm != "*" && strings.Contains(norm, "*") {
-		return "", fmt.Errorf("path_pattern may only use * as the whole pattern or a trailing /*")
+		return "", ErrPolicyPatternInvalid
 	}
 	return norm, nil
 }

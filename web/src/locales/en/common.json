@@ -530,7 +530,8 @@
     "export_rate_limited": "export limit reached, try again in {count} min",
     "export_diagram_invalid": "diagram pictures must be PNG files: at most 50, each at most 4000 x 4000 pixels and 2 MiB, 8 MiB in all",
     "branding_svg_invalid": "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
-    "branding_logo_format": "the logo must be a PNG or SVG file"
+    "branding_logo_format": "the logo must be a PNG or SVG file",
+    "policy_pattern_invalid": "the path pattern may not contain .. and may only use * as the whole pattern or as a trailing /*"
   },
   "region": {
     "global": "Global",

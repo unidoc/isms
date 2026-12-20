@@ -520,6 +520,7 @@
     "export_diagram_invalid": "Diagrammbilder müssen PNG-Dateien sein: höchstens 50, jeweils höchstens 4000 x 4000 Pixel und 2 MiB, insgesamt 8 MiB",
     "branding_svg_invalid": "Die SVG-Datei konnte nicht gelesen werden; exportieren Sie sie erneut als einfaches SVG (ohne DTD) und laden Sie sie noch einmal hoch",
     "branding_logo_format": "Das Logo muss eine PNG- oder SVG-Datei sein",
+    "policy_pattern_invalid": "Das Pfadmuster darf kein .. enthalten und * nur als ganzes Muster oder als abschließendes /* verwenden",
     "trust_content_exists": "das Trust Center hat bereits einen Eintrag dieser Art — es gibt eine FAQ und eine Neuigkeitenliste",
     "trust_card_limit": "das Trust Center hat bereits {count} Karten, mehr sind nicht möglich",
     "trust_document_has_other_role": "dieses Dokument ist bereits als Karte, FAQ oder Neuigkeitenliste im Trust Center veröffentlicht"

@@ -169,6 +169,8 @@
     "name_placeholder": "ex.: Documentos legais",
     "path_pattern": "Padrão de Caminho",
     "path_pattern_placeholder": "ex.: iso27001/policies ou *",
+    "matches_documents": "Corresponde a {count} documento | Corresponde a {count} documentos",
+    "matches_none": "Não corresponde a nenhum documento: esta política nunca é aplicada.",
     "min_approvals": "Aprovações Mínimas",
     "required_roles": "Funções Necessárias (separadas por vírgula)",
     "required_roles_placeholder": "ex.: gestor, administrador",

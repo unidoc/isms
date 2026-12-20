@@ -169,6 +169,8 @@
     "name_placeholder": "np. Dokumenty prawne",
     "path_pattern": "Wzorzec ścieżki",
     "path_pattern_placeholder": "np. iso27001/polityki lub *",
+    "matches_documents": "dopasowane dokumenty: {count} | dopasowane dokumenty: {count}",
+    "matches_none": "Brak pasujących dokumentów: ta polityka nigdy nie jest stosowana.",
     "min_approvals": "Minimalna liczba zatwierdzeń",
     "required_roles": "Wymagane role (oddzielone przecinkami)",
     "required_roles_placeholder": "np. manager, admin",

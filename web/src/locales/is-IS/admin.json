@@ -169,6 +169,8 @@
     "name_placeholder": "t.d. Lagaleg skjöl",
     "path_pattern": "Slóðarmynstur",
     "path_pattern_placeholder": "t.d. iso27001/stefnur eða *",
+    "matches_documents": "Passar við {count} skjal | Passar við {count} skjöl",
+    "matches_none": "Passar við engin skjöl: þessari stefnu er aldrei beitt.",
     "min_approvals": "Lágmarksfjöldi samþykkta",
     "required_roles": "Nauðsynleg hlutverk (aðskilin með kommu)",
     "required_roles_placeholder": "t.d. manager, admin",

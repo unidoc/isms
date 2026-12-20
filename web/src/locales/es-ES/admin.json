@@ -169,6 +169,8 @@
     "name_placeholder": "p. ej. Documentos legales",
     "path_pattern": "Patrón de Ruta",
     "path_pattern_placeholder": "p. ej. iso27001/politicas o *",
+    "matches_documents": "Coincide con {count} documento | Coincide con {count} documentos",
+    "matches_none": "No coincide con ningún documento: esta política nunca se aplica.",
     "min_approvals": "Aprobaciones Mínimas",
     "required_roles": "Roles Requeridos (separados por comas)",
     "required_roles_placeholder": "p. ej. manager, admin",

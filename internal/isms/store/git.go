@@ -350,6 +350,17 @@ func (s *Store) FindDocumentByID(docID string) string {
 	return idx[strings.ToLower(docID)]
 }
 
+// DocumentPaths returns the absolute path of every document with a document_id
+// (one per id, as FindDocumentByID resolves it), from the cached index.
+func (s *Store) DocumentPaths() []string {
+	idx := s.getDocIndex()
+	paths := make([]string, 0, len(idx))
+	for _, p := range idx {
+		paths = append(paths, p)
+	}
+	return paths
+}
+
 // HasDocumentID returns true if a document with this ID already exists (case-insensitive).
 func (s *Store) HasDocumentID(docID string) bool {
 	return s.FindDocumentByID(docID) != ""

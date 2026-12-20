@@ -520,6 +520,7 @@
     "export_diagram_invalid": "las imágenes de diagramas deben ser archivos PNG: como máximo 50, cada una de hasta 4000 x 4000 píxeles y 2 MiB, 8 MiB en total",
     "branding_svg_invalid": "no se pudo leer el archivo SVG; expórtelo de nuevo como SVG simple (sin DTD) y vuelva a subirlo",
     "branding_logo_format": "el logotipo debe ser un archivo PNG o SVG",
+    "policy_pattern_invalid": "el patrón de ruta no puede contener .. y solo puede usar * como patrón completo o como /* final",
     "trust_content_exists": "el centro de confianza ya tiene un elemento de este tipo: hay unas preguntas frecuentes y una lista de novedades",
     "trust_card_limit": "el centro de confianza ya tiene {count} tarjetas, el máximo permitido",
     "trust_document_has_other_role": "este documento ya está publicado en el centro de confianza como tarjeta, preguntas frecuentes o novedades"

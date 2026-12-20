@@ -169,6 +169,8 @@
     "name_placeholder": "e.g. Legal documents",
     "path_pattern": "Path Pattern",
     "path_pattern_placeholder": "e.g. iso27001/policies or *",
+    "matches_documents": "Matches {count} document | Matches {count} documents",
+    "matches_none": "Matches no documents: this policy is never applied.",
     "min_approvals": "Minimum Approvals",
     "required_roles": "Required Roles (comma-separated)",
     "required_roles_placeholder": "e.g. manager, admin",

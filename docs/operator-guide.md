@@ -395,7 +395,7 @@ When set, all git commits made by the server are signed with this SSH key.
 | `ISMS_EXPORT_FONT_DIR` | Directory of TrueType fonts for PDF export (see below). Unset: the standard PDF fonts. |
 | `ISMS_EXPORT_LIMIT_USER_HOURLY` | Exports per member per hour (default 30; `0` = no per-member limit). Metered key only: an offline key has no export limits. See "Export limits" below. |
 | `ISMS_EXPORT_LIMIT_ORG_DAILY` | Exports per organization per day (default 500; `0` = no per-organization limit). Metered key only. |
-| `ISMS_EXPORT_DIAGRAM_RENDERS` | How many exports that draw Mermaid diagram pictures may render at once on this server (default half the CPUs, at least 2; `0` = no limit). Applies under any licence; `ISMS_RATE_LIMIT=0` does not turn it off. See "Export limits" below. |
+| `ISMS_EXPORT_DIAGRAM_RENDERS` | How many exports that draw Mermaid diagram pictures may render at once on this server (default half the CPUs available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit). Applies under any licence; `ISMS_RATE_LIMIT=0` does not turn it off. See "Export limits" below. |
 
 One metered key covers both PDF and DOCX. The server validates it against
 UniDoc's cloud in the background at start, so startup never waits for it. A
@@ -552,8 +552,8 @@ key. Two limits cap the spend:
 
 Exports that draw Mermaid diagram pictures (a PDF or DOCX request that carries
 pictures matching a diagram of the document) are also held to a server-wide
-number of renders at once, `ISMS_EXPORT_DIAGRAM_RENDERS` (default half the CPUs,
-at least 2; `0` = no limit), because each can take several seconds of CPU. This
+number of renders at once, `ISMS_EXPORT_DIAGRAM_RENDERS` (default half the CPUs
+available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit), because each can take several seconds of CPU. This
 applies under any licence, and `ISMS_RATE_LIMIT=0` does not turn it off. When
 every slot is busy the request is refused at once with `503` `export_busy` and
 `Retry-After: 10`; no credit is spent, and the web dialog shows the message.

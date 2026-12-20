@@ -6,7 +6,7 @@ import (
 )
 
 func TestExportDiagramRendersEnv(t *testing.T) {
-	def := max(2, runtime.NumCPU()/2)
+	def := max(2, runtime.GOMAXPROCS(0)/2)
 	for _, tc := range []struct {
 		env  string
 		want int

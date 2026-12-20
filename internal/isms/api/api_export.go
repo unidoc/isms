@@ -146,8 +146,10 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 			drawsPictures = true
 		}
 	}
+	releaseSlot := func() {}
 	if drawsPictures {
-		releaseSlot, got := s.tryTakeDiagramRender()
+		var got bool
+		releaseSlot, got = s.tryTakeDiagramRender()
 		if !got {
 			h := c.Response().Header()
 			h.Set("Retry-After", "10")
@@ -210,6 +212,9 @@ func (s *Server) handleExportDocument(c echo.Context) error {
 	}
 
 	out, report, err := s.renderExport(format, d)
+	// The slot guards the CPU work, which ends here; a client that is slow to
+	// take the file must not keep it. The deferred release is then a no-op.
+	releaseSlot()
 	if err != nil {
 		release()
 		if errors.Is(err, export.ErrUnlicensed) {

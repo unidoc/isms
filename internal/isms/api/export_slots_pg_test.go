@@ -199,3 +199,59 @@ func TestExportSlotsNilMeansNoLimit(t *testing.T) {
 		t.Errorf("first export: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// stuckWriter is a response writer whose body Write waits until released, like
+// a client that reads the download very slowly.
+type stuckWriter struct {
+	http.ResponseWriter
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *stuckWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	return w.ResponseWriter.Write(p)
+}
+
+// The slot guards CPU work, so it is given back when the render ends: a client
+// that is slow to take the file must not keep it.
+func TestExportSlotsFreeWhileTheDownloadIsStuck(t *testing.T) {
+	f := slotsFx(t, "exsl4", 1)
+	ct, body := exMultipartBody(t, pictureParts(t))
+	c, rec := reviewCtxForPath(f.o.id, http.MethodPost, "/api/v1/documents/"+f.docID+"/export?format=pdf", "", "reader", f.admin)
+	c.Request().Body = nopCloser{body}
+	c.Request().Header.Set("Content-Type", ct)
+	c.SetParamNames("docId")
+	c.SetParamValues(f.docID)
+	sw := &stuckWriter{ResponseWriter: rec, entered: make(chan struct{}), release: make(chan struct{})}
+	c.Response().Writer = sw
+	// Release on any failure path, so a failing test does not leave the goroutine blocked.
+	t.Cleanup(func() {
+		select {
+		case <-sw.release:
+		default:
+			close(sw.release)
+		}
+	})
+
+	done := make(chan error, 1)
+	go func() { done <- f.s.handleExportDocument(c) }()
+	select {
+	case <-sw.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first export never reached its response write")
+	}
+
+	if rec2 := f.postParts("?format=pdf", pictureParts(t)...); rec2.Code != http.StatusOK {
+		t.Errorf("second export while the first download is stuck: %d %s", rec2.Code, rec2.Body)
+	}
+	close(sw.release)
+	if err := <-done; err != nil {
+		t.Fatalf("first export: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Errorf("first export: %d", rec.Code)
+	}
+}

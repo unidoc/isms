@@ -20,7 +20,15 @@ class TestAssignedReaderCanReview:
         assert r.status_code in [200, 201], f"Failed: {r.text}"
         TestAssignedReaderCanReview.review_id = r.json()["review_id"]
 
-    def test_02_reader_can_approve(self, api_url, reader_headers):
+    def test_02_reader_can_edit_review_content(self, api_url, reader_headers):
+        """Assigned reader can edit review branch while the review is open."""
+        rid = TestAssignedReaderCanReview.review_id
+        r = requests.put(f"{api_url}/reviews/{rid}/content",
+                         headers=reader_headers,
+                         json={"content": "# Reader edited this\n\nNew content."})
+        assert r.status_code == 200, f"Reader edit failed: {r.text}"
+
+    def test_03_reader_can_approve(self, api_url, reader_headers):
         """Assigned reader can approve."""
         rid = TestAssignedReaderCanReview.review_id
         r = requests.post(f"{api_url}/reviews/{rid}/approve",
@@ -28,13 +36,14 @@ class TestAssignedReaderCanReview:
                           json={"decision": "approved", "comment": "Reader approved"})
         assert r.status_code == 200, f"Reader approve failed: {r.text}"
 
-    def test_03_reader_can_edit_review_content(self, api_url, reader_headers):
-        """Assigned reader can edit review branch."""
+    def test_03b_approved_review_text_cannot_change(self, api_url, reader_headers):
+        """Once approved, the review text is what gets published: no more edits."""
         rid = TestAssignedReaderCanReview.review_id
         r = requests.put(f"{api_url}/reviews/{rid}/content",
                          headers=reader_headers,
-                         json={"content": "# Reader edited this\n\nNew content."})
-        assert r.status_code == 200, f"Reader edit failed: {r.text}"
+                         json={"content": "# Changed after approval"})
+        assert r.status_code == 409, f"Edit after approval: {r.status_code} {r.text}"
+        assert r.json().get("code") == "review_approved_no_edits"
 
     def test_04_reader_can_comment(self, api_url, reader_headers):
         """Assigned reader can add review comment."""

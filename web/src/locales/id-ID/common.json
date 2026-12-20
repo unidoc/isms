@@ -520,6 +520,8 @@
     "export_diagram_invalid": "gambar diagram harus berkas PNG: paling banyak 50, masing-masing paling besar 4000 x 4000 piksel dan 2 MiB, total 8 MiB",
     "branding_svg_invalid": "file SVG tidak dapat dibaca; ekspor ulang sebagai SVG biasa (tanpa DTD) lalu unggah lagi",
     "branding_logo_format": "logo harus berupa file PNG atau SVG",
+    "review_changed_since_approval": "teks tinjauan berubah setelah disetujui; kirim ulang dokumen untuk ditinjau agar peninjau menyetujui teks saat ini",
+    "review_approved_no_edits": "tinjauan ini sudah disetujui, jadi teksnya tidak dapat diubah lagi; terbitkan apa adanya, atau tutup lalu kirim ulang dokumen untuk ditinjau",
     "trust_content_exists": "trust center sudah memiliki item jenis ini — hanya ada satu FAQ dan satu daftar pembaruan",
     "trust_card_limit": "trust center sudah memiliki {count} kartu, jumlah maksimum yang diizinkan",
     "trust_document_has_other_role": "dokumen ini sudah dipublikasikan di trust center sebagai kartu, FAQ, atau pembaruan"

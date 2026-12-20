@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -1684,5 +1686,44 @@ func TestFileHistory(t *testing.T) {
 	none, err := st.FileHistory(filepath.Join(st.Root(), "documents/iso/missing.md"), 200)
 	if err != nil || len(none) != 0 {
 		t.Errorf("unknown path = %+v, %v; want empty, nil", none, err)
+	}
+}
+
+// MergeReviewBranch merges only the text the caller checked: a branch file with
+// another hash, or no hash at all, merges nothing.
+func TestMergeReviewBranchChecksContent(t *testing.T) {
+	st := initBareStore(t, t.TempDir())
+	docPath := filepath.Join(st.Root(), "documents", "policies", "rb.md")
+	orig := []byte("---\ndocument_id: rb-1\ntitle: RB\nstatus: in_review\n---\nOriginal\n")
+	if _, err := st.CommitFile(docPath, orig, "A", "a@test.com", "initial"); err != nil {
+		t.Fatalf("initial commit: %v", err)
+	}
+	approved := []byte("---\ndocument_id: rb-1\ntitle: RB\nstatus: in_review\n---\nApproved text\n")
+	if _, err := st.CreateSuggestion(docPath, "review/1", approved, "R", "r@test.com", "edit"); err != nil {
+		t.Fatalf("CreateSuggestion: %v", err)
+	}
+	sum := sha256.Sum256(approved)
+	want := hex.EncodeToString(sum[:])
+
+	// The branch moved on after the check: nothing is merged.
+	later := []byte("---\ndocument_id: rb-1\ntitle: RB\nstatus: in_review\n---\nEdited after approval\n")
+	if _, err := st.CreateSuggestion(docPath, "review/1", later, "R", "r@test.com", "edit again"); err != nil {
+		t.Fatalf("CreateSuggestion: %v", err)
+	}
+	for _, hash := range []string{want, ""} {
+		if _, err := st.MergeReviewBranch(docPath, "review/1", hash, "M", "m@test.com", ""); !errors.Is(err, ErrBranchContentChanged) {
+			t.Errorf("MergeReviewBranch(hash %q) on a changed branch = %v, want ErrBranchContentChanged", hash, err)
+		}
+	}
+	if got, _ := st.ReadFile(docPath); string(got) != string(orig) {
+		t.Fatalf("main changed after refused merges: %q", got)
+	}
+
+	sum = sha256.Sum256(later)
+	if _, err := st.MergeReviewBranch(docPath, "review/1", hex.EncodeToString(sum[:]), "M", "m@test.com", ""); err != nil {
+		t.Fatalf("MergeReviewBranch with the branch's hash: %v", err)
+	}
+	if got, _ := st.ReadFile(docPath); string(got) != string(later) {
+		t.Errorf("after merge main = %q, want the branch text", got)
 	}
 }

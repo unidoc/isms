@@ -520,6 +520,8 @@
     "export_diagram_invalid": "obrazy diagramów muszą być plikami PNG: najwyżej 50, każdy do 4000 x 4000 pikseli i 2 MiB, łącznie 8 MiB",
     "branding_svg_invalid": "nie udało się odczytać pliku SVG; wyeksportuj go ponownie jako zwykły SVG (bez DTD) i prześlij ponownie",
     "branding_logo_format": "logo musi być plikiem PNG lub SVG",
+    "review_changed_since_approval": "tekst recenzji zmienił się po zatwierdzeniu; wyślij dokument ponownie do recenzji, aby recenzenci zatwierdzili aktualny tekst",
+    "review_approved_no_edits": "ta recenzja jest zatwierdzona, więc jej tekstu nie można już zmienić; opublikuj ją bez zmian albo zamknij ją i wyślij dokument ponownie do recenzji",
     "trust_content_exists": "centrum zaufania ma już element tego rodzaju — jest jedno FAQ i jedna lista aktualności",
     "trust_card_limit": "centrum zaufania ma już {count} kart, czyli maksimum",
     "trust_document_has_other_role": "ten dokument jest już opublikowany w centrum zaufania jako karta, FAQ lub aktualności"

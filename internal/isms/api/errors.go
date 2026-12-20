@@ -113,6 +113,12 @@ const (
 	CodeReviewAwaitingPublication = "review_awaiting_publication"
 	CodeReviewAlreadyActive       = "review_already_active"
 	CodeReviewHasReviewerEdits    = "review_has_reviewer_edits"
+	// CodeReviewChangedSinceApproval: an approval that counts was given on other
+	// text than the text publishing would put in place; send it for review again.
+	CodeReviewChangedSinceApproval = "review_changed_since_approval"
+	// CodeReviewApprovedNoEdits: an approved review's text cannot change (content
+	// edit, accepted suggestion); publish it or close it and send it again.
+	CodeReviewApprovedNoEdits = "review_approved_no_edits"
 
 	// CodeReviewHasProposedRevision: forwarding a changes-requested review that
 	// holds a proposed revision; the author could accept and publish it without
@@ -269,10 +275,12 @@ var errorMessages = map[string]string{
 	CodeReviewWrongStatus:    "review is {status}",
 	CodeReviewAlreadyStatus:  "review is already {status}",
 
-	CodeReviewAwaitingPublication: "this document already has an approved review awaiting publication",
-	CodeReviewAlreadyActive:       "this document already has a review in progress",
-	CodeReviewHasReviewerEdits:    "this review contains reviewer edits that would overwrite later changes to the document — close it to start a new review",
-	CodeReviewHasProposedRevision: "this review has a proposed revision waiting for the author — the author must accept it or resubmit before reviewers can be added",
+	CodeReviewAwaitingPublication:  "this document already has an approved review awaiting publication",
+	CodeReviewAlreadyActive:        "this document already has a review in progress",
+	CodeReviewHasReviewerEdits:     "this review contains reviewer edits that would overwrite later changes to the document — close it to start a new review",
+	CodeReviewChangedSinceApproval: "the review text changed after it was approved; send the document for review again so the reviewers approve the current text",
+	CodeReviewApprovedNoEdits:      "this review is approved, so its text can no longer change; publish it as it is, or close it and send the document for review again",
+	CodeReviewHasProposedRevision:  "this review has a proposed revision waiting for the author — the author must accept it or resubmit before reviewers can be added",
 
 	CodeChangeInvalidTransition: "change is {status}, cannot move to {value}",
 	CodeChangeTaskAlreadyLive:   "{ref} already has an open implementation task",

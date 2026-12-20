@@ -520,6 +520,8 @@
     "export_diagram_invalid": "les images de diagrammes doivent être des fichiers PNG : 50 au plus, chacune d’au plus 4000 x 4000 pixels et 2 Mio, 8 Mio au total",
     "branding_svg_invalid": "le fichier SVG n’a pas pu être lu ; exportez-le à nouveau en SVG simple (sans DTD) et importez-le de nouveau",
     "branding_logo_format": "le logo doit être un fichier PNG ou SVG",
+    "review_changed_since_approval": "le texte de la relecture a changé après son approbation ; renvoyez le document en relecture pour que les relecteurs approuvent le texte actuel",
+    "review_approved_no_edits": "cette relecture est approuvée, son texte ne peut donc plus changer ; publiez-la telle quelle, ou fermez-la et renvoyez le document en relecture",
     "trust_content_exists": "le centre de confiance contient déjà un élément de ce type — il y a une FAQ et une liste d'actualités",
     "trust_card_limit": "le centre de confiance contient déjà {count} cartes, le maximum autorisé",
     "trust_document_has_other_role": "ce document est déjà publié dans le centre de confiance comme carte, FAQ ou actualités"

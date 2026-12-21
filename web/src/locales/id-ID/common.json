@@ -524,6 +524,8 @@
     "policy_pattern_invalid": "pola path tidak boleh berisi .. dan hanya boleh memakai * sebagai seluruh pola atau /* di akhir",
     "policy_pattern_documents_folder": "pola path tidak dapat menyebut folder tingkat atas bernama documents (dibaca sebagai awalan documents/); ganti nama folder itu untuk memberinya kebijakan",
     "policy_role_invalid": "{value} bukan peran: gunakan admin, manager, contributor, atau reader",
+    "review_changed_since_approval": "teks tinjauan berubah setelah disetujui; kirim ulang dokumen untuk ditinjau agar peninjau menyetujui teks saat ini",
+    "review_approved_no_edits": "tinjauan ini sudah disetujui, jadi teksnya tidak dapat diubah lagi; terbitkan apa adanya, atau tutup lalu kirim ulang dokumen untuk ditinjau",
     "trust_content_exists": "trust center sudah memiliki item jenis ini — hanya ada satu FAQ dan satu daftar pembaruan",
     "trust_card_limit": "trust center sudah memiliki {count} kartu, jumlah maksimum yang diizinkan",
     "trust_document_has_other_role": "dokumen ini sudah dipublikasikan di trust center sebagai kartu, FAQ, atau pembaruan"

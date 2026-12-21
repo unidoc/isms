@@ -524,6 +524,8 @@
     "policy_pattern_invalid": "le motif de chemin ne peut pas contenir .. et n'accepte * que comme motif entier ou en /* final",
     "policy_pattern_documents_folder": "un motif de chemin ne peut pas désigner un dossier de premier niveau nommé documents (il est lu comme le préfixe documents/) ; renommez ce dossier pour lui attribuer une politique",
     "policy_role_invalid": "{value} n'est pas un rôle : utilisez admin, manager, contributor ou reader",
+    "review_changed_since_approval": "le texte de la relecture a changé après son approbation ; renvoyez le document en relecture pour que les relecteurs approuvent le texte actuel",
+    "review_approved_no_edits": "cette relecture est approuvée, son texte ne peut donc plus changer ; publiez-la telle quelle, ou fermez-la et renvoyez le document en relecture",
     "trust_content_exists": "le centre de confiance contient déjà un élément de ce type — il y a une FAQ et une liste d'actualités",
     "trust_card_limit": "le centre de confiance contient déjà {count} cartes, le maximum autorisé",
     "trust_document_has_other_role": "ce document est déjà publié dans le centre de confiance comme carte, FAQ ou actualités"

@@ -398,6 +398,7 @@
                   :show-comments="true"
                   :show-review-progress="true"
                   :can-accept-suggestions="canWrite || review?.requested_by === userEmail"
+                  :can-apply-suggestions="review?.status !== 'approved'"
                   :can-comment="canCommentOnReview"
                   :can-resolve-comments="canResolveReviewComments"
                   @suggestion-accepted="onSuggestionAccepted"

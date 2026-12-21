@@ -534,7 +534,9 @@
     "branding_logo_format": "the logo must be a PNG or SVG file",
     "policy_pattern_invalid": "the path pattern may not contain .. and may only use * as the whole pattern or as a trailing /*",
     "policy_pattern_documents_folder": "a path pattern cannot name a top-level folder called documents (it reads as the documents/ prefix); rename that folder to give it a policy",
-    "policy_role_invalid": "{value} is not a role: use admin, manager, contributor or reader"
+    "policy_role_invalid": "{value} is not a role: use admin, manager, contributor or reader",
+    "review_changed_since_approval": "the review text changed after it was approved; send the document for review again so the reviewers approve the current text",
+    "review_approved_no_edits": "this review is approved, so its text can no longer change; publish it as it is, or close it and send the document for review again"
   },
   "region": {
     "global": "Global",

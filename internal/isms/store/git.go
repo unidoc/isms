@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	cryptorand "crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,10 @@ import (
 
 // ErrConflict is returned when a concurrent modification is detected (HEAD changed).
 var ErrConflict = fmt.Errorf("conflict: document was modified by another user")
+
+// ErrBranchContentChanged: the file on the branch to merge is not the text the
+// caller checked (MergeReviewBranch), so nothing was merged.
+var ErrBranchContentChanged = errors.New("the branch file is not the expected content")
 
 // ErrFolderNotFound is returned by DeleteEmptyFolder when no folder exists at the path.
 var ErrFolderNotFound = fmt.Errorf("folder not found")
@@ -2559,11 +2565,32 @@ func (s *Store) fileChangedSinceUnlocked(docPath, ref string) (bool, error) {
 // MergeSuggestion reads the file content from a suggestion branch and commits it to HEAD (main).
 // If baseCommit is provided and non-empty, it verifies HEAD hasn't moved since the suggestion was created.
 func (s *Store) MergeSuggestion(docPath, branchName string, authorName, authorEmail string, baseCommit ...string) (string, error) {
+	base := ""
+	if len(baseCommit) > 0 {
+		base = baseCommit[0]
+	}
+	return s.mergeSuggestion(docPath, branchName, "", authorName, authorEmail, base)
+}
+
+// MergeReviewBranch is MergeSuggestion for a review branch whose text was
+// approved: it merges only when the branch file's SHA-256 (hex) is wantSHA256,
+// checked under the store lock so no edit can slip in between the caller's
+// check and the merge. Otherwise it returns ErrBranchContentChanged and merges
+// nothing.
+func (s *Store) MergeReviewBranch(docPath, branchName, wantSHA256, authorName, authorEmail, baseCommit string) (string, error) {
+	if wantSHA256 == "" {
+		return "", ErrBranchContentChanged
+	}
+	return s.mergeSuggestion(docPath, branchName, wantSHA256, authorName, authorEmail, baseCommit)
+}
+
+func (s *Store) mergeSuggestion(docPath, branchName, wantSHA256, authorName, authorEmail, base string) (string, error) {
 	if s.repo == nil {
 		return "", fmt.Errorf("not a bare repo store")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	baseCommit := []string{base}
 
 	// Check if the specific file was modified since baseCommit.
 	// This is file-level conflict detection, not repo-level — changes to
@@ -2578,6 +2605,11 @@ func (s *Store) MergeSuggestion(docPath, branchName string, authorName, authorEm
 	content, err := s.GetSuggestion(docPath, branchName)
 	if err != nil {
 		return "", fmt.Errorf("reading suggestion content: %w", err)
+	}
+	if wantSHA256 != "" {
+		if sum := sha256.Sum256(content); hex.EncodeToString(sum[:]) != wantSHA256 {
+			return "", ErrBranchContentChanged
+		}
 	}
 
 	// Extract document_id for professional commit message

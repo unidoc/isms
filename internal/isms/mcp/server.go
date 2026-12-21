@@ -271,7 +271,7 @@ func toolDefinitions() []mcpTool {
 		},
 		{
 			Name:        "edit_review_content",
-			Description: "Edit document content on the review branch. Use this to address reviewer comments by modifying the document. The content should be the full document body (markdown).",
+			Description: "Edit document content on the review branch. Use this to address reviewer comments by modifying the document. The content should be the full document body (markdown). Refused once the review is approved; an edit after an approval means the review must go through a new round before it can be published.",
 			InputSchema: jsonSchema(map[string]prop{
 				"review_id": {Type: "string", Desc: "Review ID"},
 				"content":   {Type: "string", Desc: "Full document body (markdown) to write to the review branch"},

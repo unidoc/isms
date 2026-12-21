@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -160,5 +161,50 @@ func TestApprovalPolicyEnforceFailsClosed(t *testing.T) {
 	}
 	if st := f.reviewStatus(pid); st != "changes_requested" {
 		t.Errorf("review is %s after the refused accept-and-merge", st)
+	}
+}
+
+// A review whose document id the repository index cannot resolve must not be
+// checked against the bare id, which only a "*" policy matches: the check cannot
+// run, so publishing is refused like any other failed check.
+func TestApprovalPolicyEnforceUnresolvedDocumentFailsClosed(t *testing.T) {
+	f := newTDFx(t, "pol591u", "unres-doc")
+	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "test", MinApprovals: 2})
+	pid := f.proposedRevisionReview()
+
+	// The index reads only the first 500 bytes of a file, so an id further down
+	// is not indexed: the document stays in the repository but cannot be found by id.
+	abs := f.st.FindDocumentByID(f.docID)
+	if abs == "" {
+		t.Fatal("precondition: document not indexed")
+	}
+	content := "---\ndescription: " + strings.Repeat("x", 600) + "\ndocument_id: " + f.docID + "\ntitle: Test Doc\nversion: \"1.0\"\nstatus: draft\n---\ntext\n"
+	if _, err := f.st.CommitFile(abs, []byte(content), "Test", "test@example.com", "move id down"); err != nil {
+		t.Fatal(err)
+	}
+	if f.st.FindDocumentByID(f.docID) != "" {
+		t.Fatal("precondition: document still indexed")
+	}
+
+	n, _ := strconv.Atoi(pid)
+	review, err := f.s.db.GetReview(context.Background(), f.o.id, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Merge and auto-merge run this same check.
+	if _, _, err := f.s.reviewPolicy(context.Background(), f.o.id, review, nil, nil); err == nil {
+		t.Error("policy check for an unresolved document = no error, want a refusal")
+	}
+	if ps := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+pid+"/policy-status", "", "manager", f.mgr, "id", pid); ps.code < 500 {
+		t.Errorf("policy-status for an unresolved document = %d %s, want 5xx", ps.code, ps.body)
+	}
+	if a := f.acceptAndMerge(pid); a.code < 500 {
+		t.Errorf("accept-and-merge for an unresolved document = %d %s, want 5xx", a.code, a.body)
+	}
+	if st := f.reviewStatus(pid); st != "changes_requested" {
+		t.Errorf("review is %s after the refused accept-and-merge, want changes_requested", st)
+	}
+	if n := f.approvedRecords(pid); n != 0 {
+		t.Errorf("%d approved records after the refused accept-and-merge", n)
 	}
 }

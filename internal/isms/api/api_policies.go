@@ -232,9 +232,10 @@ type PolicyViolation struct {
 }
 
 // reviewPolicy runs the approval policy check for a review: it opens the
-// repository, resolves the document path (falling back to the document id) and
-// checks the assignments and approval records. Every caller treats an error as
-// "cannot tell" and refuses; a nil status means no policy applies.
+// repository, resolves the document path and checks the assignments and approval
+// records. A document id the repository cannot resolve is an error, never a check
+// against the bare id (which only a "*" policy would match). Every caller treats an
+// error as "cannot tell" and refuses; a nil status means no policy applies.
 func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review, assignments []db.ReviewAssignment, approvals []db.Approval) (*db.PolicyStatus, string, error) {
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
@@ -242,7 +243,7 @@ func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review,
 	}
 	docPath := resolveDocPathFromStore(st, review.DocumentID)
 	if docPath == "" {
-		docPath = review.DocumentID // fallback to document_id itself
+		return nil, "", fmt.Errorf("document %s not found in repository", review.DocumentID)
 	}
 	assignments, approvals = currentRoundEvidence(review, assignments, approvals)
 	check := s.db.CheckReviewPolicy

@@ -242,3 +242,87 @@ func TestApprovedTextAutoMergeRefusesStale(t *testing.T) {
 		t.Errorf("auto-merged text lacks the approved edit:\n%s", g.docText())
 	}
 }
+
+// moveByPush renames a document file in a clone and pushes it: same bytes, new
+// path. The review branch still holds the file at the old path.
+func (p *pushFx) moveByPush(from, to string) {
+	p.t.Helper()
+	dir := p.clone()
+	for _, args := range [][]string{{"mv", from, to}, {"commit", "-q", "-m", "move"}, {"push", "origin", "HEAD"}} {
+		if out, err := p.git(dir, args...); err != nil {
+			p.t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	p.reopen()
+}
+
+// wantMovedRefusal: a review with reviewer edits whose document a push moved
+// is refused with the 409 that names the move, not a 500 from reading the
+// review branch at the new path.
+func wantMovedRefusal(t *testing.T, what string, r tdResp) {
+	t.Helper()
+	if r.code != http.StatusConflict || !strings.Contains(r.body, "the document moved and the review has reviewer edits") {
+		t.Fatalf("%s = %d %s, want 409 naming the move", what, r.code, r.body)
+	}
+}
+
+// A document moved by a push after the reviewer edited the review branch: all
+// three ways to publish refuse with the 409 that names the move, and nothing
+// changes.
+func TestApprovedTextMovedDocumentWithReviewerEdits(t *testing.T) {
+	t.Run("publish", func(t *testing.T) {
+		p := newPushFx(t, "atx11", "base-doc")
+		d := p.withDoc("mv-pub", "mv")
+		rid := d.sendTo(p.rev)
+		d.mustOK(d.editReview(rid, p.rev, "contributor", "Reviewer edit\n"), "reviewer edit")
+		d.mustOK(d.decideAs(rid, p.rev, "contributor", "approved"), "approve")
+		p.moveByPush("documents/test/mv-pub.md", "documents/test/mv-pub-moved.md")
+		d = p.doc("mv-pub")
+		before := d.docText()
+		wantMovedRefusal(t, "merge", d.mergeReviewID(rid))
+		if d.reviewStatus(rid) != "approved" || d.docText() != before {
+			t.Fatalf("a refused merge changed something: status %s, text\n%s", d.reviewStatus(rid), d.docText())
+		}
+	})
+	t.Run("accept and publish", func(t *testing.T) {
+		p := newPushFx(t, "atx12", "base-doc")
+		d := p.withDoc("mv-acc", "mv")
+		rid := d.sendTo(p.rev)
+		d.mustOK(d.editReview(rid, p.rev, "contributor", "Reviewer proposal\n"), "reviewer edit")
+		d.mustOK(d.decideAs(rid, p.rev, "contributor", "proposed_revision"), "propose")
+		p.moveByPush("documents/test/mv-acc.md", "documents/test/mv-acc-moved.md")
+		d = p.doc("mv-acc")
+		before := d.docText()
+		wantMovedRefusal(t, "accept", d.acceptAndMerge(rid))
+		if d.reviewStatus(rid) != "changes_requested" || d.docText() != before {
+			t.Fatalf("a refused accept changed something: status %s, text\n%s", d.reviewStatus(rid), d.docText())
+		}
+		var asg string
+		rawQuery(t, `SELECT status FROM review_assignments WHERE review_id = $1::int`, []any{rid}, &asg)
+		if asg != "proposed_revision" {
+			t.Errorf("assignment = %s after a refused accept, want proposed_revision", asg)
+		}
+	})
+	t.Run("auto-publish", func(t *testing.T) {
+		p := newPushFx(t, "atx13", "base-doc")
+		pol := &db.ApprovalPolicy{Name: "auto", PathPattern: "*", MinApprovals: 1, RequiredRoles: []string{}, RequiredUsers: []string{}, AutoMerge: true, Active: true}
+		if err := p.s.db.CreateApprovalPolicy(context.Background(), p.o.id, pol); err != nil {
+			t.Fatal(err)
+		}
+		d := p.withDoc("mv-auto", "mv")
+		rid := d.sendTo(p.rev)
+		d.mustOK(d.editReview(rid, p.rev, "contributor", "Reviewer edit\n"), "reviewer edit")
+		p.moveByPush("documents/test/mv-auto.md", "documents/test/mv-auto-moved.md")
+		d = p.doc("mv-auto")
+		before := d.docText()
+		d.mustOK(d.decideAs(rid, p.rev, "contributor", "approved"), "approve")
+		if d.reviewStatus(rid) != "approved" || d.docText() != before {
+			t.Fatalf("auto-merge changed something: status %s, text\n%s", d.reviewStatus(rid), d.docText())
+		}
+		var detail string
+		rawQuery(t, `SELECT detail FROM activity WHERE review_id = $1::int AND action = 'auto_merge_failed'`, []any{rid}, &detail)
+		if !strings.Contains(detail, "the document moved and the review has reviewer edits") {
+			t.Errorf("auto_merge_failed detail = %q, want the move named", detail)
+		}
+	})
+}

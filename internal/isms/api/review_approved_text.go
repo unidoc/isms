@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/go-git/go-git/v5/plumbing/object"
+
 	"isms.sh/internal/isms/db"
 	"isms.sh/internal/isms/store"
 )
@@ -18,6 +20,12 @@ import (
 // review was given on other text than the text publishing would put in place,
 // so the review is not published. The author sends it for review again.
 var errReviewChangedSinceApproval = errors.New("the review text changed after it was approved")
+
+// errMovedWithReviewerEdits: the review's document is at another path than when
+// it was sent (a push moved it) and the review branch holds reviewer edits at
+// the old path. Merging the branch would not land on the document, so the
+// review is not published. The message says "modified since": callers answer 409.
+var errMovedWithReviewerEdits = errors.New("document was modified since review was sent: the document moved and the review has reviewer edits")
 
 // reviewText returns the bytes publishing the review would put in place: the
 // document file on review/<id> when that branch exists, otherwise the working
@@ -92,6 +100,11 @@ func (s *Server) checkApprovedText(ctx context.Context, orgID int, st *store.Sto
 	}
 	raw, err := reviewText(st, docPath, review.ID)
 	if err != nil {
+		// review/<id> exists but has no file at the current path: the document
+		// moved after the reviewer edited the branch. Same refusal as the merge.
+		if _, refErr := st.RefHash(fmt.Sprintf("review/%d", review.ID)); refErr == nil && errors.Is(err, object.ErrFileNotFound) {
+			return "", errMovedWithReviewerEdits
+		}
 		return "", fmt.Errorf("reading the review text: %w", err)
 	}
 	hash := contentSHA256(raw)

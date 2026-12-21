@@ -1529,7 +1529,7 @@ func (s *Server) performMerge(ctx context.Context, orgID int, id int, review *db
 	if docPath != "" {
 		if _, branchErr := st.RefHash(branchName); branchErr == nil {
 			if target.basePath != target.curPath {
-				return fmt.Errorf("document was modified since review was sent: the document moved and the review has reviewer edits")
+				return errMovedWithReviewerEdits
 			}
 			baseForMerge := review.SentHead
 			if baseForMerge == "" {

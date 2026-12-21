@@ -518,6 +518,7 @@
     "export_version_invalid": "version_id musi być dodatnią liczbą całkowitą",
     "export_rate_limited": "osiągnięto limit eksportu, spróbuj ponownie za {count} min",
     "export_diagram_invalid": "obrazy diagramów muszą być plikami PNG: najwyżej 50, każdy do 4000 x 4000 pikseli i 2 MiB, łącznie 8 MiB",
+    "export_busy": "serwer jest zajęty innymi eksportami diagramów, spróbuj ponownie za kilka sekund",
     "branding_svg_invalid": "nie udało się odczytać pliku SVG; wyeksportuj go ponownie jako zwykły SVG (bez DTD) i prześlij ponownie",
     "branding_logo_format": "logo musi być plikiem PNG lub SVG",
     "review_changed_since_approval": "tekst recenzji zmienił się po zatwierdzeniu; wyślij dokument ponownie do recenzji, aby recenzenci zatwierdzili aktualny tekst",

@@ -974,6 +974,7 @@
   "common.error.document_not_approved",
   "common.error.email_and_password_required",
   "common.error.email_in_use",
+  "common.error.export_busy",
   "common.error.export_diagram_invalid",
   "common.error.export_failed",
   "common.error.export_format_invalid",

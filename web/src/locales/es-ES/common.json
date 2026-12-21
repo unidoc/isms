@@ -518,6 +518,7 @@
     "export_version_invalid": "version_id debe ser un número entero positivo",
     "export_rate_limited": "límite de exportaciones alcanzado, inténtelo de nuevo en {count} min",
     "export_diagram_invalid": "las imágenes de diagramas deben ser archivos PNG: como máximo 50, cada una de hasta 4000 x 4000 píxeles y 2 MiB, 8 MiB en total",
+    "export_busy": "el servidor está ocupado con otras exportaciones de diagramas, inténtelo de nuevo en unos segundos",
     "branding_svg_invalid": "no se pudo leer el archivo SVG; expórtelo de nuevo como SVG simple (sin DTD) y vuelva a subirlo",
     "branding_logo_format": "el logotipo debe ser un archivo PNG o SVG",
     "review_changed_since_approval": "el texto de la revisión cambió después de aprobarse; envíe de nuevo el documento a revisión para que los revisores aprueben el texto actual",

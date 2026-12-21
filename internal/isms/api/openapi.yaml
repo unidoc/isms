@@ -3020,6 +3020,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: >-
+            Server busy (`export_busy`): as many exports that draw diagram
+            pictures are rendering as `ISMS_EXPORT_DIAGRAM_RENDERS` allows. Only
+            a POST with a picture for one of the document's diagrams can get it.
+            Refused at once, nothing is waited for and no export credit is spent.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
 
   /documents/{docId}/export/diagrams:
     get:

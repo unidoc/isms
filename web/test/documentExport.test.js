@@ -131,3 +131,19 @@ test('Esc, the backdrop and Cancel all go through closeExport, which stops the r
   // Only the run that still owns the dialog clears its busy state.
   assert.match(DOCUMENTS, /finally \{\n\s*if \(mine\(\)\) \{/)
 })
+
+test('a busy server (export_busy) is rethrown with its code and is not retried without pictures', async () => {
+  const api = fakeApi({ diagrams: list('graph A') })
+  const inner = api.exportDocument
+  api.exportDocument = async (docId, opts) => {
+    await inner(docId, opts)
+    const e = new Error('busy')
+    e.code = 'export_busy'
+    throw e
+  }
+  await assert.rejects(
+    runExport({ api, docId: 'pol-1', format: 'pdf', render: async () => png() }),
+    e => e.code === 'export_busy',
+  )
+  assert.equal(api.calls.filter(c => c[0] === 'export').length, 1)
+})

@@ -62,6 +62,9 @@ type Server struct {
 	// exportLimit caps exports per user and per organization (export_limit.go).
 	// Nil allows everything.
 	exportLimit *exportLimiter
+	// diagramRenders holds one token per diagram export render that may run at
+	// once (export_slots.go). Nil means no limit.
+	diagramRenders chan struct{}
 
 	// JWT session signing secret
 	secret string
@@ -274,7 +277,8 @@ func New(addr, webDir string, database *db.DB) *Server {
 // NewWithFS creates a new API server with an optional embedded web filesystem.
 func NewWithFS(addr, webDir string, database *db.DB, embeddedFS fs.FS) *Server {
 	srv := &Server{db: database, addr: addr, webDir: webDir, webFS: embeddedFS, searchIndex: NewSearchIndex(),
-		exportCaps: license.Current, exportRender: export.RenderReport, exportLimit: exportLimiterFromEnv()}
+		exportCaps: license.Current, exportRender: export.RenderReport, exportLimit: exportLimiterFromEnv(),
+		diagramRenders: newDiagramRenderSlots(exportDiagramRendersFromEnv())}
 
 	// Server secret — master key, derived into purpose-specific keys via HKDF.
 	secret := os.Getenv("ISMS_SECRET")

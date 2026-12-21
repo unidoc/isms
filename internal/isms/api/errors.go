@@ -141,6 +141,7 @@ const (
 	CodeExportVersionInvalid   = "export_version_invalid"
 	CodeExportRateLimited      = "export_rate_limited"
 	CodeExportDiagramInvalid   = "export_diagram_invalid"
+	CodeExportBusy             = "export_busy"
 
 	// Branding upload: the SVG could not be read as a plain SVG document (the
 	// reason is only logged); a logo must be a PNG or an SVG.
@@ -289,6 +290,7 @@ var errorMessages = map[string]string{
 	CodeExportVersionAmbiguous:             "give either version or version_id, not both",
 	CodeExportVersionInvalid:               "version_id must be a positive whole number",
 	CodeExportRateLimited:                  "export limit reached, try again in {count} min",
+	CodeExportBusy:                         "the server is busy with other diagram exports; try again in a few seconds",
 	CodeExportDiagramInvalid:               "diagram pictures must be PNG files: at most 50, each at most 4000 x 4000 pixels and 2 MiB, 8 MiB in all",
 	CodeBrandingSVGInvalid:                 "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
 	CodeBrandingLogoFormat:                 "the logo must be a PNG or SVG file",

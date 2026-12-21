@@ -395,6 +395,7 @@ When set, all git commits made by the server are signed with this SSH key.
 | `ISMS_EXPORT_FONT_DIR` | Directory of TrueType fonts for PDF export (see below). Unset: the standard PDF fonts. |
 | `ISMS_EXPORT_LIMIT_USER_HOURLY` | Exports per member per hour (default 30; `0` = no per-member limit). Metered key only: an offline key has no export limits. See "Export limits" below. |
 | `ISMS_EXPORT_LIMIT_ORG_DAILY` | Exports per organization per day (default 500; `0` = no per-organization limit). Metered key only. |
+| `ISMS_EXPORT_DIAGRAM_RENDERS` | How many exports that draw Mermaid diagram pictures may render at once on this server (default half the CPUs available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit). Applies under any licence; `ISMS_RATE_LIMIT=0` does not turn it off. See "Export limits" below. |
 
 One metered key covers both PDF and DOCX. The server validates it against
 UniDoc's cloud in the background at start, so startup never waits for it. A
@@ -548,6 +549,20 @@ key. Two limits cap the spend:
   counts as the member who owns it.
 - **Per organization:** `ISMS_EXPORT_LIMIT_ORG_DAILY` exports per day (default
   500).
+
+Exports that draw Mermaid diagram pictures (a PDF or DOCX request that carries
+pictures matching a diagram of the document) are also held to a server-wide
+number of renders at once, `ISMS_EXPORT_DIAGRAM_RENDERS` (default half the CPUs
+available to the server process, i.e. GOMAXPROCS, at least 2; `0` = no limit),
+because each can take several seconds of CPU. This applies under any licence,
+and `ISMS_RATE_LIMIT=0` does not turn it off. When every slot is busy the
+request is refused at once with `503` `export_busy` and `Retry-After: 10`; no
+credit is spent, and the web dialog shows the message. Exports without pictures
+(a GET, the CLI) are never held back. These `503` answers are expected when
+several people export diagram-heavy documents at the same time, not a server
+fault: alerts on 5xx answers can leave out a `503` to a `POST` on
+`/api/v1/documents/<id>/export`, and if these answers are frequent and the server
+has CPU to spare, raise `ISMS_EXPORT_DIAGRAM_RENDERS`.
 
 Each limit is a bucket that holds half the configured number (rounded up) and
 refills evenly at the full rate. With the defaults a member can export 15
@@ -1061,7 +1076,7 @@ Disable both with `ISMS_RATE_LIMIT=0`. The integration test suite needs this on 
 
 The public trust center API has its own limit, separate from the two above: requests per minute per IP address, not failed logins. See `ISMS_TRUST_RATE_LIMIT`. `ISMS_RATE_LIMIT=0` disables it too.
 
-PDF/DOCX export has per-member and per-organization limits, because with a metered key each export spends a credit; they do not apply under an offline key. See "Export limits" under the document export licence. `ISMS_RATE_LIMIT=0` disables them too.
+PDF/DOCX export has per-member and per-organization limits, because with a metered key each export spends a credit; they do not apply under an offline key. See "Export limits" under the document export licence. `ISMS_RATE_LIMIT=0` disables them too. The limit on diagram renders running at once (`ISMS_EXPORT_DIAGRAM_RENDERS`) is separate and stays on.
 
 Trust center visitor sign-in has limits of its own, because anyone on the internet can ask for a link to be emailed:
 

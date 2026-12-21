@@ -505,6 +505,7 @@
     "export_version_invalid": "version_id は正の整数にしてください",
     "export_rate_limited": "エクスポートの上限に達しました。{count} 分後に再試行してください",
     "export_diagram_invalid": "図の画像は PNG ファイルにしてください。最大 50 枚、1 枚あたり 4000 x 4000 ピクセルかつ 2 MiB 以内、合計 8 MiB 以内です",
+    "export_busy": "サーバーは他の図のエクスポートで混み合っています。数秒後に再試行してください",
     "branding_svg_invalid": "SVG ファイルを読み取れませんでした。DTD なしの通常の SVG として書き出し直して、もう一度アップロードしてください",
     "branding_logo_format": "ロゴは PNG または SVG ファイルにしてください",
     "policy_pattern_invalid": "パスパターンに .. は使えません。* はパターン全体か末尾の /* としてのみ使えます",

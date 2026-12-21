@@ -518,6 +518,7 @@
     "export_version_invalid": "version_id verður að vera jákvæð heil tala",
     "export_rate_limited": "útflutningsmörkum náð, reyndu aftur eftir {count} mín.",
     "export_diagram_invalid": "skýringarmyndir verða að vera PNG-skrár: í mesta lagi 50, hver að hámarki 4000 x 4000 punktar og 2 MiB, alls 8 MiB",
+    "export_busy": "þjónninn er upptekinn við annan útflutning skýringarmynda, reyndu aftur eftir nokkrar sekúndur",
     "branding_svg_invalid": "ekki var hægt að lesa SVG-skrána; fluttu hana út aftur sem venjulega SVG-skrá (án DTD) og hladdu henni upp aftur",
     "branding_logo_format": "lógóið verður að vera PNG- eða SVG-skrá",
     "policy_pattern_invalid": "slóðarmynstrið má ekki innihalda .. og * má aðeins vera allt mynstrið eða /* í lokin",

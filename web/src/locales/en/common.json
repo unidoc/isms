@@ -531,7 +531,9 @@
     "export_diagram_invalid": "diagram pictures must be PNG files: at most 50, each at most 4000 x 4000 pixels and 2 MiB, 8 MiB in all",
     "export_busy": "the server is busy with other diagram exports; try again in a few seconds",
     "branding_svg_invalid": "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
-    "branding_logo_format": "the logo must be a PNG or SVG file"
+    "branding_logo_format": "the logo must be a PNG or SVG file",
+    "review_changed_since_approval": "the review text changed after it was approved; send the document for review again so the reviewers approve the current text",
+    "review_approved_no_edits": "this review is approved, so its text can no longer change; publish it as it is, or close it and send the document for review again"
   },
   "region": {
     "global": "Global",

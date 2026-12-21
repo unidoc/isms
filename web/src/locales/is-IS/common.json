@@ -521,6 +521,8 @@
     "export_busy": "þjónninn er upptekinn við annan útflutning skýringarmynda, reyndu aftur eftir nokkrar sekúndur",
     "branding_svg_invalid": "ekki var hægt að lesa SVG-skrána; fluttu hana út aftur sem venjulega SVG-skrá (án DTD) og hladdu henni upp aftur",
     "branding_logo_format": "lógóið verður að vera PNG- eða SVG-skrá",
+    "review_changed_since_approval": "texta yfirferðarinnar var breytt eftir að hann var samþykktur; sendu skjalið aftur í yfirferð svo að yfirlesarar samþykki núverandi texta",
+    "review_approved_no_edits": "þessi yfirferð er samþykkt og texta hennar er ekki lengur hægt að breyta; birtu hana eins og hún er, eða lokaðu henni og sendu skjalið aftur í yfirferð",
     "trust_content_exists": "traustmiðstöðin er þegar með færslu af þessari gerð — ein útgáfa af algengum spurningum og einn uppfærslulisti",
     "trust_card_limit": "traustmiðstöðin er þegar með {count} spjöld, sem er hámarkið",
     "trust_document_has_other_role": "þetta skjal er þegar birt í traustmiðstöðinni sem spjald, algengar spurningar eða uppfærslur"

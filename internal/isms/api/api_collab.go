@@ -1266,19 +1266,14 @@ func (s *Server) handleReviewApprove(c echo.Context) error {
 	if u, _ := s.db.GetUserByEmail(ctx, actor); u != nil {
 		decRec.DecidedByID = &u.ID
 	}
-	// Compute content hash — use review branch if exists, otherwise main.
+	// Content hash of the text this decision is given on: the review branch if
+	// it exists, otherwise the working file. Publishing compares it with the text
+	// it would put in place (checkApprovedText), so it uses the same reviewText.
 	if st, stErr := s.storeForOrg(ctx, orgID); stErr == nil {
 		if docPath := resolveDocPathFromStore(st, review.DocumentID); docPath != "" {
 			branchName := fmt.Sprintf("review/%d", id)
-			relPath := strings.TrimPrefix(docPath, st.Root()+"/")
-			relPath = strings.ReplaceAll(relPath, string(filepath.Separator), "/")
-			raw, readErr := st.ReadFileAtRef(branchName, relPath)
-			if readErr != nil {
-				raw, readErr = st.ReadFile(docPath)
-			}
-			if readErr == nil {
-				h := sha256.Sum256(raw)
-				decRec.ContentHash = hex.EncodeToString(h[:])
+			if raw, readErr := reviewText(st, docPath, id); readErr == nil {
+				decRec.ContentHash = contentSHA256(raw)
 			}
 			// Anchor the reviewer's proposal commit so the per-event diff can be
 			// reconstructed later (commit^..commit), independent of the branch ref.
@@ -1519,6 +1514,12 @@ func (s *Server) performMerge(ctx context.Context, orgID int, id int, review *db
 	if err != nil {
 		return err
 	}
+	// Every approval that counts must have been given on the text published
+	// here; the branch merge below re-checks that text under the store lock.
+	approvedHash, err := s.checkApprovedText(ctx, orgID, st, review, false)
+	if err != nil {
+		return err
+	}
 
 	// Git merge. The review branch holds the reviewer's edits; a review without
 	// reviewer edits has none, and then the document is exactly what was sent
@@ -1528,15 +1529,18 @@ func (s *Server) performMerge(ctx context.Context, orgID int, id int, review *db
 	if docPath != "" {
 		if _, branchErr := st.RefHash(branchName); branchErr == nil {
 			if target.basePath != target.curPath {
-				return fmt.Errorf("document was modified since review was sent: the document moved and the review has reviewer edits")
+				return errMovedWithReviewerEdits
 			}
 			baseForMerge := review.SentHead
 			if baseForMerge == "" {
 				baseForMerge = review.CommitHash
 			}
-			if _, mergeErr := st.MergeSuggestion(docPath, branchName, actorName, actor, baseForMerge); mergeErr != nil {
+			if _, mergeErr := st.MergeReviewBranch(docPath, branchName, approvedHash, actorName, actor, baseForMerge); mergeErr != nil {
 				if mergeErr == store.ErrConflict {
 					return fmt.Errorf("document was modified since review was sent")
+				}
+				if errors.Is(mergeErr, store.ErrBranchContentChanged) {
+					return errReviewChangedSinceApproval
 				}
 				// The branch exists, so a missing file on it is a real problem, not a
 				// no-op merge.
@@ -1681,6 +1685,9 @@ func (s *Server) handleMergeReview(c echo.Context) error {
 		if errors.Is(err, db.ErrReviewStatusChanged) {
 			return apiError(http.StatusConflict, CodeReviewAlreadyStatus, Status("closed"))
 		}
+		if errors.Is(err, errReviewChangedSinceApproval) {
+			return apiError(http.StatusConflict, CodeReviewChangedSinceApproval)
+		}
 		if strings.Contains(err.Error(), "modified since") || strings.Contains(err.Error(), "conflict") {
 			return echo.NewHTTPError(http.StatusConflict, err.Error())
 		}
@@ -1740,6 +1747,23 @@ func (s *Server) handleAcceptAndMerge(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "no proposed revision to accept")
 	}
 
+	// The proposal and every other approval that counts must be on the text
+	// published: an edit after the proposal, or an approval given before it,
+	// refuses here, before anything changes. performMerge checks again.
+	acceptSt, err := s.storeForOrg(ctx, orgID)
+	if err != nil {
+		return storeForOrgError(err)
+	}
+	if _, err := s.checkApprovedText(ctx, orgID, acceptSt, review, true); err != nil {
+		if errors.Is(err, errReviewChangedSinceApproval) {
+			return apiError(http.StatusConflict, CodeReviewChangedSinceApproval)
+		}
+		if strings.Contains(err.Error(), "modified since") {
+			return echo.NewHTTPError(http.StatusConflict, err.Error())
+		}
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+
 	// All DB writes in a single transaction with RLS: assignment updates, review status, approval record.
 	rid := id
 	txErr := s.db.WithOrgTx(ctx, orgID, func(ctx context.Context, tx pgx.Tx) error {
@@ -1781,6 +1805,9 @@ func (s *Server) handleAcceptAndMerge(c echo.Context) error {
 	if err := s.performMerge(ctx, orgID, id, review, actor); err != nil {
 		if errors.Is(err, db.ErrReviewStatusChanged) {
 			return apiError(http.StatusConflict, CodeReviewAlreadyStatus, Status("closed"))
+		}
+		if errors.Is(err, errReviewChangedSinceApproval) {
+			return apiError(http.StatusConflict, CodeReviewChangedSinceApproval)
 		}
 		if strings.Contains(err.Error(), "modified since") || strings.Contains(err.Error(), "conflict") {
 			return echo.NewHTTPError(http.StatusConflict, err.Error())
@@ -1835,6 +1862,11 @@ func (s *Server) handleUpdateReviewContent(c echo.Context) error {
 	}
 	if review.Status == "merged" || review.Status == "closed" {
 		return apiError(http.StatusBadRequest, CodeReviewAlreadyStatus, Status(review.Status))
+	}
+	// Approved text is what gets published: an edit now would never be seen by
+	// the approvers (publishing refuses it anyway, see checkApprovedText).
+	if review.Status == "approved" {
+		return apiError(http.StatusConflict, CodeReviewApprovedNoEdits)
 	}
 
 	var req struct {
@@ -2159,6 +2191,11 @@ func (s *Server) handleAcceptSuggestion(c echo.Context) error {
 	}
 	if review.Status == "merged" || review.Status == "closed" {
 		return apiError(http.StatusBadRequest, CodeReviewWrongStatus, Status(review.Status))
+	}
+	// Accepting writes the review branch, which is what publishing puts in
+	// place: not on an approved review (see handleUpdateReviewContent).
+	if review.Status == "approved" {
+		return apiError(http.StatusConflict, CodeReviewApprovedNoEdits)
 	}
 
 	// Auth: only review author or admin/manager can accept suggestions
@@ -4529,6 +4566,13 @@ func (s *Server) handleReviewSend(c echo.Context) error {
 				if reviewerEdits {
 					return apiError(http.StatusConflict, CodeReviewHasReviewerEdits)
 				}
+				return s.resubmitReviewRound(c, st, orgID, existingReview, docID, title, version, actor, req.Message, req.Reviewers)
+			}
+			// Publish refuses a review whose approvals were given on other text
+			// (an edit after approval): a new round has the reviewers approve the
+			// text as it is now. The file did not change, so keeping the branch
+			// overwrites nothing.
+			if _, err := s.checkApprovedText(ctx, orgID, st, existingReview, false); errors.Is(err, errReviewChangedSinceApproval) {
 				return s.resubmitReviewRound(c, st, orgID, existingReview, docID, title, version, actor, req.Message, req.Reviewers)
 			}
 			return apiError(http.StatusConflict, CodeReviewAwaitingPublication)

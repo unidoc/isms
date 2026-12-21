@@ -231,11 +231,18 @@ type PolicyViolation struct {
 	MissingRoles     []string `json:"missing_roles,omitempty"`
 }
 
+// errReviewDocumentNotFound is reviewPolicy's error for a review whose document
+// id the repository cannot resolve. It is the document's state, not a server
+// failure: merge, accept-and-merge and policy-status answer 409 with this text,
+// the same answer the incarnation check gives a merge of a document that is gone.
+var errReviewDocumentNotFound = errors.New("document was modified since review was sent: the document no longer exists")
+
 // reviewPolicy runs the approval policy check for a review: it opens the
 // repository, resolves the document path and checks the assignments and approval
-// records. A document id the repository cannot resolve is an error, never a check
-// against the bare id (which only a "*" policy would match). Every caller treats an
-// error as "cannot tell" and refuses; a nil status means no policy applies.
+// records. A document id the repository cannot resolve is errReviewDocumentNotFound,
+// never a check against the bare id (which only a "*" policy would match). Every
+// caller treats an error as "cannot tell" and refuses; a nil status means no
+// policy applies.
 func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review, assignments []db.ReviewAssignment, approvals []db.Approval) (*db.PolicyStatus, string, error) {
 	st, err := s.storeForOrg(ctx, orgID)
 	if err != nil {
@@ -243,7 +250,7 @@ func (s *Server) reviewPolicy(ctx context.Context, orgID int, review *db.Review,
 	}
 	docPath := resolveDocPathFromStore(st, review.DocumentID)
 	if docPath == "" {
-		return nil, "", fmt.Errorf("document %s not found in repository", review.DocumentID)
+		return nil, "", errReviewDocumentNotFound
 	}
 	assignments, approvals = currentRoundEvidence(review, assignments, approvals)
 	check := s.db.CheckReviewPolicy
@@ -274,6 +281,15 @@ func currentRoundEvidence(review *db.Review, assignments []db.ReviewAssignment, 
 		}
 	}
 	return as, ap
+}
+
+// policyCheckError is the answer for a policy check that could not run: 409 when
+// the review's document cannot be found, 500 for anything else.
+func policyCheckError(err error) error {
+	if errors.Is(err, errReviewDocumentNotFound) {
+		return echo.NewHTTPError(http.StatusConflict, err.Error())
+	}
+	return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 }
 
 // policyDetails says what an unmet policy still needs.
@@ -322,7 +338,7 @@ func (s *Server) handleReviewPolicyStatus(c echo.Context) error {
 	// Canonical policy check — same source of truth as merge and auto-merge
 	policyResult, docPath, err := s.reviewPolicy(ctx, orgID, review, assignments, approvals)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return policyCheckError(err)
 	}
 
 	// No policies = no requirements = satisfied

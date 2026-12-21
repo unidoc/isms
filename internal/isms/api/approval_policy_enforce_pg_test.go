@@ -171,20 +171,29 @@ func TestApprovalPolicyEnforceUnresolvedDocumentFailsClosed(t *testing.T) {
 	f := newTDFx(t, "pol591u", "unres-doc")
 	f.addPolicyRow(db.ApprovalPolicy{PathPattern: "test", MinApprovals: 2})
 	pid := f.proposedRevisionReview()
+	// An approved review, for the plain merge, on a second document.
+	g := f.doc("unres-doc2")
+	f.mustOK(f.createDocument("unres-doc2", "Two"), "create")
+	rid := g.sendAndApprove()
 
 	// The index reads only the first 500 bytes of a file, so an id further down
 	// is not indexed: the document stays in the repository but cannot be found by id.
-	abs := f.st.FindDocumentByID(f.docID)
-	if abs == "" {
-		t.Fatal("precondition: document not indexed")
+	hideID := func(docID string) {
+		t.Helper()
+		abs := f.st.FindDocumentByID(docID)
+		if abs == "" {
+			t.Fatalf("precondition: %s not indexed", docID)
+		}
+		content := "---\ndescription: " + strings.Repeat("x", 600) + "\ndocument_id: " + docID + "\ntitle: Test Doc\nversion: \"1.0\"\nstatus: draft\n---\ntext\n"
+		if _, err := f.st.CommitFile(abs, []byte(content), "Test", "test@example.com", "move id down"); err != nil {
+			t.Fatal(err)
+		}
+		if f.st.FindDocumentByID(docID) != "" {
+			t.Fatalf("precondition: %s still indexed", docID)
+		}
 	}
-	content := "---\ndescription: " + strings.Repeat("x", 600) + "\ndocument_id: " + f.docID + "\ntitle: Test Doc\nversion: \"1.0\"\nstatus: draft\n---\ntext\n"
-	if _, err := f.st.CommitFile(abs, []byte(content), "Test", "test@example.com", "move id down"); err != nil {
-		t.Fatal(err)
-	}
-	if f.st.FindDocumentByID(f.docID) != "" {
-		t.Fatal("precondition: document still indexed")
-	}
+	hideID(f.docID)
+	hideID(g.docID)
 
 	n, _ := strconv.Atoi(pid)
 	review, err := f.s.db.GetReview(context.Background(), f.o.id, n)
@@ -192,14 +201,23 @@ func TestApprovalPolicyEnforceUnresolvedDocumentFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Merge and auto-merge run this same check.
-	if _, _, err := f.s.reviewPolicy(context.Background(), f.o.id, review, nil, nil); err == nil {
-		t.Error("policy check for an unresolved document = no error, want a refusal")
+	if _, _, err := f.s.reviewPolicy(context.Background(), f.o.id, review, nil, nil); !errors.Is(err, errReviewDocumentNotFound) {
+		t.Errorf("policy check for an unresolved document = %v, want errReviewDocumentNotFound", err)
 	}
-	if ps := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+pid+"/policy-status", "", "manager", f.mgr, "id", pid); ps.code < 500 {
-		t.Errorf("policy-status for an unresolved document = %d %s, want 5xx", ps.code, ps.body)
+	// The document's state, not a server failure: 409, as before the policy check
+	// refused it (the incarnation check answered the merge the same way).
+	const gone = "the document no longer exists"
+	if ps := f.call(f.s.handleReviewPolicyStatus, http.MethodGet, "/api/v1/reviews/"+pid+"/policy-status", "", "manager", f.mgr, "id", pid); ps.code != http.StatusConflict || !strings.Contains(ps.body, gone) {
+		t.Errorf("policy-status for an unresolved document = %d %s, want 409", ps.code, ps.body)
 	}
-	if a := f.acceptAndMerge(pid); a.code < 500 {
-		t.Errorf("accept-and-merge for an unresolved document = %d %s, want 5xx", a.code, a.body)
+	if m := f.mergeReviewID(rid); m.code != http.StatusConflict || !strings.Contains(m.body, gone) {
+		t.Errorf("merge for an unresolved document = %d %s, want 409", m.code, m.body)
+	}
+	if st := f.reviewStatus(rid); st != "approved" {
+		t.Errorf("review is %s after the refused merge, want approved", st)
+	}
+	if a := f.acceptAndMerge(pid); a.code != http.StatusConflict || !strings.Contains(a.body, gone) {
+		t.Errorf("accept-and-merge for an unresolved document = %d %s, want 409", a.code, a.body)
 	}
 	if st := f.reviewStatus(pid); st != "changes_requested" {
 		t.Errorf("review is %s after the refused accept-and-merge, want changes_requested", st)

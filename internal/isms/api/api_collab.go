@@ -1662,7 +1662,7 @@ func (s *Server) handleMergeReview(c echo.Context) error {
 	mergeApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
 	policyResult, _, err := s.reviewPolicy(ctx, orgID, review, assignments, mergeApprovals)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		return policyCheckError(err)
 	}
 	if policyResult != nil && !policyResult.Met {
 		return policyUnmetResponse(c, policyResult)
@@ -1743,7 +1743,7 @@ func (s *Server) handleAcceptAndMerge(c echo.Context) error {
 	existingApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
 	policyResult, _, policyErr := s.reviewPolicy(ctx, orgID, review, asIfAccepted, existingApprovals)
 	if policyErr != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, policyErr.Error())
+		return policyCheckError(policyErr)
 	}
 	if policyResult != nil && !policyResult.Met {
 		return policyUnmetResponse(c, policyResult)

@@ -1,6 +1,10 @@
 package db
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
 
 func TestPolicyMatches(t *testing.T) {
 	tests := []struct {
@@ -76,6 +80,12 @@ func TestPolicyMatches(t *testing.T) {
 			want:         true,
 		},
 		{
+			name:         "documented folder form matches the repo path",
+			pattern:      "iso27001/clauses",
+			documentPath: "documents/iso27001/clauses/4-1.md",
+			want:         true,
+		},
+		{
 			name:         "empty pattern does not match non-empty path",
 			pattern:      "",
 			documentPath: "policies/access-control.md",
@@ -96,64 +106,6 @@ func TestPolicyMatches(t *testing.T) {
 				t.Errorf("policyMatches(%q, %q) = %v, want %v", tt.pattern, tt.documentPath, got, tt.want)
 			}
 		})
-	}
-}
-
-// EvaluatePolicy is extracted pure logic for testing CheckReviewPolicy decisions
-// without a database. It mirrors the logic in CheckReviewPolicy after the DB calls.
-type policyInput struct {
-	policy     ApprovalPolicy
-	approvedBy map[string]bool   // unique approvers
-	humanFlags map[string]bool   // email → is human (true) or agent (false)
-	userRoles  map[string]string // email → org role
-}
-
-func evaluatePolicy(in policyInput) *PolicyStatus {
-	approvalCount := len(in.approvedBy)
-	humanApproved := false
-	rolesSatisfied := map[string]bool{}
-	usersSatisfied := map[string]bool{}
-
-	for email := range in.approvedBy {
-		if in.humanFlags[email] {
-			humanApproved = true
-		}
-		if role, ok := in.userRoles[email]; ok {
-			rolesSatisfied[role] = true
-		}
-		usersSatisfied[email] = true
-	}
-
-	met := true
-	if approvalCount < in.policy.MinApprovals {
-		met = false
-	}
-	for _, role := range in.policy.RequiredRoles {
-		if !rolesSatisfied[role] {
-			met = false
-		}
-	}
-	for _, email := range in.policy.RequiredUsers {
-		if !usersSatisfied[email] {
-			met = false
-		}
-	}
-	if in.policy.RequireHuman && !humanApproved {
-		met = false
-	}
-
-	canAutoMerge := met && in.policy.AutoMerge
-
-	return &PolicyStatus{
-		PolicyID:      in.policy.ID,
-		PolicyName:    in.policy.Name,
-		Met:           met,
-		RequireHuman:  in.policy.RequireHuman,
-		AutoMerge:     in.policy.AutoMerge,
-		HumanApproved: humanApproved,
-		Approvals:     approvalCount,
-		MinApprovals:  in.policy.MinApprovals,
-		CanAutoMerge:  canAutoMerge,
 	}
 }
 
@@ -648,5 +600,163 @@ func TestEvaluatePolicy_DeduplicatesApprovers(t *testing.T) {
 	}
 	if result.Approvals != 1 {
 		t.Errorf("Approvals = %d, want 1", result.Approvals)
+	}
+}
+
+// The server hands the repo-relative path (documents/<template>/...); patterns
+// are written as the folder path under documents/, with or without the prefix.
+func TestPolicyMatchesRepoPath(t *testing.T) {
+	const path = "documents/iso27001/clauses/4-1.md"
+	for _, pattern := range []string{
+		"iso27001/clauses", "iso27001/clauses/", "/iso27001/clauses", "./iso27001/clauses",
+		"documents/iso27001/clauses", "iso27001/clauses/*", "ISO27001/Clauses", "iso27001",
+		"*", "documents", "documents/*", " iso27001\\clauses ", "iso27001//clauses",
+	} {
+		if !policyMatches(pattern, path) {
+			t.Errorf("policyMatches(%q, %q) = false, want true", pattern, path)
+		}
+	}
+	for _, pattern := range []string{
+		"iso27001/clause", "iso27001/clauses-old", "clauses", "iso27001/policies",
+	} {
+		if policyMatches(pattern, path) {
+			t.Errorf("policyMatches(%q, %q) = true, want false", pattern, path)
+		}
+	}
+}
+
+func TestMostSpecificPolicy(t *testing.T) {
+	p := func(id int, pattern string) ApprovalPolicy { return ApprovalPolicy{ID: id, PathPattern: pattern} }
+	tests := []struct {
+		name     string
+		policies []ApprovalPolicy
+		wantID   int
+	}{
+		{"deeper documents form beats shorter folder", []ApprovalPolicy{p(1, "iso27001"), p(2, "documents/iso27001/clauses")}, 2},
+		{"deeper folder beats wildcard", []ApprovalPolicy{p(1, "*"), p(2, "iso27001/clauses")}, 2},
+		{"wildcard listed last still loses", []ApprovalPolicy{p(1, "iso27001/clauses"), p(2, "*")}, 1},
+		{"documents/ prefix does not add depth", []ApprovalPolicy{p(1, "documents/iso27001"), p(2, "iso27001/clauses")}, 2},
+		{"trailing wildcard does not add depth", []ApprovalPolicy{p(1, "iso27001/*"), p(2, "iso27001/clauses")}, 2},
+		{"equal specificity picks the lowest id", []ApprovalPolicy{p(7, "iso27001/clauses"), p(3, "documents/iso27001/clauses"), p(5, "ISO27001/Clauses/")}, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mostSpecificPolicy(tt.policies); got == nil || got.ID != tt.wantID {
+				t.Errorf("mostSpecificPolicy picked %+v, want id %d", got, tt.wantID)
+			}
+		})
+	}
+}
+
+func TestApproverSetOneKeyPerPerson(t *testing.T) {
+	got := approverSet(
+		[]ReviewAssignment{{Reviewer: "Bob@Example.com", Status: "approved"}, {Reviewer: "Pending@Example.com", Status: "pending"}},
+		[]Approval{{ApprovedBy: "bob@example.com", Decision: "approved"}, {ApprovedBy: "Carol@Example.com", Decision: "approved"}, {ApprovedBy: "dave@example.com", Decision: "changes_requested"}},
+	)
+	if len(got) != 2 || !got["bob@example.com"] || !got["carol@example.com"] {
+		t.Errorf("approverSet = %v, want bob and carol once each", got)
+	}
+}
+
+func TestEvaluatePolicy_MixedCaseRequiredUser(t *testing.T) {
+	result := evaluatePolicy(policyInput{
+		policy:     ApprovalPolicy{ID: 1, MinApprovals: 1, RequiredUsers: []string{"Alice@Example.com"}},
+		approvedBy: map[string]bool{"alice@example.com": true},
+		humanFlags: map[string]bool{"alice@example.com": true},
+		userRoles:  map[string]string{},
+	})
+	if !result.Met {
+		t.Error("required user stored as Alice@Example.com must be satisfied by alice@example.com")
+	}
+}
+
+func TestEvaluatePolicy_AssignmentAndRecordCountOnce(t *testing.T) {
+	approvedBy := approverSet(
+		[]ReviewAssignment{{Reviewer: "Bob@Example.com", Status: "approved"}},
+		[]Approval{{ApprovedBy: "bob@example.com", Decision: "approved"}},
+	)
+	result := evaluatePolicy(policyInput{
+		policy:     ApprovalPolicy{ID: 1, MinApprovals: 2},
+		approvedBy: approvedBy,
+		humanFlags: map[string]bool{"bob@example.com": true},
+		userRoles:  map[string]string{},
+	})
+	if result.Approvals != 1 || result.Met {
+		t.Errorf("Approvals = %d, Met = %v; one person must count once", result.Approvals, result.Met)
+	}
+}
+
+func TestValidatePolicyPattern(t *testing.T) {
+	ok := map[string]string{
+		"iso27001/clauses": "iso27001/clauses", " ./Documents/ISO27001\\Clauses/* ": "iso27001/clauses",
+		"*": "*", "documents": "*", "documents/*": "*", "/iso27001/": "iso27001", "iso27001//clauses": "iso27001/clauses",
+	}
+	for in, want := range ok {
+		if got, err := ValidatePolicyPattern(in); err != nil || got != want {
+			t.Errorf("ValidatePolicyPattern(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "  ", "/", "./", "..", "a/../b", "documents/../x", "iso*", "a/*/b", "*/x", "**", "a/**"} {
+		if got, err := ValidatePolicyPattern(in); err == nil {
+			t.Errorf("ValidatePolicyPattern(%q) = %q, want an error", in, got)
+		}
+	}
+	// A folder called documents directly under documents/ has its own error, so the
+	// admin is told why.
+	for _, in := range []string{"documents/documents", "Documents/DOCUMENTS/x", "/documents/documents/"} {
+		if got, err := ValidatePolicyPattern(in); !errors.Is(err, ErrPolicyPatternDocumentsFolder) {
+			t.Errorf("ValidatePolicyPattern(%q) = %q, %v; want ErrPolicyPatternDocumentsFolder", in, got, err)
+		}
+	}
+}
+
+func TestNormalizePolicyRoles(t *testing.T) {
+	got, err := NormalizePolicyRoles([]string{" Manager ", "manager", "", "ADMIN", "reader", "contributor"})
+	if err != nil || strings.Join(got, ",") != "manager,admin,reader,contributor" {
+		t.Errorf("NormalizePolicyRoles = %v, %v; want manager,admin,reader,contributor", got, err)
+	}
+	if got, err := NormalizePolicyRoles(nil); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("NormalizePolicyRoles(nil) = %#v, %v; want an empty, non-nil list", got, err)
+	}
+	for _, bad := range []string{"managers", "Owner", "auditor"} {
+		var unknown *UnknownPolicyRoleError
+		if _, err := NormalizePolicyRoles([]string{"manager", bad}); !errors.As(err, &unknown) || unknown.Role != strings.ToLower(bad) {
+			t.Errorf("NormalizePolicyRoles(%q) error = %v, want UnknownPolicyRoleError for %q", bad, err, strings.ToLower(bad))
+		}
+	}
+}
+
+func TestEvaluatePolicy_MixedCaseRequiredRole(t *testing.T) {
+	// A row saved before roles were normalized.
+	result := evaluatePolicy(policyInput{
+		policy:     ApprovalPolicy{ID: 1, MinApprovals: 1, RequiredRoles: []string{" Manager "}},
+		approvedBy: map[string]bool{"mgr@example.com": true},
+		humanFlags: map[string]bool{"mgr@example.com": true},
+		userRoles:  map[string]string{"mgr@example.com": "manager"},
+	})
+	if !result.Met || len(result.MissingRoles) != 0 {
+		t.Errorf("Met = %v, MissingRoles = %v; a role stored as Manager must be satisfied by a manager", result.Met, result.MissingRoles)
+	}
+}
+
+func TestEvaluatePolicy_MissingRequirementsAndPattern(t *testing.T) {
+	result := evaluatePolicy(policyInput{
+		policy: ApprovalPolicy{ID: 1, PathPattern: "iso27001/clauses", MinApprovals: 1,
+			RequiredRoles: []string{"admin", "manager"}, RequiredUsers: []string{"CISO@Example.com", "alice@example.com"}},
+		approvedBy: map[string]bool{"alice@example.com": true},
+		humanFlags: map[string]bool{"alice@example.com": true},
+		userRoles:  map[string]string{"alice@example.com": "manager"},
+	})
+	if result.PathPattern != "iso27001/clauses" {
+		t.Errorf("PathPattern = %q", result.PathPattern)
+	}
+	if got := strings.Join(result.MissingUsers, ","); got != "ciso@example.com" {
+		t.Errorf("MissingUsers = %q, want ciso@example.com", got)
+	}
+	if got := strings.Join(result.MissingRoles, ","); got != "admin" {
+		t.Errorf("MissingRoles = %q, want admin", got)
+	}
+	if result.Met {
+		t.Error("Met = true with a required user and role missing")
 	}
 }

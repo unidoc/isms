@@ -1434,35 +1434,39 @@ func (s *Server) handleReviewApprove(c echo.Context) error {
 	// Auto-merge check: if policy allows and all requirements met, trigger merge
 	autoMerged := false
 	if newStatus == "approved" {
-		if st, stErr := s.storeForOrg(ctx, orgID); stErr == nil {
-			docPath := resolveDocPathFromStore(st, review.DocumentID)
-			if docPath != "" {
-				autoMergeApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
-				policyStatus, _ := s.db.CheckReviewPolicy(ctx, orgID, docPath, assignments, autoMergeApprovals...)
-				if policyStatus != nil && policyStatus.CanAutoMerge {
-					// Trigger merge as system actor
-					if mergeErr := s.performMerge(ctx, orgID, id, review, "system (auto-merge)"); mergeErr == nil {
-						autoMerged = true
-					} else {
-						s.logAndNotify(ctx, orgID, &db.Activity{
-							DocumentID: review.DocumentID,
-							ReviewID:   &id,
-							Actor:      "system",
-							Action:     "auto_merge_failed",
-							Detail:     fmt.Sprintf("Auto-merge failed for review #%d: %v", id, mergeErr),
-						})
-					}
-					if autoMerged {
-						s.logAndNotify(ctx, orgID, &db.Activity{
-							DocumentID: review.DocumentID,
-							ReviewID:   &id,
-							Actor:      "system",
-							Action:     "review_auto_merged",
-							Detail:     fmt.Sprintf("Review #%d auto-merged: policy '%s' satisfied", id, policyStatus.PolicyName),
-						})
-					}
-				}
+		autoMergeApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
+		// A check that cannot run skips the auto-merge; the decision stays recorded.
+		policyStatus, _, policyErr := s.reviewPolicy(ctx, orgID, review, assignments, autoMergeApprovals)
+		if policyErr == nil && policyStatus != nil && policyStatus.CanAutoMerge {
+			// Trigger merge as system actor
+			if mergeErr := s.performMerge(ctx, orgID, id, review, "system (auto-merge)"); mergeErr == nil {
+				autoMerged = true
+			} else {
+				s.logAndNotify(ctx, orgID, &db.Activity{
+					DocumentID: review.DocumentID,
+					ReviewID:   &id,
+					Actor:      "system",
+					Action:     "auto_merge_failed",
+					Detail:     fmt.Sprintf("Auto-merge failed for review #%d: %v", id, mergeErr),
+				})
 			}
+			if autoMerged {
+				s.logAndNotify(ctx, orgID, &db.Activity{
+					DocumentID: review.DocumentID,
+					ReviewID:   &id,
+					Actor:      "system",
+					Action:     "review_auto_merged",
+					Detail:     fmt.Sprintf("Review #%d auto-merged: policy '%s' satisfied", id, policyStatus.PolicyName),
+				})
+			}
+		} else if policyErr != nil {
+			s.logAndNotify(ctx, orgID, &db.Activity{
+				DocumentID: review.DocumentID,
+				ReviewID:   &id,
+				Actor:      "system",
+				Action:     "auto_merge_failed",
+				Detail:     fmt.Sprintf("Auto-merge skipped for review #%d: %v", id, policyErr),
+			})
 		}
 	}
 
@@ -1656,29 +1660,16 @@ func (s *Server) handleMergeReview(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "review must be approved before merging")
 	}
 
-	// Enforce approval policies before manual merge
-	// Enforce approval policies using canonical check (same as auto-merge)
-	if st, stErr := s.storeForOrg(ctx, orgID); stErr == nil {
-		policyDocPath := resolveDocPathFromStore(st, review.DocumentID)
-		if policyDocPath == "" {
-			policyDocPath = review.DocumentID
-		}
-		assignments, _ := s.db.ListAssignmentsForReview(ctx, orgID, id)
-		mergeApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
-		policyResult, _ := s.db.CheckReviewPolicy(ctx, orgID, policyDocPath, assignments, mergeApprovals...)
-		if policyResult != nil && !policyResult.Met {
-			var details []string
-			if policyResult.Approvals < policyResult.MinApprovals {
-				details = append(details, fmt.Sprintf("need %d approval(s), have %d", policyResult.MinApprovals, policyResult.Approvals))
-			}
-			if policyResult.RequireHuman && !policyResult.HumanApproved {
-				details = append(details, "at least one human approval is required")
-			}
-			return c.JSON(http.StatusForbidden, map[string]interface{}{
-				"error":   "approval policy requirements not met",
-				"details": details,
-			})
-		}
+	// Enforce approval policies using the canonical check (same as auto-merge); a
+	// check that cannot run refuses the merge.
+	assignments, _ := s.db.ListAssignmentsForReview(ctx, orgID, id)
+	mergeApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
+	policyResult, _, err := s.reviewPolicy(ctx, orgID, review, assignments, mergeApprovals)
+	if err != nil {
+		return policyCheckError(err)
+	}
+	if policyResult != nil && !policyResult.Met {
+		return policyUnmetResponse(c, policyResult)
 	}
 
 	if err := s.performMerge(ctx, orgID, id, review, actor); err != nil {
@@ -1745,6 +1736,24 @@ func (s *Server) handleAcceptAndMerge(c echo.Context) error {
 	}
 	if !hasProposed {
 		return echo.NewHTTPError(http.StatusBadRequest, "no proposed revision to accept")
+	}
+
+	// The accepted proposal counts as that reviewer's approval when the policy is checked.
+	// Nothing is written when it is not met.
+	asIfAccepted := make([]db.ReviewAssignment, len(assignments))
+	copy(asIfAccepted, assignments)
+	for i := range asIfAccepted {
+		if asIfAccepted[i].Status == "proposed_revision" {
+			asIfAccepted[i].Status = "approved"
+		}
+	}
+	existingApprovals, _ := s.db.ApprovalsForReview(ctx, orgID, id)
+	policyResult, _, policyErr := s.reviewPolicy(ctx, orgID, review, asIfAccepted, existingApprovals)
+	if policyErr != nil {
+		return policyCheckError(policyErr)
+	}
+	if policyResult != nil && !policyResult.Met {
+		return policyUnmetResponse(c, policyResult)
 	}
 
 	// The proposal and every other approval that counts must be on the text

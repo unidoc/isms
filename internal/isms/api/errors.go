@@ -154,6 +154,16 @@ const (
 	CodeBrandingSVGInvalid = "branding_svg_invalid"
 	CodeBrandingLogoFormat = "branding_logo_format"
 
+	// Approval policy: the path pattern has a ".." segment or a "*" other than as
+	// the whole pattern or a trailing "/*".
+	CodePolicyPatternInvalid = "policy_pattern_invalid"
+	// Approval policy: the path pattern names a folder called "documents" directly
+	// under documents/, which cannot be told apart from the documents/ prefix.
+	CodePolicyPatternDocumentsFolder = "policy_pattern_documents_folder"
+	// Approval policy: a required role is not admin, manager, contributor or
+	// reader; {value} is the role as normalized (trimmed, lowercase).
+	CodePolicyRoleInvalid = "policy_role_invalid"
+
 	// Trust center.
 	CodeTrustNoApprovedVersion = "trust_no_approved_version"
 	CodeTrustDocumentRetired   = "trust_document_retired"
@@ -302,6 +312,9 @@ var errorMessages = map[string]string{
 	CodeExportDiagramInvalid:               "diagram pictures must be PNG files: at most 50, each at most 4000 x 4000 pixels and 2 MiB, 8 MiB in all",
 	CodeBrandingSVGInvalid:                 "the SVG file could not be read; export it again as plain SVG (no DTD) and upload it again",
 	CodeBrandingLogoFormat:                 "the logo must be a PNG or SVG file",
+	CodePolicyPatternInvalid:               "the path pattern may not contain .. and may only use * as the whole pattern or as a trailing /*",
+	CodePolicyPatternDocumentsFolder:       "a path pattern cannot name a top-level folder called documents (it reads as the documents/ prefix); rename that folder to give it a policy",
+	CodePolicyRoleInvalid:                  "{value} is not a role: use admin, manager, contributor or reader",
 	CodeDocumentNotApproved:                "only approved documents can be confirmed — a document that has changed since its approval needs a full review",
 	CodeTrustNoApprovedVersion:             "this document has no approved version to publish",
 	CodeTrustDocumentRetired:               "a retired document cannot be published",

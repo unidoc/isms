@@ -143,3 +143,152 @@ test('the editor keeps a table whole when a code block in a cell has an empty li
   assert.equal(htmlToMarkdown(reloaded.getHTML()), md)
   reloaded.destroy()
 })
+
+// Text in angle brackets typed in the editor used to be stored as an HTML tag:
+// hidden on the page, and deleted from the file by the next save (#609).
+async function editorFor() {
+  const { Editor } = await import('@tiptap/core')
+  const { default: StarterKit } = await import('@tiptap/starter-kit')
+  const { default: CodeBlock } = await import('@tiptap/extension-code-block')
+  const { Table, TableRow, TableHeader, TableCell } = await import('@tiptap/extension-table')
+  const { default: Highlight } = await import('@tiptap/extension-highlight')
+  const { TextStyle } = await import('@tiptap/extension-text-style')
+  const { default: Color } = await import('@tiptap/extension-color')
+  const { default: Link } = await import('@tiptap/extension-link')
+  return content => new Editor({
+    extensions: [
+      StarterKit.configure({ heading: { levels: [1, 2, 3, 4] }, codeBlock: false }),
+      CodeBlock, Table, TableRow, TableHeader, TableCell,
+      Highlight.configure({ multicolor: true }), TextStyle, Color,
+      Link.configure({ openOnClick: false }),
+    ],
+    content,
+  })
+}
+
+// Saves what an editor holds, reopens it and saves again, twice. The text the
+// editor shows and the stored markdown must not move after the first save.
+// `settles` is how many reloads may still change the markdown (never the text):
+// a bare email or address becomes a link on reload, turndown escapes a ">" that
+// starts a text node, and a link's address is encoded on the reload after.
+async function roundTrip(content, { settles = 0 } = {}) {
+  const make = await editorFor()
+  const snapshot = editor => ({
+    text: editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n'),
+    md: htmlToMarkdown(editor.getHTML()),
+    html: editor.getHTML(),
+  })
+  let editor = make(content)
+  const first = snapshot(editor)
+  editor.destroy()
+  let saved = first.md
+  for (let i = 0; i < settles + 2; i++) {
+    editor = make(markdownToHtml(saved))
+    const next = snapshot(editor)
+    editor.destroy()
+    assert.equal(next.text, first.text, `text after save ${i + 1}: ${saved}`)
+    if (i >= settles) assert.equal(next.md, saved, `markdown after save ${i + 1}`)
+    saved = next.md
+  }
+  return first
+}
+
+const typed = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+for (const text of [
+  'Send to <company name> today',
+  'use List<String> and Map<K, V>',
+  'a </b> c',
+  '<!-- c -->',
+  '<company>',
+  'x < 5 and y > 3',
+  'a<b',
+  'ends with <',
+  'path \\<x>',
+  'a <?php x ?> <!DOCTYPE html> b',
+  '<img src=x onerror=alert(1)>',
+  '<script>alert(1)</script>',
+  'see <a href="https://a.example/x">y</a>',
+  '<mailto:a@b.example> <tel:123> <javascript:alert(1)> <data:text/html,x>',
+  'write <a@b.example> now',
+]) {
+  test(`keeps typed text: ${text}`, async () => {
+    const saved = await roundTrip(`<p>${typed(text)}</p>`, { settles: text.includes('@') ? 1 : text.includes('://') ? 2 : 0 })
+    assert.equal(saved.text, text)
+    const box = document.createElement('template')
+    box.innerHTML = markdownToHtml(saved.md)
+    assert.equal(box.content.querySelector('img, script, company, string'), null)
+  })
+}
+
+for (const [name, content, text] of [
+  ['link text', '<p><a href="https://a.example/x">&lt;company&gt;</a></p>', '<company>'],
+  ['a heading', '<h2>About &lt;company&gt;</h2>', 'About <company>'],
+  ['a list item', '<ul><li><p>&lt;company&gt;</p></li></ul>', '<company>'],
+  ['a blockquote', '<blockquote><p>&lt;company&gt;</p></blockquote>', '<company>'],
+  ['a table cell', '<table><tbody><tr><td><p>&lt;company&gt;</p></td></tr></tbody></table>', '<company>'],
+  // Colour, highlight and underline are dropped on save, splitting "<" from the word.
+  ['a highlighted word', '<p>&lt;<mark>company</mark>&gt;</p>', '<company>'],
+  ['a coloured word', '<p>&lt;<span style="color: red">company</span>&gt;</p>', '<company>'],
+  ['an underlined word', '<p>&lt;<u>company</u>&gt;</p>', '<company>'],
+  ['a bold word', '<p>&lt;<strong>company</strong>&gt;</p>', '<company>'],
+  // The closing ">" is in the same run as the word, so "<" alone must be escaped.
+  ['a highlighted word and its bracket', '<p>&lt;<mark>company&gt;</mark></p>', '<company>'],
+]) {
+  test(`keeps angle brackets around ${name}`, async () => {
+    const saved = await roundTrip(content, { settles: name.includes('word') ? 1 : 0 })
+    assert.ok(saved.text.includes(text), `${saved.text} / ${saved.md}`)
+  })
+}
+
+test('keeps a web address in angle brackets as a link', () => {
+  for (const address of ['http://a.example/x', 'https://a.example/x', 'ftp://a.example/x', 'HTTPS://A.EXAMPLE']) {
+    const md = htmlToMarkdown(`<p>see &lt;${address}&gt; now</p>`)
+    assert.equal(md, `see <${address}> now`)
+    assert.match(markdownToHtml(md), new RegExp(`<a href="${address}">${address}</a> now`))
+  }
+})
+
+test('keeps an address that formatting splits from its brackets', async () => {
+  const saved = await roundTrip('<p>&lt;<a href="https://a.example/x">https://a.example/x</a>&gt;</p>')
+  assert.equal(saved.text, '<https://a.example/x>')
+})
+
+// marked's bare-address rule runs up to the next "<" and would take the
+// backslash of "\\<" with it, leaving a real tag.
+for (const text of [
+  'GET https://a.example/users/<id> now',
+  'www.a.example/<br>',
+  'https://a.example/a<b<c>',
+]) {
+  test(`keeps brackets that follow a bare address: ${text}`, async () => {
+    const saved = await roundTrip(`<p>${typed(text)}</p>`, { settles: 2 })
+    assert.equal(saved.text, text)
+  })
+}
+
+test('keeps typed entity text as the brackets it shows', async () => {
+  const make = await editorFor()
+  let editor = make(markdownToHtml(htmlToMarkdown('<p>&amp;lt;x&amp;gt;</p>')))
+  const md = htmlToMarkdown(editor.getHTML())
+  editor.destroy()
+  assert.equal(md, '\\<x>')
+  assert.equal((await roundTrip(markdownToHtml(md))).text, '<x>')
+})
+
+test('leaves code, Mermaid and text without tags unchanged', () => {
+  for (const md of [
+    'Use `List<String>` here',
+    '```\n<company> \\<x>\n```',
+    '```mermaid\nflowchart LR\n  A["<br/>"] --> B\n```',
+    'x < 5 and y > 3, a <= b <- c',
+  ]) {
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), md)
+  }
+})
+
+test('sameMarkdown keeps an untouched field with angle brackets unchanged', () => {
+  for (const stored of ['Send to <company name>', 'Send to \\<company name>', '<company>\nmore', 'List<String>']) {
+    assert.equal(sameMarkdown(htmlToMarkdown(markdownToHtml(stored)), stored), true, stored)
+  }
+})

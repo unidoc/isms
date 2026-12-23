@@ -92,9 +92,17 @@ for (const [parser, parse] of parsers) {
     assert.match(dom_(parse(md)).textContent, /kept/, parse(md))
   })
 
+  // The HTML parser reads SVG and MathML by other rules than the scan.
+  test(`${parser}: leaves a raw HTML block holding SVG or MathML as it was`, () => {
+    for (const md of ['<div>\n<x><svg></x><td>a</td>\n</div>', '<div>\n<math><![CDATA[<x>]]> <company>\n</div>']) {
+      assert.equal(parse(md), new Marked({ breaks: true }).parse(md))
+    }
+  })
+
   test(`${parser}: adds no element and loses no text in raw HTML`, () => {
     const parts = ['<b ', '<x>', '<company', '<y name', '</x>', 'text', ' ', '"', "'", '=', '>', '<', '</', '<a t="', '<!-- ', '-->', '<!', '<?',
-      '<td>', '<table>', '\n', 'img src=q', '<img src=q>', ' u="', '<title>', '</title>', '<style>', '<noscript>', '<plaintext>', '/']
+      '<td>', '<table>', '\n', 'img src=q', '<img src=q>', ' u="', '<title>', '</title>', '<style>', '<noscript>', '<plaintext>', '/',
+      '<svg>', '</svg>', '<math>', '<![CDATA[', ']]>']
     let seed = 609
     const random = n => (seed = (seed * 48271) % 2147483647) % n
     const counts = root => [...root.querySelectorAll('*')].reduce((all, el) => all.set(el.localName, (all.get(el.localName) || 0) + 1), new Map())

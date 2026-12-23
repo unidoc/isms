@@ -37,9 +37,12 @@ const ELEMENTS = new Set([
 //  2. CDATA, which ends at the first ">" outside SVG, and any of those open;
 //  3. a script-like element with its content, left alone;
 //  4. a tag: name, attributes as the parser splits them, and ">" or the end.
-// No branch can fail once it has started, so the scan stays linear. Inside SVG
-// and MathML the parser differs; the output is sanitized there as everywhere.
+// No branch can fail once it has started, so the scan stays linear.
 const MARKUP = /(<!--(?:-?>|[\s\S]*?--!?>)|<(?:!(?!--|\[CDATA\[)|\?|\/(?![a-z]))[^>]*>)|<!\[CDATA\[[^>]*>?|<!--[\s\S]*$|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*$|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>])[\s\S]*?(?:<\/\2(?=[\s/>])[^<>]*>|$)|<\/?([a-z][^\s/>]*)((?:[\s/]|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*)(>|$)/gi
+
+// Inside SVG and MathML the parser reads tags and CDATA by other rules, so a
+// raw HTML block that holds either is left as it is.
+const FOREIGN = /<(?:svg|math)(?=[\s/>])/i
 
 // An unknown tag alone on its line: what starts marked's last kind of HTML
 // block, without a value attribute. Bounded by the line, unlike marked's rule.
@@ -86,7 +89,8 @@ export function unknownTagsAsText({ onShown = () => {}, dropComments = false } =
       },
     },
     renderer: {
-      html({ text }) {
+      html({ text, block }) {
+        if (block && FOREIGN.test(text)) return text
         const shown = text.replace(MARKUP, (match, invisible, rawText, name, attributes, end) => {
           if (invisible) return dropComments ? '</>' : match
           return name ? showTag(match, name, attributes, end) : match

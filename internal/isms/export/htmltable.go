@@ -21,8 +21,10 @@ import (
 // HTML5 and never reports an error, so it would silently close a truncated table
 // and move stray text out of it; the guards below catch both before it is used.
 
-// Spans beyond this are clamped: a hostile colspan cannot allocate a huge grid.
-const maxSpan = 50
+// A column span beyond this is clamped: a hostile colspan cannot allocate a huge
+// grid. A row span is only clamped to the table's rows, which maxGridCells
+// bounds: a lower limit would shift the rows below into the cell's column.
+const maxColSpan = 50
 
 // maxCols and maxGridCells bound the grid of one table.
 const (
@@ -181,7 +183,7 @@ func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 			// A cell never covers a slot that is already taken: its column span
 			// stops at the first one in its row, and its row span at the first
 			// row where one of its slots is taken. So no two cells overlap.
-			cs := spanAttr(hc.n, "colspan")
+			cs := min(spanAttr(hc.n, "colspan"), maxColSpan)
 			for k := 1; k < cs; k++ {
 				if c+k < len(taken[r]) && taken[r][c+k] {
 					cs = k
@@ -244,8 +246,8 @@ func allTh(row []hcell) bool {
 	return len(row) > 0
 }
 
-// spanAttr reads colspan or rowspan: a whole number, clamped to 1..maxSpan;
-// anything else is 1.
+// spanAttr reads colspan or rowspan: a whole number of at least 1; anything
+// else is 1. The caller clamps it.
 func spanAttr(n *html.Node, key string) int {
 	for _, a := range n.Attr {
 		if a.Key == key {
@@ -253,7 +255,7 @@ func spanAttr(n *html.Node, key string) int {
 			if err != nil || v < 1 {
 				return 1
 			}
-			return min(v, maxSpan)
+			return v
 		}
 	}
 	return 1

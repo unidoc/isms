@@ -310,7 +310,7 @@ func TestTrustContentEditorTables(t *testing.T) {
 			editorTd("<p>"+strings.Repeat("a", 100)+"<br>"+strings.Repeat("b", 100)+"</p>"),
 			editorTd("<p><code>"+strings.Repeat("c", 100)+"</code></p>"),
 		))
-		c, warns, _ := parseTrustCard("- T\n\n  "+long+"\n", tcPolicy())
+		c, warns, _ := parseTrustCard("- "+long+"\n", tcPolicy())
 		if c == nil || len(c.Items) != 1 {
 			t.Fatalf("content %+v", c)
 		}
@@ -318,8 +318,105 @@ func TestTrustContentEditorTables(t *testing.T) {
 			t.Fatalf("warnings = %+v item %+v", warns, c.Items[0])
 		}
 		// The cut is at a word boundary: a line break and a cell boundary are spaces.
-		if want := "T " + strings.Repeat("a", 100) + " " + strings.Repeat("b", 100) + "..."; c.Items[0].HTML != want {
+		if want := strings.Repeat("a", 100) + " " + strings.Repeat("b", 100) + "..."; c.Items[0].HTML != want {
 			t.Errorf("html = %q", c.Items[0].HTML)
+		}
+	})
+}
+
+// l. a table that takes a piece over its cap is left out; the text around it
+// stays as it would be without the table.
+func TestTrustContentEditorTablesOverCap(t *testing.T) {
+	// table is rows of two cells, each cell about size characters.
+	table := func(rows, size int) string {
+		cell := "<p>" + strings.Repeat("word ", size/5) + "</p>"
+		out := []string{}
+		for range rows {
+			out = append(out, editorRow(editorTd(cell), editorTd(cell)))
+		}
+		return editorTable(out...)
+	}
+	const text = "Our **regions**, see [policy](/documents/pub-doc)"
+	linked := editorCell(`<p><a href="/documents/pub-doc">policy</a> ` + strings.Repeat("word ", 700) + "</p>")
+
+	// Each kind wraps a piece and reads back its HTML.
+	kinds := []struct {
+		name, what string
+		max        int
+		parse      func(piece string) (string, []trustWarning, *trustCardSource)
+	}{
+		{"card", "item", trustCardItemMaxChars, func(piece string) (string, []trustWarning, *trustCardSource) {
+			c, w, reason := parseTrustCard("- "+strings.ReplaceAll(piece, "\n", "\n  ")+"\n", tcPolicy())
+			if reason != "" || len(c.Items) != 1 {
+				t.Fatalf("reason %q content %+v", reason, c)
+			}
+			return c.Items[0].HTML, w, c.Items[0].Source
+		}},
+		{"faq", "answer", trustAnswerMaxChars, func(piece string) (string, []trustWarning, *trustCardSource) {
+			c, w, reason := parseTrustFAQ("## Q?\n\n"+piece+"\n", tcPolicy())
+			if reason != "" || len(c.Entries) != 1 {
+				t.Fatalf("reason %q content %+v", reason, c)
+			}
+			return c.Entries[0].HTML, w, nil
+		}},
+		{"update", "text", trustNoticeTextMaxChars, func(piece string) (string, []trustWarning, *trustCardSource) {
+			c, w, reason := parseTrustUpdates("## 2026-01-05 T\n\n"+piece+"\n", tcPolicy())
+			if reason != "" || len(c.Notices) != 1 {
+				t.Fatalf("reason %q content %+v", reason, c)
+			}
+			return c.Notices[0].HTML, w, nil
+		}},
+	}
+	for _, k := range kinds {
+		t.Run(k.name, func(t *testing.T) {
+			truncated := []trustWarning{{Code: "truncated", What: k.what, Index: 1, Max: k.max}}
+			big := table(12, k.max/20)
+			check := func(piece string, want, notWant []string) (string, *trustCardSource) {
+				h, warns, source := k.parse(piece)
+				wantContains(t, h, want, notWant)
+				if fmt.Sprint(warns) != fmt.Sprint(truncated) {
+					t.Errorf("warnings = %+v", warns)
+				}
+				return h, source
+			}
+			kept := []string{"<strong>regions</strong>", `data-trust-document="` + tcPubID + `"`}
+			_, source := check(text+"\n\n"+big+"\n\n"+big, kept, []string{"<table", "word", "raw HTML"})
+			if k.name == "card" && (source == nil || source.ID != tcPubID) {
+				t.Errorf("source = %+v", source)
+			}
+			check("> "+text+"\n>\n> "+big, append([]string{"<blockquote>"}, kept...), []string{"<table", "word"})
+
+			long := text + " " + strings.Repeat("long ", k.max/4)
+			without, _, _ := k.parse(long)
+			with, _ := check(long+"\n\n"+big, nil, []string{"<", "word"})
+			if with != without {
+				t.Errorf("with table %q\nwithout %q", with, without)
+			}
+
+			// Nothing but the table: its text is cut.
+			h, _ := check(table(12, k.max/10), []string{"word word"}, []string{"<"})
+			if !strings.HasSuffix(h, "...") {
+				t.Errorf("html = %q", h)
+			}
+		})
+	}
+
+	t.Run("card source", func(t *testing.T) {
+		c, _, _ := parseTrustCard("- Our words\n\n  "+linked+"\n", tcPolicy())
+		if c.Items[0].Source != nil {
+			t.Errorf("source from a left-out table: %+v", c.Items[0].Source)
+		}
+		c, _, _ = parseTrustCard("- "+linked+"\n", tcPolicy())
+		if s := c.Items[0].Source; s == nil || s.ID != tcPubID {
+			t.Errorf("table-only source = %+v", s)
+		}
+	})
+
+	t.Run("a pipe table is still cut as text", func(t *testing.T) {
+		pipe := "| a | b |\n|---|---|\n" + strings.Repeat("| word word | word word |\n", 20)
+		c, _, _ := parseTrustCard("- Text\n\n  "+strings.ReplaceAll(pipe, "\n", "\n  ")+"\n", tcPolicy())
+		if h := c.Items[0].HTML; strings.Contains(h, "<") || !strings.Contains(h, "word") {
+			t.Errorf("html = %q", h)
 		}
 	})
 }

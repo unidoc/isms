@@ -6171,7 +6171,7 @@ components:
             type: object
             required: [html, source]
             properties:
-              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is cut at a word boundary and sent as escaped plain text ending in `...`." }
+              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is sent without its editor tables; text still over 300, or a bullet that is only tables, is cut at a word boundary and sent as escaped plain text ending in `...`." }
               source: { type: [object, 'null'], description: "The first link in the bullet to a published trust document; null when none.", required: [id, title], properties: { id: { type: string, format: uuid }, title: { type: string } } }
         entries:
           type: array
@@ -6181,7 +6181,7 @@ components:
             required: [question, html]
             properties:
               question: { type: string, description: "Plain text, at most 200 characters (cut with `...`)." }
-              html: { type: string, description: "The answer, rendered like a document body; over 3000 characters it is escaped plain text ending in `...`." }
+              html: { type: string, description: "The answer, rendered like a document body. Over 3000 characters it is sent without its editor tables; text still over 3000, or an answer that is only tables, is escaped plain text ending in `...`." }
         notices:
           type: array
           description: "Updates only: one notice per `## YYYY-MM-DD Title` heading, newest first (equal dates keep document order), at most 100."

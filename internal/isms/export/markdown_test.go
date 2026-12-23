@@ -650,3 +650,23 @@ func TestParseHTMLTableManyTextNodesIsLinear(t *testing.T) {
 		t.Errorf("Parse took %s", el)
 	}
 }
+
+// A row span reaches as far as the table has rows: clamping it lower would move
+// the cells of the rows below it into its column.
+func TestParseHTMLTableTallRowSpan(t *testing.T) {
+	src := `<table><tr><td rowspan="60">tall</td><td>a0</td><td>b0</td></tr>` +
+		strings.Repeat("<tr><td>a</td><td>b</td></tr>", 59) + "</table>"
+	blocks, ok := HTMLTable(src, false)
+	if !ok || len(blocks) != 1 {
+		t.Fatalf("ok %v blocks %d", ok, len(blocks))
+	}
+	tb := blocks[0].(Table)
+	if tb.Cols != 3 || len(tb.Rows) != 60 || tb.Rows[0][0].RowSpan != 60 {
+		t.Fatalf("cols %d rows %d span %d", tb.Cols, len(tb.Rows), tb.Rows[0][0].RowSpan)
+	}
+	for r := 1; r < 60; r++ {
+		if len(tb.Rows[r][0].Blocks) != 0 || len(tb.Rows[r][1].Blocks) != 1 || len(tb.Rows[r][2].Blocks) != 1 {
+			t.Fatalf("row %d: %+v", r, tb.Rows[r])
+		}
+	}
+}

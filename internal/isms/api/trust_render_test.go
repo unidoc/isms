@@ -267,13 +267,48 @@ func TestRenderTrustMarkdownEditorTableFallback(t *testing.T) {
 }
 
 // The tables of one text share a cell budget: a small source cannot ask for a
-// huge page. What is over it is omitted.
+// huge page. A table over what is left is omitted, later ones that fit are
+// shown, and after a few omitted ones no more tables are read.
 func TestRenderTrustMarkdownEditorTableBudget(t *testing.T) {
-	wide := "<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", 199) + "</table>"
-	got := renderTrust(t, strings.Repeat(wide+"\n\n", 3)+editorCell("<p>small</p>"))
-	// The first fits, the second does not and ends the reading of tables.
-	if n := strings.Count(got, "<table>"); n != 1 {
-		t.Errorf("%d tables, want 1", n)
+	table := func(rows int) string {
+		return "<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", rows-1) + "</table>\n\n"
+	}
+	small := editorCell("<p>small</p>")
+	over := table(300) // 60000 slots
+	for _, tc := range []struct {
+		name  string
+		md    string
+		large int
+		small bool
+	}{
+		{"second does not fit what is left", strings.Repeat(table(200), 3), 1, true},
+		{"one over the budget", over, 0, true},
+		{"four over the budget", strings.Repeat(over, 4), 0, true},
+		{"five over the budget", strings.Repeat(over, 5), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderTrust(t, tc.md+small)
+			if shown := strings.Contains(got, "<p>small</p>"); shown != tc.small {
+				t.Errorf("small table shown = %v, want %v", shown, tc.small)
+			}
+			want := tc.large
+			if tc.small {
+				want++
+			}
+			if n := strings.Count(got, "<table>"); n != want {
+				t.Errorf("%d tables, want %d", n, want)
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableTallRowSpan(t *testing.T) {
+	md := `<table><tbody><tr><td rowspan="60"><p>tall</p></td><td><p>a0</p></td><td><p>b0</p></td></tr>` +
+		strings.Repeat("<tr><td><p>a</p></td><td><p>b</p></td></tr>", 59) + "</tbody></table>\n"
+	got := renderTrust(t, md)
+	wantContains(t, got, []string{`<td rowspan="60">`, "<tr>\n<td>\n<p>a</p>\n</td>\n<td>\n<p>b</p>\n</td>\n</tr>\n</tbody>"}, nil)
+	if n := strings.Count(got, "<td"); n != 1+60*2 {
+		t.Errorf("%d cells, want %d", n, 1+60*2)
 	}
 }
 
@@ -308,6 +343,7 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 		same("ftp://{host}/x"),
 		same("plain text, no address."),
 		same("see https://example.com/risks/RISK-1 here"),
+		{"x ftp://isms.test/r y", "x y"},
 		// Only the address goes.
 		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
 		{"https://isms.test/risks/1—after dash", "—after dash"},
@@ -337,12 +373,17 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 func TestRenderTrustMarkdownEditorTableTypedAddressesInCellsOnly(t *testing.T) {
 	for name, tc := range map[string][2]string{
 		// Paragraphs drop email addresses today; a cell must not copy that.
-		"email":                 {"<p>mail a@b.example now</p>", "mail a@b.example now"},
-		"email apex":            {"<p>mail sec@isms.test now</p>", "mail sec@isms.test now"},
-		"after a link":          {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>、次に確認</p>`, "、次に確認"},
-		"glued after a link":    {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>next</p>`, "next"},
-		"unparseable external":  {"<p>x https://example.com/%zz y</p>", "x https://example.com/%zz y"},
-		"unparseable internal":  {"<p>x https://isms.test/%zz y</p>", "x y"},
+		"email":                {"<p>mail a@b.example now</p>", "mail a@b.example now"},
+		"email apex":           {"<p>mail sec@isms.test now</p>", "mail sec@isms.test now"},
+		"after a link":         {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>、次に確認</p>`, "、次に確認"},
+		"glued after a link":   {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>next</p>`, "next"},
+		"unparseable external": {"<p>x https://example.com/%zz y</p>", "x https://example.com/%zz y"},
+		"unparseable internal": {"<p>x https://isms.test/%zz y</p>", "x y"},
+		// Only an internal host goes, whatever the scheme. A paragraph drops an
+		// external ftp address too.
+		"external ftp":          {"<p>x ftp://files.example.com/r y</p>", "x ftp://files.example.com/r y"},
+		"external ftp label":    {`<p>Get <a href="ftp://files.example.com/r">ftp://files.example.com/r</a> daily</p>`, "Get ftp://files.example.com/r daily"},
+		"internal ftp label":    {`<p>Get <a href="ftp://isms.test/r">ftp://isms.test/r</a> daily</p>`, "Get daily"},
 		"escaped internal host": {"<p>x https://a%2Eisms.test/risks y</p>", "x y"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -28,6 +28,10 @@ import (
 // few bytes of spans and empty rows cannot grow into a huge page.
 const trustTableMaxSlots = 50_000
 
+// trustTableMaxSkipped bounds the work on tables that are not shown: after this
+// many over the budget, no more tables of the text are read.
+const trustTableMaxSkipped = 5
+
 type trustTableTransformer struct{ policy trustLinkPolicy }
 
 func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
@@ -39,7 +43,7 @@ func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader,
 		}
 		return ast.WalkContinue, nil
 	})
-	budget := trustTableMaxSlots
+	budget, skipped := trustTableMaxSlots, 0
 	for _, n := range nodes {
 		var raw strings.Builder
 		for i := range n.Lines().Len() {
@@ -49,7 +53,7 @@ func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader,
 		if n.HasClosure() {
 			raw.Write(n.ClosureLine.Value(src))
 		}
-		if budget <= 0 {
+		if skipped >= trustTableMaxSkipped {
 			break
 		}
 		blocks, ok := export.HTMLTable(raw.String(), true)
@@ -69,7 +73,7 @@ func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader,
 			}
 		}
 		if slots > budget {
-			budget = 0 // later tables are not even parsed
+			skipped++
 			continue
 		}
 		budget -= slots
@@ -255,8 +259,8 @@ var trustLinkifier = parser.NewParser(
 	parser.WithInlineParsers(util.Prioritized(extension.NewLinkifyParser(), 999)),
 )
 
-// internalAddresses are the byte ranges of the URLs in s that the policy does
-// not keep, in order. Email addresses are left alone.
+// internalAddresses are the byte ranges of the URLs in s that name this
+// application, in order. Email addresses are left alone.
 func (p trustLinkPolicy) internalAddresses(s string) [][2]int {
 	src := []byte(s)
 	var out [][2]int
@@ -287,10 +291,10 @@ func (p trustLinkPolicy) internalAddresses(s string) [][2]int {
 
 // keepsTypedURL reports whether a URL typed as text stays readable. One that
 // does not parse stays unless its host is recognisably this application's.
+// Only the host decides, so an external address of any scheme stays.
 func (p trustLinkPolicy) keepsTypedURL(u string) bool {
-	if _, err := url.Parse(u); err == nil {
-		kind, _ := p.classify(u)
-		return kind == destKeep
+	if parsed, err := url.Parse(u); err == nil {
+		return !p.internalHost(parsed.Hostname())
 	}
 	_, host, _ := strings.Cut(u, "://")
 	if i := strings.IndexAny(host, "/?#"); i >= 0 {
@@ -344,8 +348,8 @@ func (p trustLinkPolicy) internalAddressesInRuns(s string, starts []int) [][2]in
 	return out
 }
 
-// dropInternalURLs removes, in place, every bare URL the policy does not keep
-// from the text of a paragraph, as the link transformer removes an internal
+// dropInternalURLs removes, in place, every bare URL of this application from
+// the text of a paragraph, as the link transformer removes an internal
 // autolink. A URL may be split over several styled runs, so adjacent runs are
 // read together; the label of a link that goes is read by itself. Code and the
 // labels of links that stay are left as written.
@@ -416,6 +420,24 @@ type trustElement struct {
 	ast.BaseBlock
 	tag        string
 	cols, rows int // spans of a cell
+	// hidden leaves the element and all in it out of the text and the output.
+	hidden bool
+}
+
+// editorTables are the tables the transformer put into nodes, as the elements
+// that wrap each of them.
+func editorTables(nodes []ast.Node) []*trustElement {
+	var out []*trustElement
+	for _, n := range nodes {
+		_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+			if e, ok := c.(*trustElement); ok && entering && e.tag == "" {
+				out = append(out, e)
+				return ast.WalkSkipChildren, nil
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	return out
 }
 
 // trustPre is a code block and trustCode a code span; unlike goldmark's own
@@ -459,6 +481,9 @@ func renderTrustTags(open, end string) renderer.NodeRendererFunc {
 
 func renderTrustElement(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
 	n := node.(*trustElement)
+	if n.hidden {
+		return ast.WalkSkipChildren, nil
+	}
 	if n.tag == "" {
 		return ast.WalkContinue, nil
 	}

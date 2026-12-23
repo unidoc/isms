@@ -10,7 +10,8 @@ globalThis.Node = dom.window.Node
 globalThis.Element = dom.window.Element
 globalThis.HTMLElement = dom.window.HTMLElement
 
-const { parseMd } = await import('../src/composables/useRenderMd.js')
+const { parseMd, renderMarkdown } = await import('../src/composables/useRenderMd.js')
+const { default: DOMPurify } = await import('dompurify')
 const { markdownToHtml, htmlToMarkdown, sameMarkdown } = await import('../src/composables/useMarkdownConvert.js')
 const { buildContentBlocks } = await import('../src/utils/contentBlocks.js')
 
@@ -51,13 +52,12 @@ for (const [parser, parse] of parsers) {
   }
 
   // Nothing here has an unknown tag to show, so marked's own output stands.
+  // The display parser also drops comments, tested further down.
   for (const md of [
     '<b>b</b><br><u>u</u> <span style="color: red">c</span> <BR/> <Details>',
     '<details><summary>s</summary>\n\nin **x**\n\n</details>',
     '<div class="diff-block-removed">\n\nold **x**\n\n</div>',
     '<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs><foreignObject><math><mfrac><mi>x</mi><mn>2</mn></mfrac></math></foreignObject></svg>',
-    '<!-- <company> -->\n**b**',
-    'a <!-- <company> --> b',
     '<div title="<company>">\nx\n</div>',
     '<company a=1>\nmore **bold**',
     'x <company data-a="1"> y',
@@ -69,6 +69,53 @@ for (const [parser, parse] of parsers) {
       assert.equal(parse(md), plain)
     })
   }
+
+  test(`${parser}: leaves a tag broken by another "<" as it was`, () => {
+    for (const md of [
+      '<table><tbody><tr><td>if a <b and <x> then kept</td><td>second</td></tr></tbody></table>',
+      '<div>\n<company <name> important text\n</div>\n\nNext',
+      '<div>\n<a < t="<x "><b u="><img src=q onerror=alert(1)>">\n</div>',
+      '<div>\n</ x <y> kept\n</div>',
+      '<div>\n<?x <y> kept\n</div>',
+    ]) {
+      // The display parser may still drop a whole "</ ...>" or "<?...>".
+      const plain = dom_(new Marked({ breaks: true }).parse(md))
+      const shown = dom_(parse(md))
+      assert.equal(shown.textContent, plain.textContent, md)
+      assert.equal(shown.querySelectorAll('*').length, plain.querySelectorAll('*').length, md)
+    }
+  })
+
+  test(`${parser}: ends CDATA where the HTML parser does`, () => {
+    // Outside SVG, CDATA ends at its first ">", so `t="` opens a real value.
+    const md = '<div>\n<![CDATA[><a t="]]><y ">kept</a>\n</div>'
+    assert.match(dom_(parse(md)).textContent, /kept/, parse(md))
+  })
+
+  test(`${parser}: adds no element and loses no text in raw HTML`, () => {
+    const parts = ['<b ', '<x>', '<company', '<y name', '</x>', 'text', ' ', '"', "'", '=', '>', '<', '</', '<a t="', '<!-- ', '-->', '<!', '<?',
+      '<td>', '<table>', '\n', 'img src=q', '<img src=q>', ' u="', '<title>', '</title>', '<style>', '<noscript>', '<plaintext>', '/']
+    let seed = 609
+    const random = n => (seed = (seed * 48271) % 2147483647) % n
+    const counts = root => [...root.querySelectorAll('*')].reduce((all, el) => all.set(el.localName, (all.get(el.localName) || 0) + 1), new Map())
+    // Counted, not ordered: text moved out of a table changes place.
+    const lost = (before, after) => {
+      const left = [...after]
+      return [...before.replace(/\s/g, '')].some(c => !left.splice(left.indexOf(c) >>> 0, 1).length)
+    }
+    for (let i = 0; i < 20000; i++) {
+      let body = ''
+      for (let n = 1 + random(12); n > 0; n--) body += parts[random(parts.length)]
+      // A blank line would end the HTML block, so none is left in it.
+      const md = `<div>\n${body.replace(/\n[ \n]*/g, '\n').replace(/^[ \n]*\n|\n$/g, '')}\n</div>`
+      const before = dom_(new Marked({ breaks: true }).parse(md))
+      const after = dom_(parse(md))
+      const had = counts(before)
+      // Text may make the parser open a formatting element again around it.
+      for (const [name, n] of counts(after)) assert.ok(had.has(name) && (n <= had.get(name) || 'ab'.includes(name)), `more <${name}>: ${JSON.stringify(md)}`)
+      assert.ok(!lost(before.textContent, after.textContent.replace(/\s/g, '')), `lost text: ${JSON.stringify(md)}`)
+    }
+  })
 
   test(`${parser}: leaves script and style content alone`, () => {
     const md = '<style>\n.x::after{content:"<company>"}\n</style>\n\n<script>\nvar s = "<company>"\n</script>'
@@ -85,6 +132,78 @@ for (const [parser, parse] of parsers) {
     ]) {
       const before = dom_(new Marked({ breaks: true }).parse(md)).querySelectorAll('img, script').length
       assert.ok(dom_(parse(md)).querySelectorAll('img, script').length <= before, parse(md))
+    }
+  })
+}
+
+// DOMPurify removes an element with no element children whose text and markup
+// both look like tags, so a comment beside a shown tag took the whole block.
+for (const md of [
+  'Send to <company name> <!-- reviewed --> today',
+  'Send to \\<company name> <!-- c --> today',
+  '# Head <company name> <!-- c -->',
+  '- item <company name> <!-- TODO -->',
+  'Send to <company name> <?php x ?> today',
+  '<div>\n<company name> <!-- c -->\n</div>',
+]) {
+  test(`a comment does not take a shown tag off the page: ${JSON.stringify(md)}`, () => {
+    assert.match(dom_(renderMarkdown(md)).textContent, /<company name>/, renderMarkdown(md))
+    const blocks = buildContentBlocks(md)
+    assert.equal(blocks.length, 1)
+    assert.match(dom_(DOMPurify.sanitize(blocks[0].html)).textContent, /<company name>/, blocks[0].html)
+  })
+}
+
+test('a dropped comment changes nothing else', () => {
+  assert.equal(parseMd('a <!-- x --> b'), '<p>a </> b</p>\n')
+  // An unclosed comment hides what follows, in later parts too.
+  for (const md of ['<div>\n<!--\n\nhidden\n\n-->\n</div>', '<div>\n<!--> shown <!-- x -->\n</div>', '<div title="<!-- x -->">\n</div>', '<style>\n<!-- x -->\n</style>']) {
+    const plain = new Marked({ breaks: true }).parse(md)
+    assert.equal(dom_(renderMarkdown(md)).textContent, dom_(DOMPurify.sanitize(plain)).textContent, md)
+  }
+  // The "<" left before a removed comment stays text.
+  assert.equal(dom_(parseMd('<div>\n<<!-- c -->img src=x>\n</div>')).querySelector('img'), null)
+  // The editor parser keeps comments.
+  assert.match(markdownToHtml('a <!-- x --> b'), /<!-- x -->/)
+})
+
+test('comments stay anchored to a block that had a comment dropped', () => {
+  const md = 'Before <!-- c --> after'
+  const [block] = buildContentBlocks(md)
+  assert.equal(block.raw, '<p>Before <!-- c --> after</p>')
+})
+
+test('a line starting with an unknown tag does not stall the parser', () => {
+  const start = performance.now()
+  for (const part of ['<x>\n# h\n', '<x>\n- a\n']) {
+    const md = part.repeat(200000 / part.length)
+    parseMd(md)
+    markdownToHtml(md)
+  }
+  assert.ok(performance.now() - start < 5000, `${performance.now() - start} ms`)
+})
+
+// marked's bare-address rule runs up to the next "<" and would take the
+// backslash of "\\<" with it, leaving a real tag.
+for (const [parser, parse] of parsers) {
+  test(`${parser}: a bare address ends before "\\<"`, () => {
+    for (const [md, text, href] of [
+      ['https://a.example/users/\\<user\\_id>/orders', 'https://a.example/users/<user_id>/orders', 'https://a.example/users/'],
+      ['www.a.example/\\<user\\_id> x', 'www.a.example/<user_id> x', 'http://www.a.example/'],
+      ['a@b.example\\<x>', 'a@b.example<x>', 'mailto:a@b.example'],
+      ['https://a.example/x)\\<br>', 'https://a.example/x)<br>', 'https://a.example/x'],
+      ['see https://a.example/\\<\\[x\\]\\*\\\\y>', 'see https://a.example/<[x]*\\y>', 'https://a.example/'],
+    ]) {
+      const box = dom_(parse(md))
+      assert.equal(box.textContent.trim(), text, parse(md))
+      assert.equal(box.querySelector('a').getAttribute('href'), href)
+    }
+  })
+
+  test(`${parser}: leaves other addresses as marked reads them`, () => {
+    for (const md of ['https://a.example/x\\\\<br> y', 'https://a.example/a\\_b\\ c', 'www.a.example/x<br>', '<https://a.example> \\<x>']) {
+      const plain = new Marked({ breaks: true }).parse(md)
+      assert.equal(parse(md), plain)
     }
   })
 }

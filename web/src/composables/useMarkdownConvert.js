@@ -73,14 +73,10 @@ function createTurndown() {
   // stored as an HTML tag and lost. Escape "<" where it could start one, and at
   // the end of a text node: the word may follow in another one, as colour and
   // highlight are dropped on save. "<https://...>" stays a markdown link:
-  // escaped, the bare-link rule would pull the ">" into the address. For the
-  // same reason it is "&lt;" after a bare address: the rule would take the
-  // backslash and leave the tag.
+  // escaped, the bare-link rule would pull the ">" into the address.
   const escapeMarkdown = td.escape
-  td.escape = text => escapeMarkdown.call(td, text).replace(
-    /<(?!(?:https?|ftp):\/\/[^\s<>]*>)(?=[a-z\/!?]|$)/gi,
-    (lt, at, all) => /(?::\/\/|www\.)\S*$/i.test(all.slice(0, at)) ? '&lt;' : '\\<',
-  )
+  td.escape = text => escapeMarkdown.call(td, text)
+    .replace(/<(?!(?:https?|ftp):\/\/[^\s<>]*>)(?=[a-z\/!?]|$)/gi, '\\<')
 
   // Always keep tables as HTML in markdown — preserves formatting, colors, and structure.
   // Pipe tables lose cell formatting, colors, and complex content.

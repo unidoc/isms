@@ -255,16 +255,26 @@ test('keeps an address that formatting splits from its brackets', async () => {
 })
 
 // marked's bare-address rule runs up to the next "<" and would take the
-// backslash of "\\<" with it, leaving a real tag.
+// backslash of "\<" with it, so the parsers end the address there instead.
 for (const text of [
-  'GET https://a.example/users/<id> now',
-  'www.a.example/<br>',
+  'GET https://a.example/users/<user_id>/orders now',
+  'www.a.example/<user_id> x',
+  'write a@b.example<x> now',
   'https://a.example/a<b<c>',
+  'www.a.example/<br>',
+  'https://a.example/<[x]*y> and https://a.example/<a\\b>',
 ]) {
-  test(`keeps brackets that follow a bare address: ${text}`, async () => {
-    const saved = await roundTrip(`<p>${typed(text)}</p>`, { settles: 2 })
-    assert.equal(saved.text, text)
-  })
+  for (const [name, content] of [
+    ['plain', `<p>${typed(text)}</p>`],
+    ['link-marked', `<p>${typed(text).replace(/(https:\/\/a\.example\/(users\/)?)/, '<a href="$1">$1</a>')}</p>`],
+  ]) {
+    test(`keeps brackets that follow a bare address, ${name}: ${text}`, async () => {
+      const saved = await roundTrip(content, { settles: 1 })
+      assert.equal(saved.text, text)
+      assert.match(saved.md, /\\</)
+      assert.doesNotMatch(saved.md, /&lt;/)
+    })
+  }
 }
 
 test('keeps typed entity text as the brackets it shows', async () => {

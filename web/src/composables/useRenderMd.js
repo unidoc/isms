@@ -24,7 +24,7 @@ import { t } from '../i18n.js'
 
 const display = new Marked({ breaks: true })
 let shownAsText = false
-display.use(unknownTagsAsText(() => { shownAsText = true }))
+display.use(unknownTagsAsText({ onShown: () => { shownAsText = true }, dropComments: true }))
 
 // Custom code-block renderer. Mermaid fences become inert escaped placeholders
 // for the post-sanitization directive; every other fence follows the existing
@@ -81,8 +81,8 @@ const codeBlocks = {
 }
 display.use(codeBlocks)
 
-// The display parser as it was before unknown tags were shown as text. Stored
-// inline comments are anchored to its HTML.
+// The display parser as it was before unknown tags were shown as text and
+// comments dropped. Stored inline comments are anchored to its HTML.
 const previous = new Marked({ breaks: true })
 previous.use(codeBlocks)
 
@@ -97,8 +97,8 @@ export function parseMd(text) {
 }
 
 /**
- * For comment anchors: the display HTML and, only when a tag is shown as text in
- * it, the HTML as it was before. Unsanitized; `previous` is for hashing only.
+ * For comment anchors: the display HTML and, only when the unknown-tag rule
+ * changed it, the HTML as it was before. Unsanitized; `previous` is for hashing only.
  */
 export function parseMdForAnchors(text) {
   shownAsText = false

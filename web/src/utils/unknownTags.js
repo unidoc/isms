@@ -2,6 +2,7 @@
 // markdown as a tag: hidden on the page and dropped by the editor. A tag that
 // is no HTML, SVG or MathML element and has no name=value attribute is shown as
 // text instead. One marked extension, so the editor and the page agree.
+import { Tokenizer } from 'marked'
 import { escapeHtml } from './html.js'
 
 const ELEMENTS = new Set([
@@ -31,42 +32,65 @@ const ELEMENTS = new Set([
   'munderover none semantics',
 ].join(' ').toLowerCase().split(' '))
 
-// Comments, CDATA and the content of script-like elements match first, so what
-// looks like a tag inside them is left alone. The last branch is a tag: its
-// name, then its attributes, where "<" and ">" may sit in a quoted value only.
-// An unquoted "<" ends the attempt, which keeps a run of unclosed tags linear.
-const MARKUP = /<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<(script|style|textarea|title)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<\/?([a-z][^\s/<>]*)(?=[\s/>])((?:=\s*"[^"]*"(?=[\s/>])|=\s*'[^']*'(?=[\s/>])|=(?!\s*["'])|[^<>=])*)>/gi
-const TAG_AT_START = new RegExp(MARKUP.source, 'iy')
+// What the HTML parser would not read as a tag, or reads as one, in its order:
+//  1. a closed comment, "<!...>", "<?...>" or "</ ...>", all invisible;
+//  2. CDATA, which ends at the first ">" outside SVG, and any of those open;
+//  3. a script-like element with its content, left alone;
+//  4. a tag: name, attributes as the parser splits them, and ">" or the end.
+// No branch can fail once it has started, so the scan stays linear. Inside SVG
+// and MathML the parser differs; the output is sanitized there as everywhere.
+const MARKUP = /(<!--(?:-?>|[\s\S]*?--!?>)|<(?:!(?!--|\[CDATA\[)|\?|\/(?![a-z]))[^>]*>)|<!\[CDATA\[[^>]*>?|<!--[\s\S]*$|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*$|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>])[\s\S]*?(?:<\/\2(?=[\s/>])[^<>]*>|$)|<\/?([a-z][^\s/>]*)((?:[\s/]|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*)(>|$)/gi
 
-function isText(name, attributes) {
-  return !!name && !ELEMENTS.has(name.toLowerCase()) && !attributes.includes('=')
+// An unknown tag alone on its line: what starts marked's last kind of HTML
+// block, without a value attribute. Bounded by the line, unlike marked's rule.
+const TAG_LINE = /^ {0,3}<\/?([a-z][^\s/<>]*)(?:[ \t/][^\n<>=]*)?>[ \t]*(?:\n|$)/i
+
+// A bare address that runs into a backslash before "<". A bare email needs no
+// such care, as marked's email pattern holds no backslash.
+const ADDRESS = /^(?:(?:https?|ftp):\/\/|www\.)[a-z0-9-][^\s<]*\\(?=<)/i
+
+function isUnknown(name) {
+  return !ELEMENTS.has(name.toLowerCase())
 }
 
-// The whole tag is escaped, so nothing inside it can become markup.
-function showUnknownTags(html) {
-  return html.replace(MARKUP, (tag, rawText, name, attributes) => isText(name, attributes) ? escapeHtml(tag) : tag)
+// A tag holding "<" or "=" is left as it is: the first is one tag with a stray
+// "<" inside, the second has a value attribute.
+function showTag(tag, name, attributes, end) {
+  return end && isUnknown(name) && !/[<=]/.test(name + attributes) ? escapeHtml(tag) : tag
 }
 
-// onShown is called when the parse differs from plain marked.
-export function unknownTagsAsText(onShown = () => {}) {
+// onShown is called when the parse differs from plain marked. With dropComments
+// comments are removed: beside a shown tag, DOMPurify would take the whole
+// element for markup and delete it. "</>" is read as nothing, and unlike an
+// empty string it cannot join a "<" before it to what follows.
+export function unknownTagsAsText({ onShown = () => {}, dropComments = false } = {}) {
   return {
     tokenizer: {
       // An unknown tag on its own line starts an HTML block that takes the next
       // lines with it. Decline it (undefined), so they stay markdown and the tag
       // is read as an inline one; false runs marked's own rule.
       html(src) {
-        const block = this.rules.block.html.exec(src)
-        if (!block) return false
-        TAG_AT_START.lastIndex = 0
-        const first = TAG_AT_START.exec(block[0].trimStart())
-        if (!first || !isText(first[2], first[3])) return false
+        const line = TAG_LINE.exec(src)
+        if (!line || !isUnknown(line[1])) return false
         onShown()
         return undefined
+      },
+      // marked's bare-address rule runs up to the next "<", so it would take
+      // the backslash of "\<" and leave a tag. Run it on the text before.
+      url(src) {
+        const address = ADDRESS.exec(src)?.[0]
+        // An even run of backslashes escapes itself, not the "<".
+        if (!address || /\\*$/.exec(address)[0].length % 2 === 0) return false
+        onShown()
+        return Tokenizer.prototype.url.call(this, address.slice(0, -1))
       },
     },
     renderer: {
       html({ text }) {
-        const shown = showUnknownTags(text)
+        const shown = text.replace(MARKUP, (match, invisible, rawText, name, attributes, end) => {
+          if (invisible) return dropComments ? '</>' : match
+          return name ? showTag(match, name, attributes, end) : match
+        })
         if (shown !== text) onShown()
         return shown
       },

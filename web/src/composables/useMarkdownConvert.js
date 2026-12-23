@@ -70,13 +70,14 @@ function createTurndown() {
   td.use(gfm)
 
   // Turndown leaves "<" as it is, so typed text such as "<company name>" was
-  // stored as an HTML tag and lost. Escape "<" where it could start one, and at
-  // the end of a text node: the word may follow in another one, as colour and
-  // highlight are dropped on save. "<https://...>" stays a markdown link:
-  // escaped, the bare-link rule would pull the ">" into the address.
+  // stored as an HTML tag and lost. marked also hides "<(?! )[^<>]*?>" from its
+  // search for closing marks, so "<5" before a later ">" lost the bold around
+  // it. Escape every "<" but one that a space and more text follow: trailing
+  // spaces are moved out of bold and the like. "<https://...>" stays a markdown
+  // link: escaped, the bare-link rule would pull the ">" into the address.
   const escapeMarkdown = td.escape
   td.escape = text => escapeMarkdown.call(td, text)
-    .replace(/<(?!(?:https?|ftp):\/\/[^\s<>]*>)(?=[a-z\/!?]|$)/gi, '\\<')
+    .replace(/<(?!(?:https?|ftp):\/\/[^\s<>]*>| +[^ ])/gi, '\\<')
 
   // Always keep tables as HTML in markdown — preserves formatting, colors, and structure.
   // Pipe tables lose cell formatting, colors, and complex content.

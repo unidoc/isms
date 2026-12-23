@@ -1,12 +1,13 @@
 package api
 
 import (
+	"bytes"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
@@ -48,19 +49,27 @@ func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader,
 		if n.HasClosure() {
 			raw.Write(n.ClosureLine.Value(src))
 		}
+		if budget <= 0 {
+			break
+		}
 		blocks, ok := export.HTMLTable(raw.String(), true)
 		if !ok {
 			continue
 		}
 		slots := 0
 		for _, b := range blocks {
+			// Counted before the grid is built. A table of empty rows has no
+			// columns and is still drawn with one.
 			if tb, ok := b.(export.Table); ok {
-				if g := tb.Grid(); len(g) > 0 {
-					slots += len(g) * len(g[0])
+				rows := len(tb.Rows)
+				if len(tb.Header) > 0 {
+					rows++
 				}
+				slots += rows * max(tb.Cols, 1)
 			}
 		}
 		if slots > budget {
+			budget = 0 // later tables are not even parsed
 			continue
 		}
 		budget -= slots
@@ -114,11 +123,25 @@ func (t *trustTableTransformer) addTable(parent ast.Node, tb export.Table) {
 		return e
 	}
 	table := element(parent, "table")
+	grid := tb.Grid()
+	// A rowspan cannot reach from thead into tbody: a header row with one goes
+	// into the body with the rest.
+	ownHead := len(tb.Header) > 0
+	if ownHead {
+		for _, s := range grid[0] {
+			ownHead = ownHead && s.Rows == 1
+		}
+	}
 	var body *trustElement
-	for r, row := range tb.Grid() {
-		section, cell := body, "td"
-		if r == 0 && len(tb.Header) > 0 {
-			section, cell = element(table, "thead"), "th"
+	for r, row := range grid {
+		header := r == 0 && len(tb.Header) > 0
+		cell := "td"
+		if header {
+			cell = "th"
+		}
+		section := body
+		if header && ownHead {
+			section = element(table, "thead")
 		} else if body == nil {
 			body = element(table, "tbody")
 			section = body
@@ -225,14 +248,67 @@ func (p trustLinkPolicy) keepsLink(href string) bool {
 	return kind == destKeep
 }
 
-// trustBareURL finds the addresses typed as text that linkify would turn into
-// links in a paragraph.
-var trustBareURL = regexp.MustCompile(`(?i)(?:(?:https?|ftp)://|www\.)[^\s\p{Z}<>"]*`)
+// trustLinkifier reads text with goldmark's linkify and nothing else, so the
+// addresses found in typed cell text are the ones found in a paragraph.
+var trustLinkifier = parser.NewParser(
+	parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
+	parser.WithInlineParsers(util.Prioritized(extension.NewLinkifyParser(), 999)),
+)
+
+// internalAddresses are the byte ranges of the URLs in s that the policy does
+// not keep, in order. Email addresses are left alone.
+func (p trustLinkPolicy) internalAddresses(s string) [][2]int {
+	src := []byte(s)
+	var out [][2]int
+	at := 0 // nodes come in text order; everything before at is read
+	_ = ast.Walk(trustLinkifier.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Text:
+			at = max(at, n.Segment.Stop)
+		case *ast.AutoLink:
+			label := n.Label(src)
+			i := bytes.Index(src[at:], label)
+			if i < 0 {
+				break
+			}
+			start := at + i
+			at = start + len(label)
+			if n.AutoLinkType == ast.AutoLinkURL && !p.keepsTypedURL(string(n.URL(src))) {
+				out = append(out, [2]int{start, at})
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return out
+}
+
+// keepsTypedURL reports whether a URL typed as text stays readable. One that
+// does not parse stays unless its host is recognisably this application's.
+func (p trustLinkPolicy) keepsTypedURL(u string) bool {
+	if _, err := url.Parse(u); err == nil {
+		kind, _ := p.classify(u)
+		return kind == destKeep
+	}
+	_, host, _ := strings.Cut(u, "://")
+	if i := strings.IndexAny(host, "/?#"); i >= 0 {
+		host = host[:i]
+	}
+	host = host[strings.LastIndex(host, "@")+1:]
+	host, _, _ = strings.Cut(host, ":")
+	if plain, err := url.PathUnescape(host); err == nil {
+		host = plain
+	}
+	return !p.internalHost(host)
+}
 
 // dropInternalURLs removes, in place, every bare URL the policy does not keep
 // from the text of a paragraph, as the link transformer removes an internal
-// autolink. A URL may be split over several styled runs, so the runs are read
-// together. Code and the labels of links that stay are left as written.
+// autolink. A URL may be split over several styled runs, so adjacent runs are
+// read together; the label of a link that goes is read by itself. Code and the
+// labels of links that stay are left as written.
 func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
 	var run []*export.Inline // adjacent text
 	flush := func() {
@@ -241,31 +317,23 @@ func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
 			b.WriteString((*in).(export.Text).Text)
 		}
 		s := b.String()
-		var drop [][2]int
-		for _, m := range trustBareURL.FindAllStringIndex(s, -1) {
-			u := strings.TrimRight(s[m[0]:m[1]], `.,;:!?)]}'`)
-			full := u
-			if strings.HasPrefix(strings.ToLower(u), "www.") {
-				full = "http://" + u
-			}
-			if kind, _ := p.classify(full); kind != destKeep {
-				drop = append(drop, [2]int{m[0], m[0] + len(u)})
-			}
-		}
-		start := 0
+		drop := p.internalAddresses(s)
+		start, next := 0, 0 // next is the first range not yet behind us
 		for _, in := range run {
 			t := (*in).(export.Text)
 			end := start + len(t.Text)
 			var kept strings.Builder
 			at := start
-			for _, d := range drop {
-				if d[1] <= at || d[0] >= end {
-					continue
-				}
+			for next < len(drop) && drop[next][0] < end {
+				d := drop[next]
 				if d[0] > at {
 					kept.WriteString(s[at:d[0]])
 				}
-				at = min(d[1], end)
+				at = max(at, min(d[1], end))
+				if d[1] > end {
+					break // it goes on in the next run
+				}
+				next++
 			}
 			kept.WriteString(s[at:end])
 			t.Text = kept.String()
@@ -285,10 +353,10 @@ func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
 					run = append(run, &in[i])
 				}
 			case export.Link:
-				if p.keepsLink(v.Href) {
-					flush()
-				} else {
+				flush()
+				if !p.keepsLink(v.Href) {
 					walk(v.Inlines)
+					flush()
 				}
 			default:
 				flush()

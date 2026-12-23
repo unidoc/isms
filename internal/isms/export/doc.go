@@ -145,7 +145,10 @@ type slot struct {
 // cell never spans rows: the header repeats on each page, so a body row below
 // it keeps its own (empty) cell there. A genuinely empty cell is not Covered;
 // only a slot inside another cell's span is. Both renderers use this one rule.
-func (t Table) slots() [][]slot {
+func (t Table) slots() [][]slot { return t.grid(true) }
+
+// grid is slots; repeatedHeader says whether header cells are kept to one row.
+func (t Table) grid(repeatedHeader bool) [][]slot {
 	cols := t.cols()
 	var rows [][]Cell
 	if len(t.Header) > 0 {
@@ -170,7 +173,7 @@ func (t Table) slots() [][]slot {
 			}
 			s.Cols = max(1, min(s.ColSpan, cols-c))
 			s.Rows = max(1, min(s.RowSpan, len(out)-r))
-			if r == 0 && len(t.Header) > 0 {
+			if repeatedHeader && r == 0 && len(t.Header) > 0 {
 				s.Rows = 1
 			}
 			for rr := r; rr < r+s.Rows; rr++ {
@@ -188,9 +191,9 @@ func (t Table) slots() [][]slot {
 // Slot is one position of Table.Grid.
 type Slot = slot
 
-// Grid is slots for callers outside the package: one rule for spans, covered
-// positions and short rows. The header row comes first when there is one.
-func (t Table) Grid() [][]Slot { return t.slots() }
+// Grid is slots for callers that draw the table once: the same rule for spans,
+// covered positions and short rows, but a header cell keeps its row span.
+func (t Table) Grid() [][]Slot { return t.grid(false) }
 
 // cellInlines returns the cell's content as one inline list: Inlines for a pipe
 // cell; for a cell with Blocks, the blocks' text with a hard line break between

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -268,7 +270,8 @@ func TestRenderTrustMarkdownEditorTableFallback(t *testing.T) {
 // huge page. What is over it is omitted.
 func TestRenderTrustMarkdownEditorTableBudget(t *testing.T) {
 	wide := "<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", 199) + "</table>"
-	got := renderTrust(t, strings.Repeat(wide+"\n\n", 3))
+	got := renderTrust(t, strings.Repeat(wide+"\n\n", 3)+editorCell("<p>small</p>"))
+	// The first fits, the second does not and ends the reading of tables.
 	if n := strings.Count(got, "<table>"); n != 1 {
 		t.Errorf("%d tables, want 1", n)
 	}
@@ -282,4 +285,80 @@ func TestRenderTrustMarkdownEditorTableNoInternalTargets(t *testing.T) {
 	))
 	got := renderTrust(t, md)
 	wantContains(t, got, []string{"<table>"}, []string{"RISK-12", "A-1", "suppliers", "branding", "INC-4", "tasks/9", "href", "<img"})
+}
+
+var trustTestTag = regexp.MustCompile(`<[^>]*>`)
+
+// visibleText is what a reader sees of rendered HTML.
+func visibleText(h string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(trustTestTag.ReplaceAllString(h, ""))), " ")
+}
+
+// Typed text in a cell loses exactly what the same text loses in a paragraph:
+// the addresses linkify finds there and the policy does not keep.
+func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
+	same := func(s string) [2]string { return [2]string{s, s} }
+	cases := [][2]string{
+		// Not an address: unchanged.
+		same("login at https://{tenant}.example.com/login now"),
+		same("https://{bucket}.s3.amazonaws.com/{key}"),
+		same("https://[your-domain]/callback x"),
+		same("https://api.example.com:{port}/v1"),
+		same("Set www. prefix"),
+		same("ftp://{host}/x"),
+		same("plain text, no address."),
+		same("see https://example.com/risks/RISK-1 here"),
+		// Only the address goes.
+		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
+		{"https://isms.test/risks/1—after dash", "—after dash"},
+		{"https://isms.test/risks/1|Approved|2026-01-01", "|Approved|2026-01-01"},
+		{"https://isms.test—our app", "—our app"},
+		{"https://isms.test、次に", "、次に"},
+		{"https://isms.test(prod)", "(prod)"},
+		{"https://isms.test;x", ";x"},
+		{"https://isms.test…", "…"},
+		{"www.isms.test,foo", ",foo"},
+		{"a https://isms.test/1 b www.isms.test/2 c https://acme.isms.test/3 d", "a b c d"},
+		{"(see https://isms.test/risks/1).", "(see )."},
+	}
+	for _, tc := range cases {
+		t.Run(tc[0], func(t *testing.T) {
+			cell := visibleText(renderTrust(t, editorCell("<p>"+tc[0]+"</p>")))
+			if cell != tc[1] {
+				t.Errorf("cell text %q, want %q", cell, tc[1])
+			}
+			if para := visibleText(renderTrust(t, tc[0])); cell != para {
+				t.Errorf("cell text %q, paragraph text %q", cell, para)
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableTypedAddressesInCellsOnly(t *testing.T) {
+	for name, tc := range map[string][2]string{
+		// Paragraphs drop email addresses today; a cell must not copy that.
+		"email":                 {"<p>mail a@b.example now</p>", "mail a@b.example now"},
+		"email apex":            {"<p>mail sec@isms.test now</p>", "mail sec@isms.test now"},
+		"after a link":          {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>、次に確認</p>`, "、次に確認"},
+		"glued after a link":    {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>next</p>`, "next"},
+		"unparseable external":  {"<p>x https://example.com/%zz y</p>", "x https://example.com/%zz y"},
+		"unparseable internal":  {"<p>x https://isms.test/%zz y</p>", "x y"},
+		"escaped internal host": {"<p>x https://a%2Eisms.test/risks y</p>", "x y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := visibleText(renderTrust(t, editorCell(tc[0]))); got != tc[1] {
+				t.Errorf("cell text %q, want %q", got, tc[1])
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableHeaderRowspan(t *testing.T) {
+	md := "<table><tbody><tr><th rowspan=\"2\"><p>Name</p></th><th colspan=\"2\"><p>Rights</p></th></tr>" +
+		"<tr><th><p>Read</p></th><th><p>Write</p></th></tr></tbody></table>\n"
+	got := renderTrust(t, md)
+	wantContains(t, got, []string{"<tbody>\n<tr>\n<th rowspan=\"2\">\n<p>Name</p>", "<th colspan=\"2\">", "<strong>Read</strong>"}, []string{"<thead>"})
+	if n := strings.Count(got, "<td"); n != 2 {
+		t.Errorf("%d body cells, want 2\n%s", n, got)
+	}
 }

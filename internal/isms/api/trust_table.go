@@ -304,6 +304,46 @@ func (p trustLinkPolicy) keepsTypedURL(u string) bool {
 	return !p.internalHost(host)
 }
 
+// startsAddress reports the beginnings linkify knows an address by.
+func startsAddress(s string) bool {
+	for _, prefix := range []string{"http:", "https:", "ftp:", "www."} {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// internalAddressesInRuns is internalAddresses over the runs' joined text s,
+// where starts are the offsets the later runs begin at. In markdown the mark
+// that opens or closes a style lets linkify start right after it, so a run that
+// begins like an address is set off by a space in the text linkify reads.
+func (p trustLinkPolicy) internalAddressesInRuns(s string, starts []int) [][2]int {
+	var read strings.Builder
+	var spaces []int // where they are in the text read
+	done := 0
+	for _, at := range starts {
+		if startsAddress(s[at:]) {
+			read.WriteString(s[done:at])
+			spaces = append(spaces, read.Len())
+			read.WriteByte(' ')
+			done = at
+		}
+	}
+	read.WriteString(s[done:])
+	out := p.internalAddresses(read.String())
+	// Back to offsets in s; no address holds one of the spaces.
+	before := 0
+	for i := range out {
+		for before < len(spaces) && spaces[before] < out[i][0] {
+			before++
+		}
+		out[i][0] -= before
+		out[i][1] -= before
+	}
+	return out
+}
+
 // dropInternalURLs removes, in place, every bare URL the policy does not keep
 // from the text of a paragraph, as the link transformer removes an internal
 // autolink. A URL may be split over several styled runs, so adjacent runs are
@@ -313,11 +353,15 @@ func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
 	var run []*export.Inline // adjacent text
 	flush := func() {
 		var b strings.Builder
-		for _, in := range run {
+		var starts []int
+		for i, in := range run {
+			if i > 0 {
+				starts = append(starts, b.Len())
+			}
 			b.WriteString((*in).(export.Text).Text)
 		}
 		s := b.String()
-		drop := p.internalAddresses(s)
+		drop := p.internalAddressesInRuns(s, starts)
 		start, next := 0, 0 // next is the first range not yet behind us
 		for _, in := range run {
 			t := (*in).(export.Text)

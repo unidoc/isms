@@ -362,3 +362,36 @@ func TestRenderTrustMarkdownEditorTableHeaderRowspan(t *testing.T) {
 		t.Errorf("%d body cells, want 2\n%s", n, got)
 	}
 }
+
+// In markdown the mark that closes or opens a style lets linkify start right
+// after it, so an address at the start of a styled or plain run is found too.
+func TestRenderTrustMarkdownEditorTableAddressAfterStyle(t *testing.T) {
+	type tc struct{ cell, para, want string }
+	var cases []tc
+	for _, style := range [][2]string{{"strong", "**"}, {"em", "*"}, {"s", "~~"}} {
+		tag, mark := style[0], style[1]
+		for _, addr := range []string{"https://isms.test/risks/R-1", "www.isms.test/x", "https://a%2Eisms.test/x"} {
+			// after the style, and as the styled text itself
+			cases = append(cases,
+				tc{"<" + tag + ">Link:</" + tag + ">" + addr + " end", mark + "Link:" + mark + addr + " end", "Link: end"},
+				tc{"Link:<" + tag + ">" + addr + "</" + tag + "> end", "Link:" + mark + addr + mark + " end", "Link: end"})
+		}
+		cases = append(cases, tc{"<" + tag + ">Link:</" + tag + ">https://ok.example/p end",
+			mark + "Link:" + mark + "https://ok.example/p end", "Link:https://ok.example/p end"})
+	}
+	cases = append(cases,
+		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:https://isms.test/1"},
+		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `"https://isms.test/1"`})
+	for _, c := range cases {
+		t.Run(c.cell, func(t *testing.T) {
+			cell := visibleText(renderTrust(t, editorCell("<p>"+c.cell+"</p>")))
+			if cell != c.want {
+				t.Errorf("cell text %q, want %q", cell, c.want)
+			}
+			// Marks markdown cannot read as a style stay as text there.
+			if para := visibleText(renderTrust(t, c.para)); strings.NewReplacer("*", "", "~", "").Replace(para) != cell {
+				t.Errorf("cell text %q, paragraph text %q", cell, para)
+			}
+		})
+	}
+}

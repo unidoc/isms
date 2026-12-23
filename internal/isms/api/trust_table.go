@@ -1,0 +1,366 @@
+package api
+
+import (
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/yuin/goldmark/ast"
+	extast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
+	"isms.sh/internal/isms/export"
+)
+
+// The document editor stores every table as an HTML <table> block, which the
+// trust center omits like all raw HTML. trustTableTransformer reads such a
+// block with the export's table parser and puts goldmark nodes in its place, so
+// the link transformer, trustPlainText and sourceOf see a table like any other
+// text. Nothing of the HTML itself is output: only the parsed model, with all
+// text escaped, spans as numbers and links that pass the link policy. A block
+// that is not exactly one well-formed table stays omitted.
+
+// trustTableMaxSlots bounds the grid positions of all tables of one text, so a
+// few bytes of spans and empty rows cannot grow into a huge page.
+const trustTableMaxSlots = 50_000
+
+type trustTableTransformer struct{ policy trustLinkPolicy }
+
+func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
+	src := reader.Source()
+	var nodes []*ast.HTMLBlock
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if h, ok := n.(*ast.HTMLBlock); ok && entering {
+			nodes = append(nodes, h)
+		}
+		return ast.WalkContinue, nil
+	})
+	budget := trustTableMaxSlots
+	for _, n := range nodes {
+		var raw strings.Builder
+		for i := range n.Lines().Len() {
+			line := n.Lines().At(i)
+			raw.Write(line.Value(src))
+		}
+		if n.HasClosure() {
+			raw.Write(n.ClosureLine.Value(src))
+		}
+		blocks, ok := export.HTMLTable(raw.String(), true)
+		if !ok {
+			continue
+		}
+		slots := 0
+		for _, b := range blocks {
+			if tb, ok := b.(export.Table); ok {
+				if g := tb.Grid(); len(g) > 0 {
+					slots += len(g) * len(g[0])
+				}
+			}
+		}
+		if slots > budget {
+			continue
+		}
+		budget -= slots
+		wrap := &trustElement{}
+		t.addBlocks(wrap, blocks)
+		n.Parent().ReplaceChild(n.Parent(), n, wrap)
+	}
+}
+
+func (t *trustTableTransformer) addBlocks(parent ast.Node, blocks []export.Block) {
+	for _, b := range blocks {
+		switch b := b.(type) {
+		case export.Paragraph:
+			p := ast.NewParagraph()
+			t.policy.dropInternalURLs(b.Inlines)
+			addInlines(p, b.Inlines)
+			parent.AppendChild(parent, p)
+		case export.List:
+			marker := byte('-')
+			if b.Ordered {
+				marker = '.'
+			}
+			l := ast.NewList(marker)
+			l.Start = b.Start
+			for _, it := range b.Items {
+				li := ast.NewListItem(0)
+				t.addBlocks(li, it.Blocks)
+				l.AppendChild(l, li)
+			}
+			parent.AppendChild(parent, l)
+		case export.Quote:
+			q := ast.NewBlockquote()
+			t.addBlocks(q, b.Blocks)
+			parent.AppendChild(parent, q)
+		case export.CodeBlock:
+			pre := &trustPre{}
+			pre.AppendChild(pre, rawString(b.Text))
+			parent.AppendChild(parent, pre)
+		case export.Rule:
+			parent.AppendChild(parent, ast.NewThematicBreak())
+		case export.Table:
+			t.addTable(parent, b)
+		}
+	}
+}
+
+func (t *trustTableTransformer) addTable(parent ast.Node, tb export.Table) {
+	element := func(parent ast.Node, tag string) *trustElement {
+		e := &trustElement{tag: tag}
+		parent.AppendChild(parent, e)
+		return e
+	}
+	table := element(parent, "table")
+	var body *trustElement
+	for r, row := range tb.Grid() {
+		section, cell := body, "td"
+		if r == 0 && len(tb.Header) > 0 {
+			section, cell = element(table, "thead"), "th"
+		} else if body == nil {
+			body = element(table, "tbody")
+			section = body
+		}
+		tr := element(section, "tr")
+		for _, s := range row {
+			if s.Covered {
+				continue
+			}
+			td := element(tr, cell)
+			td.cols, td.rows = s.Cols, s.Rows
+			t.addBlocks(td, s.Blocks)
+		}
+	}
+}
+
+// trustLiteralAttr marks a link from a table: its destination has been decoded
+// by the HTML parser already and must not be decoded again.
+const trustLiteralAttr = "trust-literal"
+
+func addInlines(parent ast.Node, inlines []export.Inline) {
+	for _, in := range inlines {
+		switch in := in.(type) {
+		case export.Text:
+			if in.Text == "" {
+				continue
+			}
+			var n ast.Node = rawString(in.Text)
+			wrap := func(w ast.Node) {
+				w.AppendChild(w, n)
+				n = w
+			}
+			if in.Code {
+				wrap(&trustCode{})
+			}
+			if in.Strike {
+				wrap(extast.NewStrikethrough())
+			}
+			if in.Italic {
+				wrap(ast.NewEmphasis(1))
+			}
+			if in.Bold {
+				wrap(ast.NewEmphasis(2))
+			}
+			parent.AppendChild(parent, n)
+		case export.LineBreak:
+			br := ast.NewTextSegment(text.NewSegment(0, 0))
+			br.SetHardLineBreak(true)
+			parent.AppendChild(parent, br)
+		case export.Link:
+			dest := strings.TrimSpace(in.Href)
+			if !oneReading(dest) {
+				addInlines(parent, in.Inlines)
+				continue
+			}
+			l := ast.NewLink()
+			l.Destination = []byte(dest)
+			l.SetAttributeString(trustLiteralAttr, true)
+			addInlines(l, in.Inlines)
+			parent.AppendChild(parent, l)
+		}
+	}
+}
+
+// rawString is a text node whose value is literal: it is only HTML-escaped,
+// with no markdown backslashes or entities read in it.
+func rawString(s string) *ast.String {
+	n := ast.NewString([]byte(s))
+	n.SetRaw(true)
+	return n
+}
+
+// oneReading refuses the addresses a browser reads differently from classify:
+// backslashes are slashes to it, and an http or scheme-relative address without
+// a host takes one from the path.
+func oneReading(dest string) bool {
+	if strings.Contains(dest, `\`) {
+		return false
+	}
+	u, err := url.Parse(dest)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.Host != ""
+	case "":
+		return !strings.HasPrefix(dest, "//") || u.Host != ""
+	}
+	return true
+}
+
+// keepsLink reports whether a table link to href stays a link.
+func (p trustLinkPolicy) keepsLink(href string) bool {
+	dest := strings.TrimSpace(href)
+	if !oneReading(dest) {
+		return false
+	}
+	kind, docID := p.classify(dest)
+	if kind == destDocument {
+		_, ok := p.Docs[docID]
+		return ok
+	}
+	return kind == destKeep
+}
+
+// trustBareURL finds the addresses typed as text that linkify would turn into
+// links in a paragraph.
+var trustBareURL = regexp.MustCompile(`(?i)(?:(?:https?|ftp)://|www\.)[^\s\p{Z}<>"]*`)
+
+// dropInternalURLs removes, in place, every bare URL the policy does not keep
+// from the text of a paragraph, as the link transformer removes an internal
+// autolink. A URL may be split over several styled runs, so the runs are read
+// together. Code and the labels of links that stay are left as written.
+func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
+	var run []*export.Inline // adjacent text
+	flush := func() {
+		var b strings.Builder
+		for _, in := range run {
+			b.WriteString((*in).(export.Text).Text)
+		}
+		s := b.String()
+		var drop [][2]int
+		for _, m := range trustBareURL.FindAllStringIndex(s, -1) {
+			u := strings.TrimRight(s[m[0]:m[1]], `.,;:!?)]}'`)
+			full := u
+			if strings.HasPrefix(strings.ToLower(u), "www.") {
+				full = "http://" + u
+			}
+			if kind, _ := p.classify(full); kind != destKeep {
+				drop = append(drop, [2]int{m[0], m[0] + len(u)})
+			}
+		}
+		start := 0
+		for _, in := range run {
+			t := (*in).(export.Text)
+			end := start + len(t.Text)
+			var kept strings.Builder
+			at := start
+			for _, d := range drop {
+				if d[1] <= at || d[0] >= end {
+					continue
+				}
+				if d[0] > at {
+					kept.WriteString(s[at:d[0]])
+				}
+				at = min(d[1], end)
+			}
+			kept.WriteString(s[at:end])
+			t.Text = kept.String()
+			*in = t
+			start = end
+		}
+		run = run[:0]
+	}
+	var walk func([]export.Inline)
+	walk = func(in []export.Inline) {
+		for i := range in {
+			switch v := in[i].(type) {
+			case export.Text:
+				if v.Code {
+					flush()
+				} else {
+					run = append(run, &in[i])
+				}
+			case export.Link:
+				if p.keepsLink(v.Href) {
+					flush()
+				} else {
+					walk(v.Inlines)
+				}
+			default:
+				flush()
+			}
+		}
+	}
+	walk(inlines)
+	flush()
+}
+
+// trustElement is a table element; with no tag it only groups its children.
+type trustElement struct {
+	ast.BaseBlock
+	tag        string
+	cols, rows int // spans of a cell
+}
+
+// trustPre is a code block and trustCode a code span; unlike goldmark's own
+// they hold their text in a String child, not in segments of the source.
+type trustPre struct{ ast.BaseBlock }
+
+type trustCode struct{ ast.BaseInline }
+
+var (
+	kindTrustElement = ast.NewNodeKind("TrustElement")
+	kindTrustPre     = ast.NewNodeKind("TrustPre")
+	kindTrustCode    = ast.NewNodeKind("TrustCode")
+)
+
+func (n *trustElement) Kind() ast.NodeKind { return kindTrustElement }
+func (n *trustPre) Kind() ast.NodeKind     { return kindTrustPre }
+func (n *trustCode) Kind() ast.NodeKind    { return kindTrustCode }
+
+func (n *trustElement) Dump(src []byte, level int) { ast.DumpHelper(n, src, level, nil, nil) }
+func (n *trustPre) Dump(src []byte, level int)     { ast.DumpHelper(n, src, level, nil, nil) }
+func (n *trustCode) Dump(src []byte, level int)    { ast.DumpHelper(n, src, level, nil, nil) }
+
+type trustTableRenderer struct{}
+
+func (trustTableRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
+	reg.Register(kindTrustElement, renderTrustElement)
+	reg.Register(kindTrustPre, renderTrustTags("<pre><code>", "</code></pre>\n"))
+	reg.Register(kindTrustCode, renderTrustTags("<code>", "</code>"))
+}
+
+func renderTrustTags(open, end string) renderer.NodeRendererFunc {
+	return func(w util.BufWriter, _ []byte, _ ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering {
+			_, _ = w.WriteString(open)
+		} else {
+			_, _ = w.WriteString(end)
+		}
+		return ast.WalkContinue, nil
+	}
+}
+
+func renderTrustElement(w util.BufWriter, _ []byte, node ast.Node, entering bool) (ast.WalkStatus, error) {
+	n := node.(*trustElement)
+	if n.tag == "" {
+		return ast.WalkContinue, nil
+	}
+	if !entering {
+		_, _ = w.WriteString("</" + n.tag + ">\n")
+		return ast.WalkContinue, nil
+	}
+	_, _ = w.WriteString("<" + n.tag)
+	if n.cols > 1 {
+		_, _ = w.WriteString(` colspan="` + strconv.Itoa(n.cols) + `"`)
+	}
+	if n.rows > 1 {
+		_, _ = w.WriteString(` rowspan="` + strconv.Itoa(n.rows) + `"`)
+	}
+	_, _ = w.WriteString(">\n")
+	return ast.WalkContinue, nil
+}

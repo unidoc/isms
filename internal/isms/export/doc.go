@@ -185,6 +185,13 @@ func (t Table) slots() [][]slot {
 	return out
 }
 
+// Slot is one position of Table.Grid.
+type Slot = slot
+
+// Grid is slots for callers outside the package: one rule for spans, covered
+// positions and short rows. The header row comes first when there is one.
+func (t Table) Grid() [][]Slot { return t.slots() }
+
 // cellInlines returns the cell's content as one inline list: Inlines for a pipe
 // cell; for a cell with Blocks, the blocks' text with a hard line break between
 // blocks, list items marked "• " (ordered "1. ") and code kept as text. The

@@ -262,3 +262,64 @@ func TestTrustContentCaps(t *testing.T) {
 		}
 	})
 }
+
+// k. tables saved by the document editor
+func TestTrustContentEditorTables(t *testing.T) {
+	table := editorTable(
+		editorRow(editorTh("<p>Region</p>"), editorTh("<p>Store</p>")),
+		editorRow(editorTd("<p>north<br>south</p>"), editorTd(`<p><a href="/documents/pub-doc">policy</a></p>`)),
+	)
+
+	t.Run("faq answer with a table", func(t *testing.T) {
+		c, warns, reason := parseTrustFAQ("## Where?\n\nSee below.\n\n"+table+"\n\nDone.\n", tcPolicy())
+		if reason != "" || len(c.Entries) != 1 || len(warns) != 0 {
+			t.Fatalf("reason %q content %+v warnings %+v", reason, c, warns)
+		}
+		wantContains(t, c.Entries[0].HTML, []string{"See below.", "<table>", "<p>Region</p>", "Done."}, []string{"raw HTML"})
+	})
+
+	t.Run("faq answer that is only a table", func(t *testing.T) {
+		c, warns, reason := parseTrustFAQ("## Where?\n\n"+table+"\n", tcPolicy())
+		if reason != "" || len(c.Entries) != 1 || len(warns) != 0 {
+			t.Fatalf("reason %q content %+v warnings %+v", reason, c, warns)
+		}
+		wantContains(t, c.Entries[0].HTML, []string{"<table>", "<p>Region</p>"}, nil)
+	})
+
+	t.Run("update", func(t *testing.T) {
+		c, warns, reason := parseTrustUpdates("## 2026-01-05 First\n\n"+table+"\n", tcPolicy())
+		if reason != "" || len(c.Notices) != 1 || len(warns) != 0 {
+			t.Fatalf("reason %q content %+v warnings %+v", reason, c, warns)
+		}
+		wantContains(t, c.Notices[0].HTML, []string{"<table>", "<p>Region</p>"}, nil)
+	})
+
+	t.Run("card bullet with a table", func(t *testing.T) {
+		c, warns, reason := parseTrustCard("- Our regions\n\n  "+table+"\n", tcPolicy())
+		if reason != "" || len(c.Items) != 1 || len(warns) != 0 {
+			t.Fatalf("reason %q content %+v warnings %+v", reason, c, warns)
+		}
+		wantContains(t, c.Items[0].HTML, []string{"Our regions", "<table>", "<p>Region</p>"}, nil)
+		if s := c.Items[0].Source; s == nil || s.ID != tcPubID {
+			t.Errorf("source = %+v", s)
+		}
+	})
+
+	t.Run("table text counts toward the cap, cell by cell", func(t *testing.T) {
+		long := editorTable(editorRow(
+			editorTd("<p>"+strings.Repeat("a", 100)+"<br>"+strings.Repeat("b", 100)+"</p>"),
+			editorTd("<p><code>"+strings.Repeat("c", 100)+"</code></p>"),
+		))
+		c, warns, _ := parseTrustCard("- T\n\n  "+long+"\n", tcPolicy())
+		if c == nil || len(c.Items) != 1 {
+			t.Fatalf("content %+v", c)
+		}
+		if !hasWarning(warns, trustWarning{Code: "truncated", What: "item", Index: 1, Max: trustCardItemMaxChars}) {
+			t.Fatalf("warnings = %+v item %+v", warns, c.Items[0])
+		}
+		// The cut is at a word boundary: a line break and a cell boundary are spaces.
+		if want := "T " + strings.Repeat("a", 100) + " " + strings.Repeat("b", 100) + "..."; c.Items[0].HTML != want {
+			t.Errorf("html = %q", c.Items[0].HTML)
+		}
+	})
+}

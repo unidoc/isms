@@ -12,7 +12,8 @@ import (
 // The document editor stores every table as one HTML <table> in the markdown.
 // htmlTable reads such a table into the Table model through a fixed allowlist.
 // It never renders HTML: no tag, attribute or style can add a link, an image or
-// formatting beyond bold, italic, strike and code, and nothing is fetched.
+// formatting beyond bold, italic, strike and code, and nothing is fetched. The
+// one exception is HTMLTable with keepLinks, which reports <a href> as a Link.
 //
 // Only a complete, well-formed block that is exactly one table is converted;
 // anything else (a div, text around the table, a table cut by a blank line, an
@@ -38,9 +39,20 @@ var tableTags = map[string]bool{
 	"table": true, "thead": true, "tbody": true, "tfoot": true, "tr": true, "th": true, "td": true,
 }
 
+// HTMLTable reads src like htmlTable, for callers outside the export. With
+// keepLinks an <a href> becomes a Link holding the href as HTML reads it
+// (decoded once); the caller decides which destinations may be shown.
+func HTMLTable(src string, keepLinks bool) ([]Block, bool) {
+	return parseHTMLTable(src, keepLinks)
+}
+
 // htmlTable returns the blocks for src (an HTML block's source), or false when
-// src is not exactly one well-formed table.
+// src is not exactly one well-formed table. Links are reduced to their text.
 func htmlTable(src string) ([]Block, bool) {
+	return parseHTMLTable(src, false)
+}
+
+func parseHTMLTable(src string, keepLinks bool) ([]Block, bool) {
 	s := strings.TrimSpace(src)
 	if len(s) < len("<table></table>") || !strings.EqualFold(s[:6], "<table") ||
 		!strings.ContainsRune(" \t\n\r\f>", rune(s[6])) || !strings.EqualFold(s[len(s)-8:], "</table>") {
@@ -54,7 +66,7 @@ func htmlTable(src string) ([]Block, bool) {
 	if err != nil || len(nodes) != 1 || nodes[0].Type != html.ElementNode || nodes[0].DataAtom != atom.Table {
 		return nil, false
 	}
-	return buildTable(nodes[0])
+	return buildTable(nodes[0], hstyle{links: keepLinks})
 }
 
 // tagsBalanced reports whether the structural tags are balanced and properly
@@ -115,7 +127,7 @@ type hcell struct {
 	th bool
 }
 
-func buildTable(t *html.Node) ([]Block, bool) {
+func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 	var out []Block
 	var rows [][]hcell
 	var walkRows func(n *html.Node)
@@ -127,7 +139,7 @@ func buildTable(t *html.Node) ([]Block, bool) {
 			switch c.DataAtom {
 			case atom.Caption:
 				var f flow
-				f.children(c, hstyle{}, 0)
+				f.children(c, base, 0)
 				out = append(out, f.done()...)
 			case atom.Thead, atom.Tbody, atom.Tfoot:
 				walkRows(c)
@@ -198,7 +210,9 @@ func buildTable(t *html.Node) ([]Block, bool) {
 				}
 			}
 			var f flow
-			f.children(hc.n, hstyle{bold: hc.th && !(r == 0 && allTh(rows[0]))}, 0)
+			st := base
+			st.bold = hc.th && !(r == 0 && allTh(rows[0]))
+			f.children(hc.n, st, 0)
 			cells = append(cells, placed{r, c, Cell{Blocks: f.done(), ColSpan: cs, RowSpan: rs}})
 			c += cs
 			cols = max(cols, c)
@@ -245,20 +259,33 @@ func spanAttr(n *html.Node, key string) int {
 	return 1
 }
 
-// hstyle is the inline style carried down the tree.
-type hstyle struct{ bold, italic, strike, code bool }
+// hstyle is the inline style carried down the tree; href is the enclosing
+// link's destination, only set when links are kept.
+type hstyle struct {
+	bold, italic, strike, code bool
+
+	links bool
+	href  string
+}
+
+// run is an inline of the paragraph being built and the link it is in.
+type run struct {
+	in   Inline
+	href string
+}
 
 // flow collects the content of a cell (or caption) into blocks. Inline content
 // that is not inside a block element accumulates in one paragraph.
 type flow struct {
 	blocks []Block
-	runs   []Inline
+	runs   []run
 	space  bool // the last run ended in a space, or there is none yet
 	fresh  bool // set once any inline was added (so "start of paragraph" holds)
 	// The text run being built is held here and added to runs when the style
 	// changes or the paragraph ends, so many small text nodes cost linear time.
 	pend    strings.Builder
 	pendSt  Text
+	pendRef string
 	hasPend bool
 }
 
@@ -267,7 +294,7 @@ func (f *flow) commit() {
 	if f.hasPend {
 		t := f.pendSt
 		t.Text = f.pend.String()
-		f.runs = append(f.runs, t)
+		f.runs = append(f.runs, run{t, f.pendRef})
 		f.pend.Reset()
 		f.hasPend = false
 	}
@@ -286,33 +313,44 @@ func (f *flow) flush() {
 	runs := f.runs
 	f.runs, f.space, f.fresh = nil, false, false
 	for len(runs) > 0 {
-		if _, ok := runs[len(runs)-1].(LineBreak); !ok {
+		if _, ok := runs[len(runs)-1].in.(LineBreak); !ok {
 			break
 		}
 		runs = runs[:len(runs)-1]
 	}
 	for len(runs) > 0 {
-		if _, ok := runs[0].(LineBreak); !ok {
+		if _, ok := runs[0].in.(LineBreak); !ok {
 			break
 		}
 		runs = runs[1:]
 	}
 	if len(runs) > 0 {
-		if t, ok := runs[len(runs)-1].(Text); ok {
+		if t, ok := runs[len(runs)-1].in.(Text); ok {
 			t.Text = strings.TrimRight(t.Text, " ")
-			runs[len(runs)-1] = t
+			runs[len(runs)-1].in = t
 		}
-		if t, ok := runs[0].(Text); ok {
+		if t, ok := runs[0].in.(Text); ok {
 			t.Text = strings.TrimLeft(t.Text, " ")
-			runs[0] = t
+			runs[0].in = t
 		}
 	}
 	var kept []Inline
-	for _, in := range runs {
-		if t, ok := in.(Text); ok && t.Text == "" {
+	href := "" // destination of the Link at the end of kept, when there is one
+	for _, r := range runs {
+		if t, ok := r.in.(Text); ok && t.Text == "" {
 			continue
 		}
-		kept = append(kept, in)
+		switch {
+		case r.href == "":
+			kept = append(kept, r.in)
+		case r.href == href:
+			l := kept[len(kept)-1].(Link)
+			l.Inlines = append(l.Inlines, r.in)
+			kept[len(kept)-1] = l
+		default:
+			kept = append(kept, Link{Inlines: []Inline{r.in}, Href: r.href})
+		}
+		href = r.href
 	}
 	if len(kept) > 0 {
 		f.blocks = append(f.blocks, Paragraph{Inlines: kept})
@@ -335,10 +373,10 @@ func (f *flow) add(s string, st hstyle, verbatim bool) {
 	f.fresh = true
 	f.space = strings.HasSuffix(s, " ")
 	t := Text{Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code}
-	if f.hasPend && !sameStyle(f.pendSt, t) {
+	if f.hasPend && (!sameStyle(f.pendSt, t) || f.pendRef != st.href) {
 		f.commit()
 	}
-	f.pendSt, f.hasPend = t, true
+	f.pendSt, f.pendRef, f.hasPend = t, st.href, true
 	f.pend.WriteString(s)
 }
 
@@ -457,7 +495,7 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 		f.blocks = append(f.blocks, Rule{})
 	case atom.Br:
 		f.commit()
-		f.runs = append(f.runs, LineBreak{Hard: true})
+		f.runs = append(f.runs, run{LineBreak{Hard: true}, st.href})
 		f.space, f.fresh = true, true
 	case atom.Img:
 		for _, a := range n.Attr {
@@ -481,8 +519,17 @@ func (f *flow) node(n *html.Node, st hstyle, depth int) {
 		s := st
 		s.code = true
 		f.children(n, s, depth)
+	case atom.A:
+		if st.links {
+			for _, a := range n.Attr {
+				if a.Key == "href" {
+					st.href = a.Val
+				}
+			}
+		}
+		f.children(n, st, depth)
 	default:
-		// a, span, mark, u, font, ...: no effect, the text stays.
+		// span, mark, u, font, ...: no effect, the text stays.
 		f.children(n, st, depth)
 	}
 }

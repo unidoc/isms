@@ -1048,7 +1048,8 @@ paths:
         approved version of the document, never the repository's current draft,
         as HTML rendered on the server. The document's frontmatter (authors,
         owners, reviewers, approvers) is never included, raw HTML in the body is
-        dropped, and internal links are reduced to their text, except a link to
+        dropped (except a table as the document editor saves it, which is rebuilt
+        as a plain table without its colours and widths), and internal links are reduced to their text, except a link to
         another published document, which becomes `<a data-trust-document="<id>">`
         with no `href`. Returns the fixed 404 body for an unknown id, another
         organization's id, an item that is hidden, a document that is retired or
@@ -6170,7 +6171,7 @@ components:
             type: object
             required: [html, source]
             properties:
-              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is cut at a word boundary and sent as escaped plain text ending in `...`." }
+              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is cut at a word boundary and sent as escaped plain text ending in `...`." }
               source: { type: [object, 'null'], description: "The first link in the bullet to a published trust document; null when none.", required: [id, title], properties: { id: { type: string, format: uuid }, title: { type: string } } }
         entries:
           type: array

@@ -233,7 +233,8 @@ for (const [name, content, text] of [
   ['an underlined word', '<p>&lt;<u>company</u>&gt;</p>', '<company>'],
   ['a bold word', '<p>&lt;<strong>company</strong>&gt;</p>', '<company>'],
   // The closing ">" is in the same run as the word, so "<" alone must be escaped.
-  ['a highlighted word and its bracket', '<p>&lt;<mark>company&gt;</mark></p>', '<company>'],
+  // An element name, so that only the escape keeps it from being read as one.
+  ['a highlighted word and its bracket', '<p>&lt;<mark>address&gt;</mark></p>', '<address>'],
 ]) {
   test(`keeps angle brackets around ${name}`, async () => {
     const saved = await roundTrip(content, { settles: name.includes('word') ? 1 : 0 })

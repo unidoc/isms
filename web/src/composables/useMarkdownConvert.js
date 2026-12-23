@@ -15,10 +15,12 @@ import { Marked } from 'marked'
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 import { escapeHtml } from '../utils/html.js'
+import { unknownTagsAsText } from '../utils/unknownTags.js'
 
 // Dedicated parser so the custom code renderer (which carries the complete
 // fence info string and per-block `wrap` flag) doesn't leak globally.
 const mdParser = new Marked({ breaks: true })
+mdParser.use(unknownTagsAsText())
 mdParser.use({
   renderer: {
     // Preserve the complete fenced info string so Mermaid options survive an

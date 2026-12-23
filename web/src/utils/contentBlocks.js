@@ -7,7 +7,7 @@
 // tested directly — the logic runs against a DOM (document.createElement),
 // which node --test only has via jsdom in the test file, not via importing
 // the .vue component itself.
-import { parseMd } from '../composables/useRenderMd.js'
+import { parseMdForAnchors } from '../composables/useRenderMd.js'
 
 // Equal-width columns forced every column to the same share of the table, so
 // one long cell (e.g. a paragraph-length description next to short labels)
@@ -250,11 +250,34 @@ export function tableBlocks(table, startIndex) {
   return out
 }
 
-export function buildContentBlocks(rawContent) {
-  if (!rawContent) return []
-  const html = parseMd(rawContent)
+// Parses and splits `content`. A block that now shows a tag as text keeps the
+// hash of what it was before, so stored comments stay attached, as long as the
+// old and new block lists line up one to one.
+export function anchoredBlocks(content, split) {
+  const { html, previous } = parseMdForAnchors(content)
   const div = document.createElement('div')
   div.innerHTML = html
+  const blocks = split(div)
+  if (previous === undefined) return blocks
+  // An inert document: nothing in the old HTML may load or run.
+  const old = document.implementation.createHTMLDocument('').createElement('div')
+  old.innerHTML = previous
+  const oldBlocks = split(old)
+  if (oldBlocks.length === blocks.length) {
+    blocks.forEach((block, i) => {
+      const anchor = oldBlocks[i].raw ?? oldBlocks[i].html
+      if (anchor !== (block.raw ?? block.html)) block.raw = anchor
+    })
+  }
+  return blocks
+}
+
+export function buildContentBlocks(rawContent) {
+  if (!rawContent) return []
+  return anchoredBlocks(rawContent, splitBlocks)
+}
+
+function splitBlocks(div) {
   const blocks = []
 
   function addBlock(html, tag, text, raw) {

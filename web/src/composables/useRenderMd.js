@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
 import { escapeHtml } from '../utils/html.js'
 import { unknownTagsAsText } from '../utils/unknownTags.js'
+import '../utils/removeCommentNodes.js'
 import { t } from '../i18n.js'
 
 /**
@@ -24,7 +25,7 @@ import { t } from '../i18n.js'
 
 const display = new Marked({ breaks: true })
 let shownAsText = false
-display.use(unknownTagsAsText({ onShown: () => { shownAsText = true }, dropComments: true }))
+display.use(unknownTagsAsText(() => { shownAsText = true }))
 
 // Custom code-block renderer. Mermaid fences become inert escaped placeholders
 // for the post-sanitization directive; every other fence follows the existing
@@ -81,8 +82,8 @@ const codeBlocks = {
 }
 display.use(codeBlocks)
 
-// The display parser as it was before unknown tags were shown as text and
-// comments dropped. Stored inline comments are anchored to its HTML.
+// The display parser as it was before unknown tags were shown as text. Stored
+// inline comments are anchored to its HTML.
 const previous = new Marked({ breaks: true })
 previous.use(codeBlocks)
 

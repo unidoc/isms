@@ -14,6 +14,7 @@ const { parseMd, renderMarkdown } = await import('../src/composables/useRenderMd
 const { default: DOMPurify } = await import('dompurify')
 const { markdownToHtml, htmlToMarkdown, sameMarkdown } = await import('../src/composables/useMarkdownConvert.js')
 const { buildContentBlocks } = await import('../src/utils/contentBlocks.js')
+const { removeCommentNodes } = await import('../src/utils/removeCommentNodes.js')
 
 // Text in angle brackets already stored raw used to be read as an unknown HTML
 // tag: hidden on the page and dropped by the editor (#609).
@@ -52,8 +53,9 @@ for (const [parser, parse] of parsers) {
   }
 
   // Nothing here has an unknown tag to show, so marked's own output stands.
-  // The display parser also drops comments, tested further down.
   for (const md of [
+    '<!-- <company> -->\n**b**',
+    'a <!-- <company> --> b',
     '<b>b</b><br><u>u</u> <span style="color: red">c</span> <BR/> <Details>',
     '<details><summary>s</summary>\n\nin **x**\n\n</details>',
     '<div class="diff-block-removed">\n\nold **x**\n\n</div>',
@@ -78,11 +80,7 @@ for (const [parser, parse] of parsers) {
       '<div>\n</ x <y> kept\n</div>',
       '<div>\n<?x <y> kept\n</div>',
     ]) {
-      // The display parser may still drop a whole "</ ...>" or "<?...>".
-      const plain = dom_(new Marked({ breaks: true }).parse(md))
-      const shown = dom_(parse(md))
-      assert.equal(shown.textContent, plain.textContent, md)
-      assert.equal(shown.querySelectorAll('*').length, plain.querySelectorAll('*').length, md)
+      assert.equal(parse(md), new Marked({ breaks: true }).parse(md))
     }
   })
 
@@ -162,23 +160,71 @@ for (const md of [
   })
 }
 
-test('a dropped comment changes nothing else', () => {
-  assert.equal(parseMd('a <!-- x --> b'), '<p>a </> b</p>\n')
-  // An unclosed comment hides what follows, in later parts too.
-  for (const md of ['<div>\n<!--\n\nhidden\n\n-->\n</div>', '<div>\n<!--> shown <!-- x -->\n</div>', '<div title="<!-- x -->">\n</div>', '<style>\n<!-- x -->\n</style>']) {
-    const plain = new Marked({ breaks: true }).parse(md)
-    assert.equal(dom_(renderMarkdown(md)).textContent, dom_(DOMPurify.sanitize(plain)).textContent, md)
+const visible = html => dom_(html).textContent.replace(/\s+/g, ' ').trim()
+const onPage = md => visible(buildContentBlocks(md).map(b => DOMPurify.sanitize(b.html)).join(' '))
+
+// Comments stay in the parsed HTML: a comment left open in one part is closed by
+// a later one, so they can only be told apart once the whole page is parsed.
+// `text` is what the page showed before unknown tags were shown, or more.
+for (const [md, text] of [
+  ['<!-- one --> <!-- two\nlines -->\n\nFirst\n\n<!-- three -->\n\nSecond\n\nThird', 'Second Third'],
+  ['<div>\n<!-- draft\n</div>\n\nFirst\n\nSee <!-- note --> this\n\nSecond', 'this Second'],
+  ['<div title="\n\n<!-- " -->\n\nkept', 'kept'],
+  ['Send to <company name> <![CDATA[x]]> today', 'Send to <company name> today'],
+  ['<div>\n<company name> kept <!-- open\n</div>', '<company name> kept'],
+]) {
+  test(`comments hide what they hid and no more: ${JSON.stringify(md)}`, () => {
+    assert.equal(onPage(md), text)
+    assert.equal(visible(renderMarkdown(md)), text)
+    assert.equal(visible(markdownToHtml(md)), text)
+  })
+}
+
+test('documents with comments and no unknown tags parse as before', () => {
+  const parts = ['<!-- a -->', '<!-- b', 'c -->', '<!-->', '<?x ?>', '<![CDATA[y]]>', '<div>', '</div>', '<div title="', '">', 'text', '**bold**', '- item', '# head', 'x ', '\n', '\n\n']
+  let seed = 609
+  const random = n => (seed = (seed * 48271) % 2147483647) % n
+  for (let i = 0; i < 3000; i++) {
+    let md = ''
+    for (let n = 1 + random(14); n > 0; n--) md += parts[random(parts.length)]
+    assert.equal(parseMd(md), new Marked({ breaks: true }).parse(md), JSON.stringify(md))
   }
-  // The "<" left before a removed comment stays text.
-  assert.equal(dom_(parseMd('<div>\n<<!-- c -->img src=x>\n</div>')).querySelector('img'), null)
-  // The editor parser keeps comments.
-  assert.match(markdownToHtml('a <!-- x --> b'), /<!-- x -->/)
 })
 
-test('comments stay anchored to a block that had a comment dropped', () => {
-  const md = 'Before <!-- c --> after'
-  const [block] = buildContentBlocks(md)
-  assert.equal(block.raw, '<p>Before <!-- c --> after</p>')
+test('comment nodes are removed before the check that deletes a whole element', () => {
+  const clean = DOMPurify.sanitize('<p>&lt;company&gt; <!-- c --></p><svg><style><![CDATA[a<b]]></style></svg>')
+  assert.equal(dom_(clean).querySelector('p')?.textContent, '<company> ')
+  assert.doesNotMatch(clean, /<!--/)
+  assert.equal(dom_(clean).querySelector('style')?.textContent, 'a<b')
+  // A form field named "childNodes" shadows the property.
+  const form = document.createElement('form')
+  form.innerHTML = '<!-- c -->'
+  Object.defineProperty(form, 'childNodes', { value: null })
+  removeCommentNodes(form)
+  assert.equal(form.innerHTML, '')
+})
+
+test('removing comments first lets nothing more through', () => {
+  const bare = DOMPurify(window)
+  const count = html => [...dom_(html).querySelectorAll('*')].map(e => `${e.localName} ${[...e.attributes].map(a => `${a.name}=${a.value}`)}`)
+  for (const html of [
+    '<style><!--</style><img src=x onerror=alert(1)>-->',
+    '<svg><style><!--</style><img src=x onerror=1>--></style></svg>',
+    '<noscript><!--</noscript><img src=x onerror=1>-->',
+    '<template><!--<img src=x onerror=1>--></template>',
+    '<svg><!-- c --><![CDATA[<img src=x onerror=1>]]></svg>',
+    '<math><mtext><!--</mtext><img src=x onerror=1>--></mtext></math>',
+    '<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=alert(1)&gt;">',
+    '<!--<!--><img src=x onerror=1>-->',
+    '<p>&lt;a&gt;<!--<!-->&lt;img src=x onerror=1&gt;</p>',
+    '<div><!-- <img src=x onerror=1> -->&lt;script&gt;</div>',
+  ]) {
+    const out = DOMPurify.sanitize(html)
+    assert.ok(!dom_(out).querySelector('script, iframe, [onerror]'), `${html} -> ${out}`)
+    assert.deepEqual(count(DOMPurify.sanitize(out)), count(out), html)
+    // Nothing that was not there without the hook, except an element it kept.
+    for (const element of count(out)) assert.ok(count(html).includes(element) || count(bare.sanitize(html)).includes(element), `${element}: ${html}`)
+  }
 })
 
 test('a line starting with an unknown tag does not stall the parser', () => {

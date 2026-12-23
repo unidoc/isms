@@ -33,12 +33,13 @@ const ELEMENTS = new Set([
 ].join(' ').toLowerCase().split(' '))
 
 // What the HTML parser would not read as a tag, or reads as one, in its order:
-//  1. a closed comment, "<!...>", "<?...>" or "</ ...>", all invisible;
-//  2. CDATA, which ends at the first ">" outside SVG, and any of those open;
+//  1. a comment, closed or not;
+//  2. "<!...>", "<?...>", "</ ...>" and CDATA, which ends at the first ">"
+//     outside SVG;
 //  3. a script-like element with its content, left alone;
 //  4. a tag: name, attributes as the parser splits them, and ">" or the end.
 // No branch can fail once it has started, so the scan stays linear.
-const MARKUP = /(<!--(?:-?>|[\s\S]*?--!?>)|<(?:!(?!--|\[CDATA\[)|\?|\/(?![a-z]))[^>]*>)|<!\[CDATA\[[^>]*>?|<!--[\s\S]*$|<(?:!(?!--)|\?|\/(?![a-z]))[^>]*$|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>])[\s\S]*?(?:<\/\2(?=[\s/>])[^<>]*>|$)|<\/?([a-z][^\s/>]*)((?:[\s/]|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*)(>|$)/gi
+const MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(?:!|\?|\/(?![a-z]))[^>]*>?|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>])[\s\S]*?(?:<\/\1(?=[\s/>])[^<>]*>|$)|<\/?([a-z][^\s/>]*)((?:[\s/]|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*)(>|$)/gi
 
 // Inside SVG and MathML the parser reads tags and CDATA by other rules, so a
 // raw HTML block that holds either is left as it is.
@@ -62,11 +63,8 @@ function showTag(tag, name, attributes, end) {
   return end && isUnknown(name) && !/[<=]/.test(name + attributes) ? escapeHtml(tag) : tag
 }
 
-// onShown is called when the parse differs from plain marked. With dropComments
-// comments are removed: beside a shown tag, DOMPurify would take the whole
-// element for markup and delete it. "</>" is read as nothing, and unlike an
-// empty string it cannot join a "<" before it to what follows.
-export function unknownTagsAsText({ onShown = () => {}, dropComments = false } = {}) {
+// onShown is called when the parse differs from plain marked.
+export function unknownTagsAsText(onShown = () => {}) {
   return {
     tokenizer: {
       // An unknown tag on its own line starts an HTML block that takes the next
@@ -91,10 +89,8 @@ export function unknownTagsAsText({ onShown = () => {}, dropComments = false } =
     renderer: {
       html({ text, block }) {
         if (block && FOREIGN.test(text)) return text
-        const shown = text.replace(MARKUP, (match, invisible, rawText, name, attributes, end) => {
-          if (invisible) return dropComments ? '</>' : match
-          return name ? showTag(match, name, attributes, end) : match
-        })
+        const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
+          name ? showTag(match, name, attributes, end) : match)
         if (shown !== text) onShown()
         return shown
       },

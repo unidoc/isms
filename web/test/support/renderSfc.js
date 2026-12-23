@@ -58,7 +58,7 @@ for (const key of ['window', 'document', 'Node', 'Element', 'HTMLElement', 'SVGE
 // `from` must not be a property name (`tooltip.from', {...}` in a locale key).
 function absolutizeImports(code, sfcPath) {
   const base = pathToFileURL(sfcPath)
-  return code.replaceAll(/((?<![.\w])from\s*|\bimport\s*\(\s*)(['"])([^'"]+)\2/g, (_m, head, q, spec) => {
+  return code.replaceAll(/((?<![.\w])from\s*|\bimport\s*\(\s*|^import\s+)(['"])([^'"]+)\2/gm, (_m, head, q, spec) => {
     // Vite resolves extensionless relative imports (`'../api'`); Node does not.
     const rel = () => {
       const url = new URL(spec, base)

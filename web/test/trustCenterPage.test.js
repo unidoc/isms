@@ -224,3 +224,14 @@ test('with a data source the page loads through it and makes no anonymous trust 
   assert.ok(html.includes('Source body'), html)
   assert.deepEqual(calls.filter(c => c.url.includes('/api/v1/trust/')), [], 'the default anonymous calls must not be made')
 })
+
+// A table saved by the document editor arrives with merged cells (#577).
+test('document html keeps a table with merged cells', async () => {
+  const table = '<table><thead><tr><th colspan="2"><p>Head</p></th></tr></thead>'
+    + '<tbody><tr><td rowspan="2"><p>tall</p></td><td><p>one</p></td></tr><tr><td><p>two</p></td></tr></tbody></table>'
+  stub({ docs: { [PUB]: doc(PUB, table) } })
+  const html = norm(await mount(props({ docId: PUB }), null, h => h.includes('>two<')))
+  for (const w of ['<th colspan="2"><p>Head</p></th>', '<td rowspan="2"><p>tall</p></td>', '<td><p>two</p></td>']) {
+    assert.ok(html.includes(w), html)
+  }
+})

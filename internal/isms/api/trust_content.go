@@ -28,7 +28,8 @@ import (
 // a version is unparseable only when it yields no usable entry at all. Pieces
 // longer than their cap are cut at a word boundary and rendered as escaped plain
 // text, so truncation can never leave broken markup, and a cut is a warning,
-// never a parse error.
+// never a parse error. A body piece over its cap first loses its editor tables
+// (see capped).
 
 // Caps, counted in characters of the plain text of a piece.
 const (
@@ -152,7 +153,8 @@ func (t *trustTree) plain(nodes ...ast.Node) string {
 }
 
 // trustPlainText is the text a reader sees in n, with whitespace collapsed:
-// images, raw HTML and anything the link policy removed do not count.
+// images, raw HTML, hidden tables and anything the link policy removed do not
+// count.
 func trustPlainText(n ast.Node, src []byte) string {
 	var b strings.Builder
 	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -172,6 +174,10 @@ func trustPlainText(n ast.Node, src []byte) string {
 			b.Write(c.Value)
 		case *ast.AutoLink:
 			b.Write(c.Label(src))
+		case *trustElement:
+			if c.hidden {
+				return ast.WalkSkipChildren, nil
+			}
 		case *ast.Image, *ast.RawHTML, *ast.HTMLBlock:
 			return ast.WalkSkipChildren, nil
 		case *ast.FencedCodeBlock, *ast.CodeBlock:
@@ -215,12 +221,42 @@ func trustCutHTML(plain string, max int) string {
 	return html.EscapeString(cut) + "..."
 }
 
+// capped renders the nodes of one piece within max characters of plain text,
+// reporting whether something was left out. A piece over the cap is shown
+// without its editor tables, so they do not flatten the text around them; what
+// is left is cut like any text when it is still too long. A piece that is only
+// tables has their text cut, so it does not vanish.
+func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err error) {
+	if plain := t.plain(nodes...); utf8.RuneCountInString(plain) > max {
+		cut = true
+		tables := editorTables(nodes)
+		for _, e := range tables {
+			e.hidden = true
+		}
+		rest := t.plain(nodes...)
+		if rest == "" {
+			for _, e := range tables {
+				e.hidden = false
+			}
+			return trustCutHTML(plain, max), true, nil
+		}
+		if utf8.RuneCountInString(rest) > max {
+			return trustCutHTML(rest, max), true, nil
+		}
+	}
+	h, err = t.render(nodes...)
+	return h, cut, err
+}
+
 // trustSourceOf is the first link in n to a published trust document.
 func (t *trustTree) sourceOf(n ast.Node) *trustCardSource {
 	var out *trustCardSource
 	_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering || out != nil {
 			return ast.WalkContinue, nil
+		}
+		if e, ok := c.(*trustElement); ok && e.hidden {
+			return ast.WalkSkipChildren, nil
 		}
 		if l, ok := c.(*ast.Link); ok {
 			if pub, ok := l.AttributeString(trustDocAttr); ok {
@@ -266,17 +302,15 @@ func parseTrustCard(body string, p trustLinkPolicy) (*trustContent, []trustWarni
 			if len(items) >= trustCardMaxItems {
 				continue
 			}
-			item := trustCardItem{Source: t.sourceOf(li)}
-			if utf8.RuneCountInString(plain) > trustCardItemMaxChars {
-				item.HTML = trustCutHTML(plain, trustCardItemMaxChars)
-				warns = append(warns, trustWarning{Code: "truncated", What: "item", Index: index, Max: trustCardItemMaxChars})
-			} else {
-				h, err := t.render(parts...)
-				if err != nil {
-					return nil, nil, trustUnparseableRender
-				}
-				item.HTML = h
+			h, cut, err := t.capped(trustCardItemMaxChars, parts...)
+			if err != nil {
+				return nil, nil, trustUnparseableRender
 			}
+			if cut {
+				warns = append(warns, trustWarning{Code: "truncated", What: "item", Index: index, Max: trustCardItemMaxChars})
+			}
+			// After capped: a link in a table that was left out is no source.
+			item := trustCardItem{HTML: h, Source: t.sourceOf(li)}
 			items = append(items, item)
 		}
 	}
@@ -338,16 +372,14 @@ func parseTrustFAQ(body string, p trustLinkPolicy) (*trustContent, []trustWarnin
 			e.Question = cut + "..."
 			warns = append(warns, trustWarning{Code: "truncated", What: "question", Index: index, Max: trustQuestionMaxChars})
 		}
-		if utf8.RuneCountInString(answer) > trustAnswerMaxChars {
-			e.HTML = trustCutHTML(answer, trustAnswerMaxChars)
-			warns = append(warns, trustWarning{Code: "truncated", What: "answer", Index: index, Max: trustAnswerMaxChars})
-		} else {
-			h, err := t.render(sec.body...)
-			if err != nil {
-				return nil, nil, trustUnparseableRender
-			}
-			e.HTML = h
+		h, cut, err := t.capped(trustAnswerMaxChars, sec.body...)
+		if err != nil {
+			return nil, nil, trustUnparseableRender
 		}
+		if cut {
+			warns = append(warns, trustWarning{Code: "truncated", What: "answer", Index: index, Max: trustAnswerMaxChars})
+		}
+		e.HTML = h
 		entries = append(entries, e)
 	}
 	if total == 0 {
@@ -402,16 +434,14 @@ func parseTrustUpdates(body string, p trustLinkPolicy) (*trustContent, []trustWa
 			n.Title = cut + "..."
 			warns = append(warns, trustWarning{Code: "truncated", What: "title", Index: d.index, Max: trustNoticeTitleMaxChars})
 		}
-		if plain := t.plain(d.body...); utf8.RuneCountInString(plain) > trustNoticeTextMaxChars {
-			n.HTML = trustCutHTML(plain, trustNoticeTextMaxChars)
-			warns = append(warns, trustWarning{Code: "truncated", What: "text", Index: d.index, Max: trustNoticeTextMaxChars})
-		} else {
-			h, err := t.render(d.body...)
-			if err != nil {
-				return nil, nil, trustUnparseableRender
-			}
-			n.HTML = h
+		h, cut, err := t.capped(trustNoticeTextMaxChars, d.body...)
+		if err != nil {
+			return nil, nil, trustUnparseableRender
 		}
+		if cut {
+			warns = append(warns, trustWarning{Code: "truncated", What: "text", Index: d.index, Max: trustNoticeTextMaxChars})
+		}
+		n.HTML = h
 		notices = append(notices, n)
 	}
 	return &trustContent{Notices: notices}, warns, ""

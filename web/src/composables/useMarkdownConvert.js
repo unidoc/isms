@@ -15,10 +15,12 @@ import { Marked } from 'marked'
 import TurndownService from 'turndown'
 import { gfm } from 'turndown-plugin-gfm'
 import { escapeHtml } from '../utils/html.js'
+import { unknownTagsAsText } from '../utils/unknownTags.js'
 
 // Dedicated parser so the custom code renderer (which carries the complete
 // fence info string and per-block `wrap` flag) doesn't leak globally.
 const mdParser = new Marked({ breaks: true })
+mdParser.use(unknownTagsAsText())
 mdParser.use({
   renderer: {
     // Preserve the complete fenced info string so Mermaid options survive an
@@ -66,6 +68,16 @@ function createTurndown() {
     bulletListMarker: '-',
   })
   td.use(gfm)
+
+  // Turndown leaves "<" as it is, so typed text such as "<company name>" was
+  // stored as an HTML tag and lost. marked also hides "<(?! )[^<>]*?>" from its
+  // search for closing marks, so "<5" before a later ">" lost the bold around
+  // it. Escape every "<" but one that a space and more text follow: trailing
+  // spaces are moved out of bold and the like. "<https://...>" stays a markdown
+  // link: escaped, the bare-link rule would pull the ">" into the address.
+  const escapeMarkdown = td.escape
+  td.escape = text => escapeMarkdown.call(td, text)
+    .replace(/<(?!(?:https?|ftp):\/\/[^\s<>]*>| +[^ ])/gi, '\\<')
 
   // Always keep tables as HTML in markdown — preserves formatting, colors, and structure.
   // Pipe tables lose cell formatting, colors, and complex content.

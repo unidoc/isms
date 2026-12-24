@@ -1,0 +1,99 @@
+// Text in angle brackets such as "<company name>", stored raw, is read by
+// markdown as a tag: hidden on the page and dropped by the editor. A tag that
+// is no HTML, SVG or MathML element and has no name=value attribute is shown as
+// text instead. One marked extension, so the editor and the page agree.
+import { Tokenizer } from 'marked'
+import { escapeHtml } from './html.js'
+
+const ELEMENTS = new Set([
+  // HTML, obsolete ones included
+  'a abbr acronym address applet area article aside audio b base basefont bdi bdo bgsound big blink',
+  'blockquote body br button canvas caption center cite code col colgroup data datalist dd del details',
+  'dfn dialog dir div dl dt em embed fieldset figcaption figure font footer form frame frameset h1 h2',
+  'h3 h4 h5 h6 head header hgroup hr html i iframe image img input ins isindex kbd keygen label legend',
+  'li link listing main map mark marquee menu menuitem meta meter multicol nav nextid nobr noembed',
+  'noframes noscript object ol optgroup option output p param picture plaintext pre progress q rb rp rt',
+  'rtc ruby s samp script search section select selectedcontent slot small source spacer span strike',
+  'strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track tt',
+  'u ul var video wbr xmp',
+  // SVG
+  'altGlyph altGlyphDef altGlyphItem animate animateColor animateMotion animateTransform circle',
+  'clipPath color-profile cursor defs desc discard ellipse feBlend feColorMatrix feComponentTransfer',
+  'feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood',
+  'feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset',
+  'fePointLight feSpecularLighting feSpotLight feTile feTurbulence filter font-face font-face-format',
+  'font-face-name font-face-src font-face-uri foreignObject g glyph glyphRef hatch hatchpath hkern line',
+  'linearGradient marker mask metadata missing-glyph mpath path pattern polygon polyline radialGradient',
+  'rect set solidcolor stop svg switch symbol text textPath tref tspan use view vkern',
+  // MathML (presentation)
+  'annotation annotation-xml maction maligngroup malignmark math menclose merror mfenced mfrac mglyph mi',
+  'mlabeledtr mlongdiv mmultiscripts mn mo mover mpadded mphantom mprescripts mroot mrow ms mscarries',
+  'mscarry msgroup msline mspace msqrt msrow mstack mstyle msub msubsup msup mtable mtd mtext mtr munder',
+  'munderover none semantics',
+].join(' ').toLowerCase().split(' '))
+
+// What the HTML parser would not read as a tag, or reads as one, in its order:
+//  1. a comment, closed or not;
+//  2. "<!...>", "<?...>", "</ ...>" and CDATA, which ends at the first ">"
+//     outside SVG;
+//  3. a script-like element with its content, left alone;
+//  4. a tag: name, attributes as the parser splits them, and ">" or the end.
+// No branch can fail once it has started, so the scan stays linear.
+const MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(?:!|\?|\/(?![a-z]))[^>]*>?|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>])[\s\S]*?(?:<\/\1(?=[\s/>])[^<>]*>|$)|<\/?([a-z][^\s/>]*)((?:[\s/]|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?)*)(>|$)/gi
+
+// Inside SVG and MathML the parser reads tags and CDATA by other rules, so a
+// raw HTML block that holds either is left as it is.
+const FOREIGN = /<(?:svg|math)(?=[\s/>])/i
+
+// An unknown tag alone on its line: what starts marked's last kind of HTML
+// block, without a value attribute. Bounded by the line, unlike marked's rule.
+const TAG_LINE = /^ {0,3}<\/?([a-z][^\s/<>]*)(?:[ \t/][^\n<>=]*)?>[ \t]*(?:\n|$)/i
+
+// A bare address that runs into a backslash before "<". A bare email needs no
+// such care, as marked's email pattern holds no backslash.
+const ADDRESS = /^(?:(?:https?|ftp):\/\/|www\.)[a-z0-9-][^\s<]*\\(?=<)/i
+
+function isUnknown(name) {
+  return !ELEMENTS.has(name.toLowerCase())
+}
+
+// A tag holding "<" or "=" is left as it is: the first is one tag with a stray
+// "<" inside, the second has a value attribute.
+function showTag(tag, name, attributes, end) {
+  return end && isUnknown(name) && !/[<=]/.test(name + attributes) ? escapeHtml(tag) : tag
+}
+
+// onShown is called when the parse differs from plain marked.
+export function unknownTagsAsText(onShown = () => {}) {
+  return {
+    tokenizer: {
+      // An unknown tag on its own line starts an HTML block that takes the next
+      // lines with it. Decline it (undefined), so they stay markdown and the tag
+      // is read as an inline one; false runs marked's own rule.
+      html(src) {
+        const line = TAG_LINE.exec(src)
+        if (!line || !isUnknown(line[1])) return false
+        onShown()
+        return undefined
+      },
+      // marked's bare-address rule runs up to the next "<", so it would take
+      // the backslash of "\<" and leave a tag. Run it on the text before.
+      url(src) {
+        const address = ADDRESS.exec(src)?.[0]
+        // An even run of backslashes escapes itself, not the "<".
+        if (!address || /\\*$/.exec(address)[0].length % 2 === 0) return false
+        onShown()
+        return Tokenizer.prototype.url.call(this, address.slice(0, -1))
+      },
+    },
+    renderer: {
+      html({ text, block }) {
+        if (block && FOREIGN.test(text)) return text
+        const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
+          name ? showTag(match, name, attributes, end) : match)
+        if (shown !== text) onShown()
+        return shown
+      },
+    },
+  }
+}

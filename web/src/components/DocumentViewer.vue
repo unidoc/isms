@@ -237,9 +237,8 @@ import { api, getCurrentUser } from '../api'
 import MentionTextarea from './MentionTextarea.vue'
 import { useMembers } from '../composables/useMembers'
 import { renderMention } from '../composables/useMention'
-import { parseMd } from '../composables/useRenderMd'
 import { formatRecent } from '../composables/useFormat.js'
-import { tableBlocks } from '../utils/contentBlocks.js'
+import { anchoredBlocks, tableBlocks } from '../utils/contentBlocks.js'
 import { syncTableScroll } from '../utils/tableScroll.js'
 
 const { t } = useI18n()
@@ -294,9 +293,10 @@ const emit = defineEmits(['comment', 'resolve', 'suggestion-accepted'])
 // --- Paragraph-level content blocks ---
 const contentBlocks = computed(() => {
   if (!props.content) return []
-  const html = parseMd(props.content)
-  const div = document.createElement('div')
-  div.innerHTML = html
+  return anchoredBlocks(props.content, splitBlocks)
+})
+
+function splitBlocks(div) {
   const blocks = []
 
   function addBlock(html, tag, text, raw) {
@@ -337,7 +337,7 @@ const contentBlocks = computed(() => {
     }
   }
   return blocks
-})
+}
 
 // --- Comments ---
 const comments = ref([])

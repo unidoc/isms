@@ -23,7 +23,9 @@ import (
 // tree, never on the source or on the HTML:
 //
 //   - raw HTML in the body is omitted (no html.WithUnsafe), and goldmark drops
-//     dangerous URL schemes;
+//     dangerous URL schemes. The one exception is a table as the document
+//     editor saves it: it is parsed and rebuilt as nodes (trust_table.go), and
+//     the rules below apply to it;
 //   - an internal link or image is reduced to its text (a bare internal URL has
 //     no text but the URL, so it is dropped), except a link to a
 //     document that is published in the same trust center, which becomes
@@ -69,11 +71,16 @@ func newTrustMarkdown(p trustLinkPolicy) goldmark.Markdown {
 	return goldmark.New(
 		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Linkify),
 		goldmark.WithParserOptions(parser.WithASTTransformers(
+			// Tables first (lower runs earlier), so their links are rewritten too.
+			util.Prioritized(&trustTableTransformer{policy: p}, 50),
 			util.Prioritized(&trustLinkTransformer{policy: p}, 100),
 		)),
 		goldmark.WithRendererOptions(
 			html.WithHardWraps(),
-			renderer.WithNodeRenderers(util.Prioritized(trustLinkRenderer{}, 100)),
+			renderer.WithNodeRenderers(
+				util.Prioritized(trustLinkRenderer{}, 100),
+				util.Prioritized(trustTableRenderer{}, 100),
+			),
 		),
 	)
 }
@@ -240,7 +247,8 @@ func renderTrustLink(w util.BufWriter, source []byte, node ast.Node, entering bo
 		return ast.WalkContinue, nil
 	}
 	_, _ = w.WriteString(`<a href="`)
-	dest := util.URLEscape(n.Destination, true)
+	_, literal := n.AttributeString(trustLiteralAttr)
+	dest := util.URLEscape(n.Destination, !literal)
 	if !html.IsDangerousURL(dest) {
 		_, _ = w.Write(util.EscapeHTML(dest))
 	}

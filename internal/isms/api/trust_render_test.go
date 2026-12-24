@@ -1,6 +1,8 @@
 package api
 
 import (
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -94,5 +96,343 @@ func TestRenderTrustMarkdownNoInternalTargets(t *testing.T) {
 		if strings.Contains(got, bad) {
 			t.Errorf("output contains internal target %q:\n%s", bad, got)
 		}
+	}
+}
+
+// editorTable is a table as the document editor saves it: one HTML block with a
+// colgroup, spans on every cell and a paragraph in each. rows are <tr> elements.
+func editorTable(rows ...string) string {
+	return `<table style="min-width: 50px"><colgroup><col style="min-width: 25px"><col></colgroup><tbody>` +
+		strings.Join(rows, "") + `</tbody></table>`
+}
+
+func editorRow(cells ...string) string { return "<tr>" + strings.Join(cells, "") + "</tr>" }
+
+func editorTh(html string) string { return `<th colspan="1" rowspan="1">` + html + `</th>` }
+
+func editorTd(html string) string { return `<td colspan="1" rowspan="1">` + html + `</td>` }
+
+// editorCell is a one-row table with one cell holding html.
+func editorCell(html string) string { return editorTable(editorRow(editorTd(html))) }
+
+func renderTrust(t *testing.T, md string) string {
+	t.Helper()
+	got, err := renderTrustMarkdown([]byte(md), trustTestPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func wantContains(t *testing.T, got string, want, notWant []string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("output missing %q\n%s", w, got)
+		}
+	}
+	for _, w := range notWant {
+		if strings.Contains(got, w) {
+			t.Errorf("output contains %q\n%s", w, got)
+		}
+	}
+}
+
+func TestRenderTrustMarkdownEditorTable(t *testing.T) {
+	table := editorTable(
+		editorRow(editorTh("<p>Head</p>"), editorTh("<p>Other</p>"), editorTh("<p>Third</p>")),
+		editorRow(
+			`<td colspan="2" rowspan="1" colwidth="120" style="background-color: #ff0000"><p><strong>bold</strong> <em>italic</em> <s>struck</s> <code>a&lt;b</code></p></td>`,
+			`<td colspan="1" rowspan="2"><p>first line<br>second line</p><p>second paragraph</p></td>`),
+		editorRow(
+			editorTd(`<ul><li><p>one</p></li><li><p>two</p><ol start="3"><li><p>deep</p></li></ol></li></ul>`),
+			editorTd(`<p><span style="color: rgb(1, 2, 3)">coloured</span></p>`)),
+	)
+	got := renderTrust(t, "Before.\n\n"+table+"\n\nAfter.\n")
+	wantContains(t, got, []string{
+		"<p>Before.</p>", "<p>After.</p>", "<table>", "<thead>", "<tbody>",
+		"<th>\n<p>Head</p>", "<p>Other</p>",
+		`<td colspan="2">`, `<td rowspan="2">`,
+		"<strong>bold</strong> <em>italic</em> <del>struck</del> <code>a&lt;b</code>",
+		"first line<br>\nsecond line</p>", "<p>second paragraph</p>",
+		"<ul>\n<li>\n<p>one</p>", `<ol start="3">`, "<p>deep</p>", "<p>coloured</p>",
+	}, []string{"raw HTML omitted", "style", "colgroup", "colwidth", "min-width", "color", "<span"})
+	// Covered slots are not drawn: 3 header cells, then 2 and 2.
+	if n := strings.Count(got, "<td"); n != 4 {
+		t.Errorf("%d body cells, want 4\n%s", n, got)
+	}
+}
+
+func TestRenderTrustMarkdownEditorTablePlaces(t *testing.T) {
+	table := editorCell("<p>inside</p>")
+	for name, md := range map[string]string{
+		"list item":  "- item\n\n  " + table + "\n",
+		"blockquote": "> " + table + "\n",
+		"caption":    "<table><caption>Cap</caption><tbody><tr><td><p>inside</p></td></tr></tbody></table>\n",
+		"two tables": table + "\n\n" + table + "\n",
+		"pre":        editorCell("<pre><code>x &lt; y&#10;\n&#10;\ninside</code></pre>"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			wantContains(t, renderTrust(t, md), []string{"<table>", "inside"}, []string{"raw HTML omitted", "<caption"})
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableLinks(t *testing.T) {
+	const pubID = "11111111-2222-3333-4444-555555555555"
+	a := func(href, label string) string {
+		return `<p><a target="_blank" rel="noopener noreferrer nofollow" href="` + href + `">` + label + `</a></p>`
+	}
+	cases := []struct {
+		name, cell    string
+		want, notWant []string
+	}{
+		{"external", a("https://example.com/x?a=1&amp;b=2", "e"), []string{`<a href="https://example.com/x?a=1&amp;b=2">e</a>`}, []string{"rel=", "target="}},
+		{"mailto", a("mailto:sec@acme.test", "m"), []string{`<a href="mailto:sec@acme.test">m</a>`}, nil},
+		{"internal path", a("/risks/RISK-12", "r"), []string{"<p>r</p>"}, []string{"RISK-12", "<a"}},
+		{"slug path", a("/acme/risks/RISK-12", "r"), []string{"<p>r</p>"}, []string{"RISK-12", "<a"}},
+		{"apex", a("https://isms.test/risks/RISK-1", "r"), []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
+		{"org host", a("https://trust.acme.example/tasks/9", "r"), []string{"<p>r</p>"}, []string{"tasks/9", "<a"}},
+		{"published document", a("/documents/pub-doc", "p"), []string{`<a data-trust-document="` + pubID + `">p</a>`}, []string{"href", "pub-doc"}},
+		{"unpublished document", a("/documents/secret-doc", "u"), []string{"<p>u</p>"}, []string{"secret-doc", "<a"}},
+		{"link around paragraphs and a list", `<a href="https://example.com/"><p>p1</p><ul><li><p>li</p></li></ul></a>`,
+			[]string{`<a href="https://example.com/">p1</a>`, `<a href="https://example.com/">li</a>`}, nil},
+		{"styled label", a("https://example.com/", "one <strong>two</strong>"), []string{`<a href="https://example.com/">one <strong>two</strong></a>`}, nil},
+		{"internal URL as label of an internal link", a("https://isms.test/risks/RISK-1", "https://isms.test/risks/RISK-1"), nil, []string{"RISK-1", "isms.test", "<a"}},
+		{"bare internal URL", "<p>go to https://isms.test/acme/risks/RISK-1 now</p>", []string{"go to", "now"}, []string{"RISK-1", "isms.test", "<a"}},
+		{"bare www internal", "<p>go to www.isms.test/risks/RISK-1.</p>", []string{"go to ."}, []string{"RISK-1", "isms.test"}},
+		{"bare internal URL split by styles", "<p>x https://isms.test/<strong>risks</strong>/<em>RISK-1</em> y</p>", []string{"x ", " y"}, []string{"risks", "RISK-1", "isms.test"}},
+		{"bare external URL", "<p>see https://example.com/risks/RISK-1 here</p>", []string{"see https://example.com/risks/RISK-1 here"}, []string{"<a"}},
+		{"host-less http", a("https:/risks/RISK-1", "r"), []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
+		{"empty authority", a("///isms.test/risks/RISK-1", "r"), []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
+		{"backslashes", a(`https:\\isms.test\risks\RISK-1`, "r"), []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderTrust(t, editorCell(tc.cell))
+			wantContains(t, got, append([]string{"<table>"}, tc.want...), tc.notWant)
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableHostile(t *testing.T) {
+	cases := []struct {
+		name, cell    string
+		want, notWant []string
+	}{
+		{"script and style", "<p>a<script>alert(1)</script><style>p{}</style>b</p>", []string{"<p>ab</p>"}, []string{"<script", "alert", "<style", "p{}"}},
+		{"attributes", `<p onclick="alert(1)" style="x:y" class="c" id="i">t</p>`, []string{"<p>t</p>"}, []string{"onclick", "style", "class", "id="}},
+		{"image", `<p><img src="https://example.com/x.png" alt="pic" onerror="alert(1)"></p>`, []string{"<p>pic</p>"}, []string{"<img", "src", "onerror"}},
+		{"javascript", `<p><a href="javascript:alert(1)">j</a></p>`, []string{"<p>j</p>"}, []string{"javascript", "<a"}},
+		{"encoded javascript", `<p><a href="&#106;avascript:alert(1)">j</a> <a href="java&#10;script:alert(1)">k</a> <a href="java&amp;#10;script:alert(1)">l</a></p>`,
+			[]string{"<p>j k l</p>"}, []string{"script", "<a"}},
+		{"data", `<p><a href="data:text/html;base64,AAAA">d</a></p>`, []string{"<p>d</p>"}, []string{"data:", "<a"}},
+		{"encoded internal path", `<p><a href="&#47;risks&#47;RISK-1">r</a></p>`, []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
+		// The address that was classified is the address the browser gets: one
+		// decoding of the attribute, never a second one.
+		{"once encoded dot stays encoded", `<p><a href="https://isms&amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://isms&amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
+		{"twice encoded dot stays encoded", `<p><a href="https://isms&amp;amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://isms&amp;amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
+		{"quote in href", `<p><a href='https://example.com/"onmouseover="x'>q</a></p>`, []string{`href="https://example.com/%22onmouseover=%22x"`}, []string{`"onmouseover="`}},
+		{"text escaped once", `<p>&lt;script&gt; &amp;lt; \* "q" 'a' &amp;amp;</p>`,
+			[]string{`<p>&lt;script&gt; &amp;lt; \* &quot;q&quot; 'a' &amp;amp;</p>`}, []string{"<script"}},
+		{"code escaped once", `<p><code>&lt;i&gt; &amp;lt; \*</code></p><pre><code>&lt;b&gt; &amp;amp; \_</code></pre>`,
+			[]string{`<code>&lt;i&gt; &amp;lt; \*</code>`, `&lt;b&gt; &amp;amp; \_`}, []string{"<i>", "<b>"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderTrust(t, editorCell(tc.cell))
+			wantContains(t, got, append([]string{"<table>"}, tc.want...), tc.notWant)
+		})
+	}
+}
+
+// Raw HTML that is not exactly one well-formed table is omitted, as before.
+func TestRenderTrustMarkdownEditorTableFallback(t *testing.T) {
+	for name, md := range map[string]string{
+		"truncated":    "<table><tbody><tr><td><p>HIDDEN</p></td></tr></tbody>",
+		"cut by blank": "<table><tbody><tr><td><p>HIDDEN</p>\n\n</td></tr></tbody></table>",
+		"text after":   editorCell("<p>HIDDEN</p>") + " HIDDEN",
+		"div":          "<div>HIDDEN</div>",
+		"div around":   "<div>" + editorCell("<p>HIDDEN</p>") + "</div>",
+		"inline":       "a <span onclick=\"x\">b</span> <table><tr><td>c</td></tr></table>",
+		"no rows":      "<table></table>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := renderTrust(t, md)
+			wantContains(t, got, []string{"raw HTML omitted"}, []string{"<table", "HIDDEN", "onclick"})
+		})
+	}
+}
+
+// The tables of one text share a cell budget: a small source cannot ask for a
+// huge page. A table over what is left is omitted, later ones that fit are
+// shown, and after a few omitted ones no more tables are read.
+func TestRenderTrustMarkdownEditorTableBudget(t *testing.T) {
+	table := func(rows int) string {
+		return "<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", rows-1) + "</table>\n\n"
+	}
+	small := editorCell("<p>small</p>")
+	over := table(300) // 60000 slots
+	for _, tc := range []struct {
+		name  string
+		md    string
+		large int
+		small bool
+	}{
+		{"second does not fit what is left", strings.Repeat(table(200), 3), 1, true},
+		{"one over the budget", over, 0, true},
+		{"four over the budget", strings.Repeat(over, 4), 0, true},
+		{"five over the budget", strings.Repeat(over, 5), 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderTrust(t, tc.md+small)
+			if shown := strings.Contains(got, "<p>small</p>"); shown != tc.small {
+				t.Errorf("small table shown = %v, want %v", shown, tc.small)
+			}
+			want := tc.large
+			if tc.small {
+				want++
+			}
+			if n := strings.Count(got, "<table>"); n != want {
+				t.Errorf("%d tables, want %d", n, want)
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableTallRowSpan(t *testing.T) {
+	md := `<table><tbody><tr><td rowspan="60"><p>tall</p></td><td><p>a0</p></td><td><p>b0</p></td></tr>` +
+		strings.Repeat("<tr><td><p>a</p></td><td><p>b</p></td></tr>", 59) + "</tbody></table>\n"
+	got := renderTrust(t, md)
+	wantContains(t, got, []string{`<td rowspan="60">`, "<tr>\n<td>\n<p>a</p>\n</td>\n<td>\n<p>b</p>\n</td>\n</tr>\n</tbody>"}, nil)
+	if n := strings.Count(got, "<td"); n != 1+60*2 {
+		t.Errorf("%d cells, want %d", n, 1+60*2)
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableNoInternalTargets(t *testing.T) {
+	md := editorTable(editorRow(
+		editorTd(`<p><a href="/risks/RISK-12">a</a> <a href="/acme/assets/A-1">b</a></p>`),
+		editorTd(`<p>https://isms.test/suppliers/3</p><ul><li><p>https://trust.acme.example/tasks/9</p></li></ul>`),
+		editorTd(`<p><img src="https://acme.isms.test/branding/logo.svg"><a href="//isms.test/incidents/INC-4">c</a></p>`),
+	))
+	got := renderTrust(t, md)
+	wantContains(t, got, []string{"<table>"}, []string{"RISK-12", "A-1", "suppliers", "branding", "INC-4", "tasks/9", "href", "<img"})
+}
+
+var trustTestTag = regexp.MustCompile(`<[^>]*>`)
+
+// visibleText is what a reader sees of rendered HTML.
+func visibleText(h string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(trustTestTag.ReplaceAllString(h, ""))), " ")
+}
+
+// Typed text in a cell loses exactly what the same text loses in a paragraph:
+// the addresses linkify finds there and the policy does not keep.
+func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
+	same := func(s string) [2]string { return [2]string{s, s} }
+	cases := [][2]string{
+		// Not an address: unchanged.
+		same("login at https://{tenant}.example.com/login now"),
+		same("https://{bucket}.s3.amazonaws.com/{key}"),
+		same("https://[your-domain]/callback x"),
+		same("https://api.example.com:{port}/v1"),
+		same("Set www. prefix"),
+		same("ftp://{host}/x"),
+		same("plain text, no address."),
+		same("see https://example.com/risks/RISK-1 here"),
+		{"x ftp://isms.test/r y", "x y"},
+		// Only the address goes.
+		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
+		{"https://isms.test/risks/1—after dash", "—after dash"},
+		{"https://isms.test/risks/1|Approved|2026-01-01", "|Approved|2026-01-01"},
+		{"https://isms.test—our app", "—our app"},
+		{"https://isms.test、次に", "、次に"},
+		{"https://isms.test(prod)", "(prod)"},
+		{"https://isms.test;x", ";x"},
+		{"https://isms.test…", "…"},
+		{"www.isms.test,foo", ",foo"},
+		{"a https://isms.test/1 b www.isms.test/2 c https://acme.isms.test/3 d", "a b c d"},
+		{"(see https://isms.test/risks/1).", "(see )."},
+	}
+	for _, tc := range cases {
+		t.Run(tc[0], func(t *testing.T) {
+			cell := visibleText(renderTrust(t, editorCell("<p>"+tc[0]+"</p>")))
+			if cell != tc[1] {
+				t.Errorf("cell text %q, want %q", cell, tc[1])
+			}
+			if para := visibleText(renderTrust(t, tc[0])); cell != para {
+				t.Errorf("cell text %q, paragraph text %q", cell, para)
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableTypedAddressesInCellsOnly(t *testing.T) {
+	for name, tc := range map[string][2]string{
+		// Paragraphs drop email addresses today; a cell must not copy that.
+		"email":                {"<p>mail a@b.example now</p>", "mail a@b.example now"},
+		"email apex":           {"<p>mail sec@isms.test now</p>", "mail sec@isms.test now"},
+		"after a link":         {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>、次に確認</p>`, "、次に確認"},
+		"glued after a link":   {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>next</p>`, "next"},
+		"unparseable external": {"<p>x https://example.com/%zz y</p>", "x https://example.com/%zz y"},
+		"unparseable internal": {"<p>x https://isms.test/%zz y</p>", "x y"},
+		// Only an internal host goes, whatever the scheme. A paragraph drops an
+		// external ftp address too.
+		"external ftp":          {"<p>x ftp://files.example.com/r y</p>", "x ftp://files.example.com/r y"},
+		"external ftp label":    {`<p>Get <a href="ftp://files.example.com/r">ftp://files.example.com/r</a> daily</p>`, "Get ftp://files.example.com/r daily"},
+		"internal ftp label":    {`<p>Get <a href="ftp://isms.test/r">ftp://isms.test/r</a> daily</p>`, "Get daily"},
+		"escaped internal host": {"<p>x https://a%2Eisms.test/risks y</p>", "x y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := visibleText(renderTrust(t, editorCell(tc[0]))); got != tc[1] {
+				t.Errorf("cell text %q, want %q", got, tc[1])
+			}
+		})
+	}
+}
+
+func TestRenderTrustMarkdownEditorTableHeaderRowspan(t *testing.T) {
+	md := "<table><tbody><tr><th rowspan=\"2\"><p>Name</p></th><th colspan=\"2\"><p>Rights</p></th></tr>" +
+		"<tr><th><p>Read</p></th><th><p>Write</p></th></tr></tbody></table>\n"
+	got := renderTrust(t, md)
+	wantContains(t, got, []string{"<tbody>\n<tr>\n<th rowspan=\"2\">\n<p>Name</p>", "<th colspan=\"2\">", "<strong>Read</strong>"}, []string{"<thead>"})
+	if n := strings.Count(got, "<td"); n != 2 {
+		t.Errorf("%d body cells, want 2\n%s", n, got)
+	}
+}
+
+// In markdown the mark that closes or opens a style lets linkify start right
+// after it, so an address at the start of a styled or plain run is found too.
+func TestRenderTrustMarkdownEditorTableAddressAfterStyle(t *testing.T) {
+	type tc struct{ cell, para, want string }
+	var cases []tc
+	for _, style := range [][2]string{{"strong", "**"}, {"em", "*"}, {"s", "~~"}} {
+		tag, mark := style[0], style[1]
+		for _, addr := range []string{"https://isms.test/risks/R-1", "www.isms.test/x", "https://a%2Eisms.test/x"} {
+			// after the style, and as the styled text itself
+			cases = append(cases,
+				tc{"<" + tag + ">Link:</" + tag + ">" + addr + " end", mark + "Link:" + mark + addr + " end", "Link: end"},
+				tc{"Link:<" + tag + ">" + addr + "</" + tag + "> end", "Link:" + mark + addr + mark + " end", "Link: end"})
+		}
+		cases = append(cases, tc{"<" + tag + ">Link:</" + tag + ">https://ok.example/p end",
+			mark + "Link:" + mark + "https://ok.example/p end", "Link:https://ok.example/p end"})
+	}
+	cases = append(cases,
+		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:https://isms.test/1"},
+		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `"https://isms.test/1"`})
+	for _, c := range cases {
+		t.Run(c.cell, func(t *testing.T) {
+			cell := visibleText(renderTrust(t, editorCell("<p>"+c.cell+"</p>")))
+			if cell != c.want {
+				t.Errorf("cell text %q, want %q", cell, c.want)
+			}
+			// Marks markdown cannot read as a style stay as text there.
+			if para := visibleText(renderTrust(t, c.para)); strings.NewReplacer("*", "", "~", "").Replace(para) != cell {
+				t.Errorf("cell text %q, paragraph text %q", cell, para)
+			}
+		})
 	}
 }

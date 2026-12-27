@@ -732,7 +732,7 @@ async function loadSuppliers() {
     params.set('page', String(page.value))
     params.set('limit', String(pageSize.value))
     if (searchQuery.value) params.set('q', searchQuery.value)
-    if (filterType.value) params.set('supplier_type', filterType.value)
+    if (filterType.value) params.set('type', filterType.value)
     if (filterCriticality.value) params.set('criticality', filterCriticality.value)
     if (filterStatus.value) params.set('status', filterStatus.value)
     const res = await api.fetchRaw(`/api/v1/suppliers?${params.toString()}`)

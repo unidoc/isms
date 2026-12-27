@@ -262,14 +262,17 @@ function isInline(node) {
 // and then text on the next line) would be left off the page. Give it a
 // paragraph, with the inline elements around it so a sentence stays in one
 // block. A <br> before the text is left out: it was a block of its own.
+// Returns whether there was any.
 function wrapBareText(parent) {
   let run = []
+  let wrapped = false
   const flush = () => {
     while (run[0]?.localName === 'br' || (run[0]?.nodeType === 3 && !run[0].data.trim())) run.shift()
     if (run.some(node => node.nodeType === 3 && node.data.trim())) {
       const p = parent.ownerDocument.createElement('p')
       run[0].before(p)
       p.append(...run)
+      wrapped = true
     }
     run = []
   }
@@ -278,28 +281,37 @@ function wrapBareText(parent) {
     else if (run.length > 0 || node.nodeType === 1 || (node.nodeType === 3 && node.data.trim())) run.push(node)
   }
   flush()
+  return wrapped
 }
 
-// Parses and splits `content`. A block that now shows a tag as text keeps the
-// hash of what it was before, so stored comments stay attached, as long as the
-// old and new block lists line up one to one.
+const squash = text => text.replace(/\s+/g, ' ').trim()
+
+// Parses and splits `content`. A block that now shows a tag as text, or gained
+// the bare text beside it, keeps the hash of what it was before, so stored
+// comments stay attached, as long as the old and new block lists line up one to
+// one.
 export function anchoredBlocks(content, split) {
   const { html, previous } = parseMdForAnchors(content)
   const div = document.createElement('div')
   div.innerHTML = html
+  let wrapped = false
   // The splitters also take a blockquote with several children apart.
   for (const quote of div.querySelectorAll(':scope > blockquote')) {
-    if (quote.children.length > 1) wrapBareText(quote)
+    if (quote.children.length > 1 && wrapBareText(quote)) wrapped = true
   }
-  wrapBareText(div)
+  if (wrapBareText(div)) wrapped = true
   const blocks = split(div)
-  if (previous === undefined) return blocks
+  if (previous === undefined && !wrapped) return blocks
   // An inert document: nothing in the old HTML may load or run. Bare text is
   // not wrapped here: it had no block when the comments were made.
   const old = document.implementation.createHTMLDocument('').createElement('div')
-  old.innerHTML = previous
+  old.innerHTML = previous ?? html
   const oldBlocks = split(old)
-  if (oldBlocks.length === blocks.length) {
+  // Where only text was gained, blocks can also merge while others are added:
+  // the same count, but not the same blocks.
+  const linedUp = oldBlocks.length === blocks.length &&
+    (previous !== undefined || oldBlocks.every((block, i) => squash(blocks[i].text).includes(squash(block.text))))
+  if (linedUp) {
     blocks.forEach((block, i) => {
       const anchor = oldBlocks[i].raw ?? oldBlocks[i].html
       if (anchor !== (block.raw ?? block.html)) block.raw = anchor

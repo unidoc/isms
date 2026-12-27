@@ -340,3 +340,13 @@ test('bare text gets its own block only where there is some', () => {
   const blocks = buildContentBlocks('<br>\n<company name> must sign here')
   assert.equal(blocks[1].raw, '<company name=""> must sign here</company>')
 })
+
+test('comments stay anchored to a block that gained the bare text beside it', () => {
+  const blocks = buildContentBlocks('<br>\n<b>Note</b> must sign here\n\nNext.')
+  assert.equal(blocks[1].html, '<p><b>Note</b> must sign here\n\n</p>')
+  assert.deepEqual(blocks.map(b => b.raw ?? b.html), ['<br>', '<b>Note</b>', '<p>Next.</p>'])
+  // The same number of blocks, but not the same ones: no comment may move.
+  const other = buildContentBlocks('<div>x</div>\n<b>a</b> b <i>c</i>\n<div>d</div>\ne')
+  assert.deepEqual(other.map(b => b.text.trim()), ['x', 'a b c', 'd', 'e'])
+  assert.ok(other.every(b => b.raw === undefined))
+})

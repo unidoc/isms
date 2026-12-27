@@ -307,3 +307,36 @@ test('blocks an unknown tag used to swallow are anchored as they are now', () =>
 test('text without unknown tags gets no extra anchor', () => {
   for (const block of buildContentBlocks('A <b>b</b> paragraph.\n\nAnother')) assert.equal(block.raw, undefined)
 })
+
+// A tag shown as text in a raw HTML block leaves bare text beside the elements
+// of that block, which has to reach the page too.
+const { compileSfc, renderSfc } = await import('./support/renderSfc.js')
+const viewer = await compileSfc(new URL('../src/components/DocumentViewer.vue', import.meta.url).pathname, { stubChildren: true })
+for (const [md, texts] of [
+  ['<br>\n<company name> must sign here\n\nNext.', ['', '<company name> must sign here', 'Next.']],
+  ['<div>\na\n</div>\n<company name> must sign here\n\nNext.', ['a', '<company name> must sign here', 'Next.']],
+  ['<br>\n<company name> must <b>sign</b> here', ['', '<company name> must sign here']],
+  ['<br>\n<b>Note</b> <company name> must sign', ['', 'Note <company name> must sign']],
+  ['<br>\n<br>\n<company name> must sign', ['', '', '<company name> must sign']],
+  ['<br>\nplain text\n\nNext.', ['', 'plain text', 'Next.']],
+  ['<br>\n<company name> signs\n<div>b</div>\nand <x>', ['', '<company name> signs', 'b', 'and <x>']],
+  ['> <br>\n> <company name> must sign here\n>\n> Next.', ['', '<company name> must sign here', 'Next.']],
+  ['<br>\n<company name> &lt;img src=x onerror=alert(1)&gt;', ['', '<company name> <img src=x onerror=alert(1)>']],
+]) {
+  test(`text beside raw HTML stays on the page: ${JSON.stringify(md)}`, async () => {
+    const blocks = buildContentBlocks(md).map(b => DOMPurify.sanitize(b.html))
+    assert.deepEqual(blocks.map(visible), texts)
+    assert.ok(blocks.every(html => !dom_(html).querySelector('img')))
+    const page = dom_(await renderSfc(viewer, { content: md, showComments: false }))
+    const shown = [...page.querySelectorAll('.comment-block')].map(e => e.textContent.replace(/\s+/g, ' ').trim())
+    assert.equal(shown.length, texts.length)
+    texts.forEach((text, i) => assert.ok(shown[i].includes(text), `${shown[i]} / ${text}`))
+  })
+}
+
+test('bare text gets its own block only where there is some', () => {
+  assert.deepEqual(buildContentBlocks('<br>\n<b>a</b>\n<i>b</i>\n<!-- c -->').map(b => b.html), ['<br>', '<b>a</b>', '<i>b</i>'])
+  // The block that swallowed the text before keeps its comments.
+  const blocks = buildContentBlocks('<br>\n<company name> must sign here')
+  assert.equal(blocks[1].raw, '<company name=""> must sign here</company>')
+})

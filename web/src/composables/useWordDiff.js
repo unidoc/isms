@@ -11,6 +11,13 @@ export function escapeHtml(t) {
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
+// The same for markdown that is still to be parsed. A "\<" is left as it is:
+// markdown shows it as "<", while "\&lt;" would read as an escaped "&" and "lt;".
+// "\\" is matched so that its second backslash does not count as an escape.
+export function escapeHtmlInMarkdown(t) {
+  return t.replace(/\\[\\&<>]|[&<>]/g, m => m.length > 1 ? m : escapeHtml(m))
+}
+
 // Token-level LCS → merged runs of equal/add/remove (each run's text concatenated).
 // The DP table is Uint16Array, so an LCS dimension ≥ 65536 would wrap silently
 // and corrupt the backtrack. Far beyond any real review (~500 KB in one cell),

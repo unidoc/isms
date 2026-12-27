@@ -18,6 +18,18 @@ export function escapeHtmlInMarkdown(t) {
   return t.replace(/\\[\\&<>]|[&<>]/g, m => m.length > 1 ? m : escapeHtml(m))
 }
 
+// Wraps a changed run of markdown in <del> or <ins>. Line breaks at its ends stay
+// outside: a tag alone on its line starts a raw HTML block, where markdown reads
+// neither escapes nor formatting. A run of only line breaks gets no tag.
+export function markRunInMarkdown(text, tag, className) {
+  const lead = /^\s*\n/.exec(text)?.[0] ?? ''
+  const rest = text.slice(lead.length)
+  const words = rest.trimEnd()
+  const trail = rest.slice(words.length)
+  const [inside, after] = trail.includes('\n') ? [words, trail] : [rest, '']
+  return lead + (inside && `<${tag} class="${className}">${escapeHtmlInMarkdown(inside)}</${tag}>`) + after
+}
+
 // Token-level LCS → merged runs of equal/add/remove (each run's text concatenated).
 // The DP table is Uint16Array, so an LCS dimension ≥ 65536 would wrap silently
 // and corrupt the backtrack. Far beyond any real review (~500 KB in one cell),

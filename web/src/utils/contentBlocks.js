@@ -288,7 +288,7 @@ function wrapBareText(parent) {
 // hid those, and may hold markdown that is rendered now. Images and link
 // addresses have no text on the page.
 const words = text => text
-  .replace(/!\[[^\]]*\]\([^()]*\)/g, '')
+  .replace(/!\[[^\[\]]*\]\([^()]*\)/g, '')
   .replace(/\]\([^()]*\)/g, ']')
   .replace(/<\/?[a-z][^<>]*>/gi, '')
   .replace(/[^\p{L}\p{N}]+/gu, '')
@@ -317,7 +317,12 @@ export function anchoredBlocks(content, split) {
   // Blocks can also merge while others are added: the same count, but not the
   // same blocks.
   const linedUp = oldBlocks.length === blocks.length &&
-    oldBlocks.every((block, i) => words(blocks[i].text).includes(words(block.text)))
+    oldBlocks.every((block, i) => {
+      const before = words(block.text)
+      const now = words(blocks[i].text)
+      // Every text includes an empty one, which says nothing about the block.
+      return before ? now.includes(before) : !now
+    })
   if (linedUp) {
     blocks.forEach((block, i) => {
       const anchor = oldBlocks[i].raw ?? oldBlocks[i].html

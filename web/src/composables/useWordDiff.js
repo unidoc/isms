@@ -23,7 +23,7 @@ export function escapeHtmlInMarkdown(t) {
 // fence, and indented code after a blank line.
 const RULE = '[ ]{0,3}(?:={2,}|-{2,}|(?:-[ \\t]*){3,}|(?:\\*[ \\t]*){3,}|(?:_[ \\t]*){3,})[ \\t]*'
 const LEAD = new RegExp(`^\\s*\\n(?:${RULE}\\n(?:\\s*\\n)?)*`)
-const MARKERS = /^(?:[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)+(?:(?<=(?:[-*+]|[.)])[ \t]+)\[[ xX]\][ \t]+)?/
+const MARKERS = /^(?:[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)+(?:(?<=(?:[-*+]|[.)])[ \t]+)\[[ xX]\][ \t]+(?=\S))?/
 const RULE_LINE = new RegExp(`^${RULE}$`)
 const FENCE_FIRST = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:`{3,}[^`\n]*|~{3,}[^\n]*)(?:\n|$)/
 const CODE_LAST = /\n[ \t]*(?:`{3,}|~{3,}|\n(?:(?: {4}|\t)[^\n]*\n)*(?: {4}|\t)[^\n]*)$/

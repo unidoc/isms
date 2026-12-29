@@ -118,6 +118,12 @@ test('Track Changes shows every checkbox of a new task list (#621)', async () =>
       assert.equal(box.querySelector(`li ${tag}`).textContent.split('\n')[0], 'Sign NDA')
     }
   }
+  // A box on its own is marked: nothing else would show that it changed.
+  for (const box of ['[x]', '[ ]']) {
+    const list = `Tasks:\n\n- ${box} Sign NDA`
+    assert.deepEqual(await changedWords('Tasks:\nSign NDA', list), { del: [], ins: [`${box} `] })
+    assert.deepEqual(await changedWords(list, 'Tasks:\nSign NDA'), { del: [`${box} `], ins: [] })
+  }
   // Not a task: a heading that starts with "[x]".
   assert.equal(markRunInMarkdown('\n\n# [x] a', 'ins', 'c'), '\n\n# <ins class="c">[x] a</ins>')
 })

@@ -76,33 +76,63 @@ function tagPairs() {
 
 // onShown is called when the parse differs from plain marked.
 export function unknownTagsAsText(onShown = () => {}) {
-  // The block lexer runs before the renderer and only sees tags that start a
-  // block, so each pairs the tags for itself. Text in code never gets here.
-  let blockShows, shows
+  // The HTML parser ends an element with the paragraph, heading, cell, list or
+  // quote it was opened in, so tags are only paired inside one. Tags that start a
+  // block are paired by the lexer, the others by the renderer. Text in code gets
+  // to neither.
+  let blockShows, inlineShows
+  const show = (text, shows) => {
+    const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
+      name && shows(match, name, attributes, end) ? escapeHtml(match) : match)
+    if (shown !== text) onShown()
+    return shown
+  }
+  const inOwnScope = rule => function (src) {
+    const outer = blockShows
+    blockShows = tagPairs()
+    const token = Tokenizer.prototype[rule].call(this, src)
+    blockShows = outer
+    return token
+  }
+  const startInline = () => {
+    inlineShows = tagPairs()
+    return false // run marked's own renderer
+  }
   return {
     hooks: {
       preprocess(src) {
         blockShows = tagPairs()
-        shows = tagPairs()
+        startInline()
         return src
       },
     },
     tokenizer: {
-      // An unknown tag on its own line starts an HTML block that takes the next
-      // lines with it. Decline one that is shown (undefined), so they stay markdown
-      // and the tag is read as an inline one; else run marked's own rule.
+      blockquote: inOwnScope('blockquote'),
+      list: inOwnScope('list'),
       html(src) {
         const line = TAG_LINE.exec(src)
         const isLine = line && isUnknown(line[1])
+        // An unknown tag on its own line starts an HTML block that takes the next
+        // lines with it. Decline one that is shown, so they stay markdown and the
+        // tag is read as an inline one.
         if (isLine && blockShows(line[0].trim(), line[1], '', '>')) {
           onShown()
           return undefined
         }
         const block = Tokenizer.prototype.html.call(this, src)
-        const tags = [...block?.raw.matchAll(MARKUP) ?? []]
-        // The tag on the first line has been counted.
-        for (const [tag, , name, attributes, end] of isLine ? tags.slice(1) : tags) {
-          if (name) blockShows(tag, name, attributes, end)
+        if (isLine && block) {
+          // The closing tag of an element that is left alone. The lines after it
+          // are not part of the element.
+          if (block.raw.trimEnd() === line[0].trimEnd()) return block
+          onShown()
+          return { ...block, raw: line[0], text: line[0] }
+        }
+        if (!block) return block
+        if (FOREIGN.test(block.text)) {
+          // Left as it is, but its tags still open and close elements.
+          for (const [tag, , name, , end] of block.text.matchAll(MARKUP)) if (name) blockShows(tag, name, '=', end)
+        } else {
+          block.text = show(block.text, blockShows)
         }
         return block
       },
@@ -117,13 +147,12 @@ export function unknownTagsAsText(onShown = () => {}) {
       },
     },
     renderer: {
-      html({ text, block }) {
-        if (block && FOREIGN.test(text)) return text
-        const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
-          name && shows(match, name, attributes, end) ? escapeHtml(match) : match)
-        if (shown !== text) onShown()
-        return shown
-      },
+      paragraph: startInline,
+      heading: startInline,
+      tablecell: startInline,
+      // Also the text of a list item without a paragraph, which has tokens.
+      text: token => token.tokens ? startInline() : false,
+      html: ({ text, block }) => block ? text : show(text, inlineShows),
     },
   }
 }

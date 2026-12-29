@@ -410,6 +410,43 @@ test('a closing tag on its own line goes with its own opening tag', () => {
     ['<my-note>', 'a', '</my-note>', 'b', 'Next'])
 })
 
+// An element ends with the paragraph, cell or item it was opened in.
+for (const [md, texts, saved] of [
+  ['Start with <city code="RVK"> here.\n\nEnd with </city> there.', ['Start with here.', 'End with </city> there.'], 'Start with here.\n\nEnd with \\</city> there.'],
+  ['- a <city code="RVK"> b\n- c </city> d', ['a b', 'c </city> d'], '-   a b\n-   c \\</city> d'],
+  ['# A <city code="RVK">\n\nEnd </city>', ['A', 'End </city>'], '# A\n\nEnd \\</city>'],
+  ['> <city code="RVK">\n> a\n\n</city>\n\nb', ['a', '</city>', 'b']],
+  // A tag inside the element does not take its closing tag.
+  ['<note type="x">\n\nUse <note> here\n\n</note>\n\nP1\n\nP2', ['Use <note> here', 'P1', 'P2'], 'Use \\<note> here\n\nP1\n\nP2'],
+  // The line after a closing tag is markdown.
+  ['<my-note type="a">\n\ntext</my-note>\n\nUse <my-note> here.\n\n</my-note>\nmore **bold**', ['text</my-note> Use <my-note> here.', 'more bold']],
+  ['<my-note type="info">\n<svg viewBox="0 0 10 10"></svg>\n\ntext\n\n</my-note>\nmore **bold**', ['text', 'more bold'], 'text\n\nmore **bold**'],
+]) {
+  test(`unknown tags are paired where they are open: ${JSON.stringify(md)}`, () => {
+    assert.deepEqual(buildContentBlocks(md).map(b => b.text.replace(/\s+/g, ' ').trim()), texts)
+    const stored = htmlToMarkdown(markdownToHtml(md))
+    if (saved) assert.equal(stored, saved)
+    if (md.includes('**')) assert.match(stored, /more \*\*bold\*\*$/)
+  })
+}
+
+test('a cell does not take the closing tag of another one', () => {
+  const html = renderMarkdown('| a | b |\n|---|---|\n| x <city code="1"> | y </city> |')
+  assert.deepEqual([...dom_(html).querySelectorAll('td')].map(td => td.textContent.trim()), ['x', 'y </city>'])
+})
+
+test('a block that only held an image gives its comments to no other block', () => {
+  const blocks = buildContentBlocks('<div>x</div>\n<b>a</b> b <i>![c](c.png)</i>\n<div>![d](d.png)</div>\ne')
+  assert.equal(blocks.at(-1).text.trim(), 'e')
+  assert.ok(blocks.every(b => b.raw === undefined))
+})
+
+test('a long run of unclosed images does not stall the page', () => {
+  const start = performance.now()
+  for (const part of ['![', '](', '![![![]']) buildContentBlocks(`a <x> b\n\n${part.repeat(16000)}`)
+  assert.ok(performance.now() - start < 1500)
+})
+
 test('comments stay anchored where an unknown tag holds a link or an image', () => {
   for (const link of ['[policy](https://a.example/p)', '[policy](https://a.example/p "Title") ![alt](i.png)']) {
     const note = `<note>\nSee ${link}\n</note>`

@@ -470,6 +470,33 @@ test('an image keeps its comments when the caption beside it is shown', () => {
   assert.equal(blocks[0].raw, '<img src="logo.png">')
 })
 
+test('an image in a quote keeps its comments when the caption beside it is shown', () => {
+  const image = '<blockquote><img src="logo.png"></blockquote>'
+  const blocks = buildContentBlocks('> Intro\n>\n> <img src="logo.png">\n> Caption text')
+  assert.deepEqual(blocks.map(b => [b.text.trim(), b.raw]), [['Intro', undefined], ['Caption text', image]])
+  // Not when another block takes its place.
+  const moved = buildContentBlocks('> Intro\n>\n> <div>x</div>\n> <b>a</b> b <i>![c](c.png)</i>\n> <div>![d](d.png)</div>\n> e')
+  assert.equal(moved.at(-1).text.trim(), 'e')
+  assert.ok(moved.every(b => b.raw === undefined))
+})
+
+test('deeply nested quotes and lists still open', () => {
+  const depth = 400
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join('\n')
+  for (const [name, md] of [
+    ['quote', '>'.repeat(depth) + ' <city code="1">x</city>'],
+    ['list', '- '.repeat(depth) + '<city code="1">x</city>'],
+    ['indented list', lines(depth, i => '  '.repeat(i) + '- x')],
+    ['quotes and lists', '> - '.repeat(depth / 2) + 'x'],
+    ['quote with a line after it', '>'.repeat(depth) + ' x\ny'],
+    ['list with a line after it', '> ' + '- '.repeat(depth) + 'x\ny'],
+    // Few levels: marked itself is slow on this one.
+    ['quote that loses a level per line', lines(16, i => '>'.repeat(16 - i) + ' x')],
+  ]) {
+    for (const parse of [parseMd, markdownToHtml, buildContentBlocks]) assert.doesNotThrow(() => parse(md), name)
+  }
+})
+
 test('a tag that is left open ends with the item, cell or element it is in', () => {
   for (const [md, text, saved] of [
     ['- <city code="RVK">\n- </city>', '</city>', /\\<\/city>/],

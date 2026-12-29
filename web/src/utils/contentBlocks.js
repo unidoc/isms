@@ -322,7 +322,9 @@ export function anchoredBlocks(content, split) {
       const now = words(blocks[i].text)
       // Every text includes an empty one, which says nothing about the block: one
       // that only holds an image has to be in the new block as it is.
-      return before ? now.includes(before) : !now || blocks[i].html.includes(block.html)
+      // In a quote the new one has a paragraph around it.
+      return before ? now.includes(before)
+        : !now || blocks[i].html.includes(block.html.replace(/^<blockquote>(<[\s\S]+)<\/blockquote>$/, '$1'))
     })
   if (linedUp) {
     blocks.forEach((block, i) => {

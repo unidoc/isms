@@ -136,13 +136,18 @@ export function unknownTagsAsText(onShown = () => {}) {
   const inOwnScope = rule => function (src) {
     const { lexer } = this
     const blockTokens = lexer.blockTokens
-    lexer.blockTokens = function (...args) {
+    // Off while it runs: a nested item or quote would wrap this wrapper again, and
+    // the stack would grow with the square of the depth.
+    const scoped = function (...args) {
       const outer = blockShows
       blockShows = tagPairs()
+      lexer.blockTokens = blockTokens
       const tokens = blockTokens.apply(this, args)
+      lexer.blockTokens = scoped
       blockShows = outer
       return tokens
     }
+    lexer.blockTokens = scoped
     const token = Tokenizer.prototype[rule].call(this, src)
     lexer.blockTokens = blockTokens
     return token

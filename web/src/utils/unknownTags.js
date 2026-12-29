@@ -57,61 +57,100 @@ function isUnknown(name) {
   return !ELEMENTS.has(name.toLowerCase())
 }
 
+// The unknown tags open at a point in the document. As in the HTML parser, they
+// end with the known element they were opened in ("</td>", "</div>"). A closing
+// tag without a match here may belong to a tag open around this part.
+function openTags(around) {
+  const tags = new Map()
+  const elements = []
+  const elementCount = new Map()
+  return {
+    element(tag, key) {
+      const count = elementCount.get(key) ?? 0
+      if (!tag.startsWith('</')) {
+        elements.push({ key, inside: [] })
+        elementCount.set(key, count + 1)
+        return
+      }
+      for (let ended = count > 0 ? null : key; ended !== key;) {
+        const element = elements.pop()
+        ended = element.key
+        elementCount.set(ended, elementCount.get(ended) - 1)
+        for (const opened of element.inside) opened.ended = true
+      }
+    },
+    open(key, asText) {
+      const opened = { asText, ended: false }
+      if (!tags.has(key)) tags.set(key, [])
+      tags.get(key).push(opened)
+      elements.at(-1)?.inside.push(opened)
+    },
+    // The tag it closes, if any.
+    close(key) {
+      const opened = tags.get(key) ?? []
+      while (opened.at(-1)?.ended) opened.pop()
+      return opened.pop() ?? around?.close(key)
+    },
+  }
+}
+
 // Decides tag by tag, in document order, whether an unknown one is shown as text.
 // A tag holding "<" or "=" is left as it is: the first is one tag with a stray
 // "<" inside, the second has a value attribute. A closing tag goes with the
 // nearest open tag of its name: shown on its own, it would leave the element open.
-// showUnmatched is asked about one without an open tag.
-function tagPairs(showUnmatched = () => true) {
-  const open = new Map()
+function tagPairs(around) {
+  const open = openTags(around)
   return function shows(tag, name, attributes, end) {
-    if (!isUnknown(name)) return false
-    const asText = Boolean(end) && !/[<=]/.test(name + attributes)
     const key = name.toLowerCase()
-    if (!open.has(key)) open.set(key, [])
-    if (tag.startsWith('</')) return (open.get(key).pop() ?? showUnmatched(key)) && asText
-    open.get(key).push(asText)
+    if (!isUnknown(name)) {
+      open.element(tag, key)
+      return false
+    }
+    const asText = Boolean(end) && !/[<=]/.test(name + attributes)
+    if (tag.startsWith('</')) return (open.close(key)?.asText ?? true) && asText
+    open.open(key, asText)
     return asText
   }
 }
 
 // onShown is called when the parse differs from plain marked.
 export function unknownTagsAsText(onShown = () => {}) {
-  // The HTML parser ends an element with the paragraph, heading, cell, list or
-  // quote it was opened in, so tags are only paired inside one. Tags that start a
-  // block are paired by the lexer, the others by the renderer. Text in code gets
-  // to neither. A closing tag right after the last line of a paragraph, list or
+  // The HTML parser ends an element with the paragraph, heading, cell, list item
+  // or quote it was opened in, so tags are only paired inside one. Tags that start
+  // a block are paired by the lexer, the others by the renderer. Text in code gets
+  // to neither. A closing tag right after the last line of a paragraph, item or
   // quote is read as part of it, so one without a match there may close an element
-  // around it: openBlocks counts those that are left alone, by name.
+  // around it: openBlocks holds those that are left alone.
   let blockShows, inlineShows, openBlocks
-  const closeBlock = key => {
-    const count = openBlocks.get(key) ?? 0
-    if (count > 0) openBlocks.set(key, count - 1)
-    return count > 0
-  }
   const show = (text, shows) => {
     const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
       name && shows(match, name, attributes, end) ? escapeHtml(match) : match)
     if (shown !== text) onShown()
     return shown
   }
-  const inOwnScope = rule => function (src) {
-    const outer = blockShows
-    blockShows = tagPairs()
-    const token = Tokenizer.prototype[rule].call(this, src)
-    blockShows = outer
-    return token
-  }
   const startInline = () => {
-    inlineShows = tagPairs(key => !closeBlock(key))
+    inlineShows = tagPairs(openBlocks)
     return false // run marked's own renderer
   }
-  // Elements opened in a list or quote end with it.
+  // The lexer reads each list item and quote with a call of its own.
+  const inOwnScope = rule => function (src) {
+    const { lexer } = this
+    const blockTokens = lexer.blockTokens
+    lexer.blockTokens = function (...args) {
+      const outer = blockShows
+      blockShows = tagPairs()
+      const tokens = blockTokens.apply(this, args)
+      blockShows = outer
+      return tokens
+    }
+    const token = Tokenizer.prototype[rule].call(this, src)
+    lexer.blockTokens = blockTokens
+    return token
+  }
   const inOwnBlock = rule => function (token) {
     const outer = openBlocks
-    openBlocks = new Map(outer)
+    openBlocks = openTags(outer)
     const html = Renderer.prototype[rule].call(this, token)
-    for (const [key, count] of outer) outer.set(key, Math.min(count, openBlocks.get(key)))
     openBlocks = outer
     return html
   }
@@ -120,10 +159,11 @@ export function unknownTagsAsText(onShown = () => {}) {
   const renderBlock = text => {
     const foreign = FOREIGN.test(text)
     const shown = text.replace(MARKUP, (match, rawText, name) => {
-      if (!name || !isUnknown(name)) return match
+      if (!name) return match
       const key = name.toLowerCase()
-      if (match.startsWith('</')) return closeBlock(key) || foreign ? match : escapeHtml(match)
-      openBlocks.set(key, (openBlocks.get(key) ?? 0) + 1)
+      if (!isUnknown(name)) openBlocks.element(match, key)
+      else if (!match.startsWith('</')) openBlocks.open(key, false)
+      else if (!openBlocks.close(key) && !foreign) return escapeHtml(match)
       return match
     })
     if (shown !== text) onShown()
@@ -133,7 +173,7 @@ export function unknownTagsAsText(onShown = () => {}) {
     hooks: {
       preprocess(src) {
         blockShows = tagPairs()
-        openBlocks = new Map()
+        openBlocks = openTags()
         startInline()
         return src
       },
@@ -143,22 +183,25 @@ export function unknownTagsAsText(onShown = () => {}) {
       list: inOwnScope('list'),
       html(src) {
         const line = TAG_LINE.exec(src)
-        const isLine = line && isUnknown(line[1])
-        // An unknown tag on its own line starts an HTML block that takes the next
-        // lines with it. Decline one that is shown, so they stay markdown and the
-        // tag is read as an inline one.
-        if (isLine && blockShows(line[0].trim(), line[1], '', '>')) {
+        if (line && isUnknown(line[1])) {
+          // An unknown tag on its own line starts an HTML block that takes the next
+          // lines with it. Decline one that is shown, so they stay markdown and the
+          // tag is read as an inline one.
+          if (blockShows(line[0].trim(), line[1], '', '>')) {
+            onShown()
+            return undefined
+          }
+          // The closing tag of an element that is left alone. The lines after it
+          // are not part of the element; an indented one is no code either.
+          const block = Tokenizer.prototype.html.call(this, line[0])
+          if (!block) return block
+          const rest = src.slice(line[0].length)
+          const blank = /^(?:[ \t]*\n)*/.exec(rest)[0]
+          if (blank || !rest.trim()) return { ...block, raw: line[0] + blank, text: line[0] + blank }
           onShown()
-          return undefined
+          return { ...block, raw: line[0] + (/^(?: {4}| {0,3}\t)[ \t]*/.exec(rest)?.[0] ?? '') }
         }
         const block = Tokenizer.prototype.html.call(this, src)
-        if (isLine && block) {
-          // The closing tag of an element that is left alone. The lines after it
-          // are not part of the element.
-          if (block.raw.trimEnd() === line[0].trimEnd()) return block
-          onShown()
-          return { ...block, raw: line[0], text: line[0] }
-        }
         if (!block) return block
         if (FOREIGN.test(block.text)) {
           // Left as it is, but its tags still open and close elements.
@@ -180,7 +223,7 @@ export function unknownTagsAsText(onShown = () => {}) {
     },
     renderer: {
       blockquote: inOwnBlock('blockquote'),
-      list: inOwnBlock('list'),
+      listitem: inOwnBlock('listitem'),
       paragraph: startInline,
       heading: startInline,
       tablecell: startInline,

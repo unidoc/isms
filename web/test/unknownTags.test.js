@@ -464,6 +464,44 @@ test('a block that only held an image gives its comments to no other block', () 
   assert.ok(blocks.every(b => b.raw === undefined))
 })
 
+test('an image keeps its comments when the caption beside it is shown', () => {
+  const blocks = buildContentBlocks('<img src="logo.png">\nCaption text\n\nNext.')
+  assert.deepEqual(blocks.map(b => b.text.trim()), ['Caption text', 'Next.'])
+  assert.equal(blocks[0].raw, '<img src="logo.png">')
+})
+
+test('a tag that is left open ends with the item, cell or element it is in', () => {
+  for (const [md, text, saved] of [
+    ['- <city code="RVK">\n- </city>', '</city>', /\\<\/city>/],
+    ['- a\n\n  <city code="RVK">\n\n- b </city> c', 'a b </city> c', /b \\<\/city> c/],
+    ['<table><tr><td>Start <city code="RVK"> here</td><td>End </city> there</td></tr></table>', 'Start hereEnd </city> there', /End (?:&lt;|\\<)\/city/],
+    ['<div>Start <city code="RVK"> here</div>\n<div>End </city> there</div>', 'Start here End </city> there', /End \\<\/city> there/],
+    ['<div>\n\n<city code="RVK">\n\n</div>\n\nEnd </city> there', 'End </city> there', /End \\<\/city> there/],
+    ['a <span><city code="RVK"> b</span> </city> c', 'a b </city> c', /b \\<\/city> c/],
+    // Still closed inside it.
+    ['<div><city code="RVK">Reykjavik</city> now</div>', 'Reykjavik now', /^Reykjavik now$/],
+    ['<div>\n<city code="RVK"><b>Reykjavik</b> x</city> now\n</div>', 'Reykjavik x now', /^\*\*Reykjavik\*\* x now$/],
+  ]) {
+    assert.equal(visible(renderMarkdown(md)).replace(/\s+/g, ' ').trim(), text, md)
+    assert.match(htmlToMarkdown(markdownToHtml(md)), saved, md)
+  }
+})
+
+test('an indented line after a closing tag is no code', () => {
+  for (const indent of ['    ', '\t', '      ']) {
+    const md = `<my-note type="info">\n\ntext\n\n</my-note>\n${indent}Signed by HR`
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), 'text\n\nSigned by HR')
+  }
+  // After a blank line it is.
+  assert.match(renderMarkdown('<my-note type="info">\n\ntext\n\n</my-note>\n\n    code'), /<pre>/)
+})
+
+test('many closing tags on their own lines do not stall the parser', () => {
+  const start = performance.now()
+  parseMd('<x a="1">\n'.repeat(30000) + '\n' + '</x>\n'.repeat(30000))
+  assert.ok(performance.now() - start < 1500)
+})
+
 test('a long run of unclosed images does not stall the page', () => {
   const start = performance.now()
   for (const part of ['![', '](', '![![![]']) buildContentBlocks(`a <x> b\n\n${part.repeat(16000)}`)

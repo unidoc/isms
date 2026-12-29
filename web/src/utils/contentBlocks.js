@@ -320,8 +320,9 @@ export function anchoredBlocks(content, split) {
     oldBlocks.every((block, i) => {
       const before = words(block.text)
       const now = words(blocks[i].text)
-      // Every text includes an empty one, which says nothing about the block.
-      return before ? now.includes(before) : !now
+      // Every text includes an empty one, which says nothing about the block: one
+      // that only holds an image has to be in the new block as it is.
+      return before ? now.includes(before) : !now || blocks[i].html.includes(block.html)
     })
   if (linedUp) {
     blocks.forEach((block, i) => {

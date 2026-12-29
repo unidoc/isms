@@ -387,6 +387,29 @@ test('the closing tag of an unknown tag with an attribute is left alone', () => 
   }
 })
 
+// Pairs by nesting, and only by tags that are tags: not in code, not escaped.
+for (const [md, text, saved] of [
+  ['<city>Oslo</city> and <city code="RVK">Reykjavik</city> now', '<city>Oslo</city> and Reykjavik now', '\\<city>Oslo\\</city> and Reykjavik now'],
+  ['<city code="RVK">Reykjavik</city> and <city>Oslo</city> now', 'Reykjavik and <city>Oslo</city> now', 'Reykjavik and \\<city>Oslo\\</city> now'],
+  ['<city code="1">a <city>b</city> c</city> d', 'a <city>b</city> c d', 'a \\<city>b\\</city> c d'],
+  ['`</city>` <city code="RVK">Reykjavik</city> now', '</city> Reykjavik now', '`</city>` Reykjavik now'],
+  ['Use `<city code="RVK">`. Write <city>Oslo</city> now', 'Use <city code="RVK">. Write <city>Oslo</city> now', 'Use `<city code="RVK">`. Write \\<city>Oslo\\</city> now'],
+  ['\\<city code="x"> <city>Oslo</city> now', '<city code="x"> <city>Oslo</city> now', '\\<city code="x"> \\<city>Oslo\\</city> now'],
+]) {
+  test(`a closing tag goes with its own opening tag: ${md}`, () => {
+    assert.equal(visible(renderMarkdown(md)), text)
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), saved)
+  })
+}
+
+test('a closing tag on its own line goes with its own opening tag', () => {
+  const texts = md => buildContentBlocks(md).map(b => b.text.replace(/\s+/g, ' ').trim())
+  const fence = '```\n<my-note type="info">\n```\n\n'
+  assert.deepEqual(texts(`${fence}<my-note>\ntext\n\n</my-note>\n\nNext`).slice(1), ['<my-note>text', '</my-note>', 'Next'])
+  assert.deepEqual(texts('<my-note>\n\na\n\n</my-note>\n\n<my-note type="info">\n\nb\n\n</my-note>\n\nNext'),
+    ['<my-note>', 'a', '</my-note>', 'b', 'Next'])
+})
+
 test('comments stay anchored where an unknown tag holds a link or an image', () => {
   for (const link of ['[policy](https://a.example/p)', '[policy](https://a.example/p "Title") ![alt](i.png)']) {
     const note = `<note>\nSee ${link}\n</note>`

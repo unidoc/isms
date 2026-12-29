@@ -7,7 +7,7 @@
 // tested directly — the logic runs against a DOM (document.createElement),
 // which node --test only has via jsdom in the test file, not via importing
 // the .vue component itself.
-import { parseMd } from '../composables/useRenderMd.js'
+import { parseMdForAnchors } from '../composables/useRenderMd.js'
 
 // Equal-width columns forced every column to the same share of the table, so
 // one long cell (e.g. a paragraph-length description next to short labels)
@@ -250,11 +250,84 @@ export function tableBlocks(table, startIndex) {
   return out
 }
 
-export function buildContentBlocks(rawContent) {
-  if (!rawContent) return []
-  const html = parseMd(rawContent)
+const INLINE = new Set(('a abbr b bdi bdo big br cite code data del dfn em font i img ins kbd label mark q s samp ' +
+  'small span strike strong sub sup time tt u var wbr').split(' '))
+
+function isInline(node) {
+  if (node.nodeType !== 1) return true // text or a comment
+  return [node, ...node.querySelectorAll('*')].every(el => INLINE.has(el.localName))
+}
+
+// The splitters walk elements only, so bare text beside them ("<br>" or "</div>"
+// and then text on the next line) would be left off the page. Give it a
+// paragraph, with the inline elements around it so a sentence stays in one
+// block. A <br> before the text is left out: it was a block of its own.
+// Returns whether there was any.
+function wrapBareText(parent) {
+  let run = []
+  let wrapped = false
+  const flush = () => {
+    while (run[0]?.localName === 'br' || (run[0]?.nodeType === 3 && !run[0].data.trim())) run.shift()
+    if (run.some(node => node.nodeType === 3 && node.data.trim())) {
+      const p = parent.ownerDocument.createElement('p')
+      run[0].before(p)
+      p.append(...run)
+      wrapped = true
+    }
+    run = []
+  }
+  for (const node of [...parent.childNodes]) {
+    if (!isInline(node)) flush()
+    else if (run.length > 0 || node.nodeType === 1 || (node.nodeType === 3 && node.data.trim())) run.push(node)
+  }
+  flush()
+  return wrapped
+}
+
+// The letters and digits of a text, without the tags shown in it: the old HTML
+// hid those, and may hold markdown that is rendered now.
+const words = text => text.replace(/<\/?[a-z][^<>]*>/gi, '').replace(/[^\p{L}\p{N}]+/gu, '')
+
+// Parses and splits `content`. A block that now shows a tag as text, or gained
+// the bare text beside it, keeps the hash of what it was before, so stored
+// comments stay attached, as long as the old and new block lists line up one to
+// one.
+export function anchoredBlocks(content, split) {
+  const { html, previous } = parseMdForAnchors(content)
   const div = document.createElement('div')
   div.innerHTML = html
+  let wrapped = false
+  // The splitters also take a blockquote with several children apart.
+  for (const quote of div.querySelectorAll(':scope > blockquote')) {
+    if (quote.children.length > 1 && wrapBareText(quote)) wrapped = true
+  }
+  if (wrapBareText(div)) wrapped = true
+  const blocks = split(div)
+  if (previous === undefined && !wrapped) return blocks
+  // An inert document: nothing in the old HTML may load or run. Bare text is
+  // not wrapped here: it had no block when the comments were made.
+  const old = document.implementation.createHTMLDocument('').createElement('div')
+  old.innerHTML = previous ?? html
+  const oldBlocks = split(old)
+  // Blocks can also merge while others are added: the same count, but not the
+  // same blocks.
+  const linedUp = oldBlocks.length === blocks.length &&
+    oldBlocks.every((block, i) => words(blocks[i].text).includes(words(block.text)))
+  if (linedUp) {
+    blocks.forEach((block, i) => {
+      const anchor = oldBlocks[i].raw ?? oldBlocks[i].html
+      if (anchor !== (block.raw ?? block.html)) block.raw = anchor
+    })
+  }
+  return blocks
+}
+
+export function buildContentBlocks(rawContent) {
+  if (!rawContent) return []
+  return anchoredBlocks(rawContent, splitBlocks)
+}
+
+function splitBlocks(div) {
   const blocks = []
 
   function addBlock(html, tag, text, raw) {

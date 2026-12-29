@@ -349,4 +349,11 @@ test('comments stay anchored to a block that gained the bare text beside it', ()
   const other = buildContentBlocks('<div>x</div>\n<b>a</b> b <i>c</i>\n<div>d</div>\ne')
   assert.deepEqual(other.map(b => b.text.trim()), ['x', 'a b c', 'd', 'e'])
   assert.ok(other.every(b => b.raw === undefined))
+  // Nor in a document that also shows a tag as text.
+  const both = buildContentBlocks('<div>x</div>\n<b>a</b> b <i>c</i>\n<div>d</div>\ne\n\nSend to <company name>')
+  assert.deepEqual(both.map(b => b.text.trim()), ['x', 'a b c', 'd', 'e', 'Send to <company name>'])
+  assert.ok(both.every(b => b.raw === undefined))
+  // Blocks that do line up keep them, also where markdown is rendered now.
+  assert.deepEqual(buildContentBlocks('Send to <company name> now.\n\n<x>\nsee **this**').map(b => b.raw),
+    ['<p>Send to <company name=""> now.</company></p>', '<x>\nsee **this**</x>'])
 })

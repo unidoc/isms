@@ -284,7 +284,9 @@ function wrapBareText(parent) {
   return wrapped
 }
 
-const squash = text => text.replace(/\s+/g, ' ').trim()
+// The letters and digits of a text, without the tags shown in it: the old HTML
+// hid those, and may hold markdown that is rendered now.
+const words = text => text.replace(/<\/?[a-z][^<>]*>/gi, '').replace(/[^\p{L}\p{N}]+/gu, '')
 
 // Parses and splits `content`. A block that now shows a tag as text, or gained
 // the bare text beside it, keeps the hash of what it was before, so stored
@@ -307,10 +309,10 @@ export function anchoredBlocks(content, split) {
   const old = document.implementation.createHTMLDocument('').createElement('div')
   old.innerHTML = previous ?? html
   const oldBlocks = split(old)
-  // Where only text was gained, blocks can also merge while others are added:
-  // the same count, but not the same blocks.
+  // Blocks can also merge while others are added: the same count, but not the
+  // same blocks.
   const linedUp = oldBlocks.length === blocks.length &&
-    (previous !== undefined || oldBlocks.every((block, i) => squash(blocks[i].text).includes(squash(block.text))))
+    oldBlocks.every((block, i) => words(blocks[i].text).includes(words(block.text)))
   if (linedUp) {
     blocks.forEach((block, i) => {
       const anchor = oldBlocks[i].raw ?? oldBlocks[i].html

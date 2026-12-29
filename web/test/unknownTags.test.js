@@ -419,7 +419,7 @@ for (const [md, texts, saved] of [
   // A tag inside the element does not take its closing tag.
   ['<note type="x">\n\nUse <note> here\n\n</note>\n\nP1\n\nP2', ['Use <note> here', 'P1', 'P2'], 'Use \\<note> here\n\nP1\n\nP2'],
   // The line after a closing tag is markdown.
-  ['<my-note type="a">\n\ntext</my-note>\n\nUse <my-note> here.\n\n</my-note>\nmore **bold**', ['text</my-note> Use <my-note> here.', 'more bold']],
+  ['<my-note type="a">\n\ntext</my-note>\n\nUse <my-note> here.\n\n</my-note>\nmore **bold**', ['text Use <my-note> here. </my-note> more bold']],
   ['<my-note type="info">\n<svg viewBox="0 0 10 10"></svg>\n\ntext\n\n</my-note>\nmore **bold**', ['text', 'more bold'], 'text\n\nmore **bold**'],
 ]) {
   test(`unknown tags are paired where they are open: ${JSON.stringify(md)}`, () => {
@@ -427,6 +427,29 @@ for (const [md, texts, saved] of [
     const stored = htmlToMarkdown(markdownToHtml(md))
     if (saved) assert.equal(stored, saved)
     if (md.includes('**')) assert.match(stored, /more \*\*bold\*\*$/)
+  })
+}
+
+// Without a blank line before it, the closing tag is read as part of the last
+// paragraph, item or quote.
+for (const [md, text, saved] of [
+  ['First.\n\nSecond.\n</note>\n\nNext.', 'First. Second. Next.', 'First.\n\nSecond.\n\nNext.'],
+  ['\nFirst.\n\nSecond.</note>\n\nNext.', 'First. Second. Next.', 'First.\n\nSecond.\n\nNext.'],
+  ['\n- a\n</note>\n\nNext.', 'a Next.', '-   a\n\nNext.'],
+  ['\n> a\n</note>\n\nNext.', 'a Next.', '> a\n\nNext.'],
+  ['\n> - a\n</note>\n\nNext.', 'a Next.', '> -   a\n\nNext.'],
+  ['\n## H\n</note>\n\nNext.', 'H Next.', '## H\n\nNext.'],
+  // It closes one element only: the next one is text.
+  ['First.\n\nSecond.\n</note>\n\nThird </note> x', 'First. Second. Third </note> x', 'First.\n\nSecond.\n\nThird \\</note> x'],
+  ['First.\n\nSecond.\n</note>\n\n</note>\n\nNext.', 'First. Second. </note> Next.', 'First.\n\nSecond.\n\n\\</note>\n\nNext.'],
+  // An element opened in a quote ends with it.
+  ['\n> <note a="1">\n> q\n\nSecond.\n</note>\n\nThird </note> x', 'q Second. Third </note> x'],
+]) {
+  test(`a closing tag right after text closes the element around it: ${JSON.stringify(md)}`, () => {
+    const doc = '<note type="x">\n' + md
+    const flat = buildContentBlocks(doc).map(b => b.text).join(' ').replace(/\s+/g, ' ').trim()
+    assert.equal(flat, text)
+    if (saved) assert.equal(htmlToMarkdown(markdownToHtml(doc)).replace(/\s*\n(?:>\s*)?\n\s*/g, '\n\n'), saved)
   })
 }
 

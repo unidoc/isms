@@ -49,6 +49,9 @@ const FOREIGN = /<(?:svg|math)(?=[\s/>])/i
 // block, without a value attribute. Bounded by the line, unlike marked's rule.
 const TAG_LINE = /^ {0,3}<\/?([a-z][^\s/<>]*)(?:[ \t/][^\n<>=]*)?>[ \t]*(?:\n|$)/i
 
+// A closing tag, or an opening tag with a value attribute.
+const CLOSING_OR_VALUE_TAG = /<\/([a-z][^\s/<>]*)|<([a-z][^\s/<>]*)[\s/][^<>=]*=[^<>]*>/gi
+
 // A bare address that runs into a backslash before "<". A bare email needs no
 // such care, as marked's email pattern holds no backslash.
 const ADDRESS = /^(?:(?:https?|ftp):\/\/|www\.)[a-z0-9-][^\s<]*\\(?=<)/i
@@ -65,14 +68,30 @@ function showTag(tag, name, attributes, end) {
 
 // onShown is called when the parse differs from plain marked.
 export function unknownTagsAsText(onShown = () => {}) {
+  // An unknown tag with a value attribute is left alone, so the closing tags of
+  // that name after it are too: shown as text they would leave the element open.
+  let kept = new Set()
+  const isKeptClose = (tag, name) => tag.trimStart().startsWith('</') && kept.has(name.toLowerCase())
   return {
+    hooks: {
+      preprocess(src) {
+        kept = new Set()
+        const closed = new Set()
+        for (const [, closing, opening] of src.matchAll(CLOSING_OR_VALUE_TAG)) {
+          const name = (closing ?? opening).toLowerCase()
+          if (closing) closed.add(name)
+          else if (isUnknown(name) && !closed.has(name)) kept.add(name)
+        }
+        return src
+      },
+    },
     tokenizer: {
       // An unknown tag on its own line starts an HTML block that takes the next
       // lines with it. Decline it (undefined), so they stay markdown and the tag
       // is read as an inline one; false runs marked's own rule.
       html(src) {
         const line = TAG_LINE.exec(src)
-        if (!line || !isUnknown(line[1])) return false
+        if (!line || !isUnknown(line[1]) || isKeptClose(line[0], line[1])) return false
         onShown()
         return undefined
       },
@@ -90,7 +109,7 @@ export function unknownTagsAsText(onShown = () => {}) {
       html({ text, block }) {
         if (block && FOREIGN.test(text)) return text
         const shown = text.replace(MARKUP, (match, rawText, name, attributes, end) =>
-          name ? showTag(match, name, attributes, end) : match)
+          name && !isKeptClose(match, name) ? showTag(match, name, attributes, end) : match)
         if (shown !== text) onShown()
         return shown
       },

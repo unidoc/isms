@@ -285,8 +285,13 @@ function wrapBareText(parent) {
 }
 
 // The letters and digits of a text, without the tags shown in it: the old HTML
-// hid those, and may hold markdown that is rendered now.
-const words = text => text.replace(/<\/?[a-z][^<>]*>/gi, '').replace(/[^\p{L}\p{N}]+/gu, '')
+// hid those, and may hold markdown that is rendered now. Images and link
+// addresses have no text on the page.
+const words = text => text
+  .replace(/!\[[^\]]*\]\([^()]*\)/g, '')
+  .replace(/\]\([^()]*\)/g, ']')
+  .replace(/<\/?[a-z][^<>]*>/gi, '')
+  .replace(/[^\p{L}\p{N}]+/gu, '')
 
 // Parses and splits `content`. A block that now shows a tag as text, or gained
 // the bare text beside it, keeps the hash of what it was before, so stored

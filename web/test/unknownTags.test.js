@@ -357,3 +357,40 @@ test('comments stay anchored to a block that gained the bare text beside it', ()
   assert.deepEqual(buildContentBlocks('Send to <company name> now.\n\n<x>\nsee **this**').map(b => b.raw),
     ['<p>Send to <company name=""> now.</company></p>', '<x>\nsee **this**</x>'])
 })
+
+// Such a tag is left alone; its closing tag was shown as text, so the element
+// stayed open and the next save stored "\\</city>" (#621).
+test('the closing tag of an unknown tag with an attribute is left alone', () => {
+  const inline = 'In <city code="RVK">Reykjavik</city> now'
+  assert.equal(visible(renderMarkdown(inline)), 'In Reykjavik now')
+  assert.equal(htmlToMarkdown(markdownToHtml(inline)), 'In Reykjavik now')
+
+  const lines = '<my-note type="info">\ntext\n</my-note>\n\nPara one.\n\nPara two.'
+  assert.deepEqual(buildContentBlocks(lines).map(b => b.text.trim()), ['text', 'Para one.', 'Para two.'])
+  assert.equal(htmlToMarkdown(markdownToHtml(lines)), 'text\n\nPara one.\n\nPara two.')
+
+  // The closing tag in a paragraph of its own, in another case.
+  const apart = buildContentBlocks('<My-note a="1">\n\npara\n\n</my-NOTE>\n\nNext')
+  assert.deepEqual(apart.map(b => b.text.trim()), ['para', 'Next'])
+
+  // Markup in code before it does not hide the opening tag.
+  assert.equal(visible(renderMarkdown('`<title>` ' + inline)), '<title> In Reykjavik now')
+
+  // One that comes first closes nothing.
+  assert.equal(visible(renderMarkdown('see </city>\n\n<city code="1">')), 'see </city>')
+
+  // Not carried over to the next text, nor to other names.
+  for (const parse of [parseMd, markdownToHtml]) {
+    parse(inline)
+    assert.equal(visible(parse('typed </city> alone')), 'typed </city> alone')
+    assert.equal(visible(parse('<city code="1">a</city> </town>')), 'a </town>')
+  }
+})
+
+test('comments stay anchored where an unknown tag holds a link or an image', () => {
+  for (const link of ['[policy](https://a.example/p)', '[policy](https://a.example/p "Title") ![alt](i.png)']) {
+    const note = `<note>\nSee ${link}\n</note>`
+    const blocks = buildContentBlocks(`Send to <company name> now.\n\n${note}\n\nNext.`)
+    assert.deepEqual(blocks.map(b => b.raw ?? b.html), ['<p>Send to <company name=""> now.</company></p>', note, '<p>Next.</p>'])
+  }
+})

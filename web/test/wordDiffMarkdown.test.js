@@ -108,6 +108,20 @@ for (const [name, before, after, shown] of [
   })
 }
 
+test('Track Changes shows every checkbox of a new task list (#621)', async () => {
+  for (const [first, second] of [['- [ ]', '- [x]'], ['1. [X]', '2. [ ]']]) {
+    const list = `## Scope\n\n${first} Sign NDA\n${second} Send`
+    for (const [from, to, tag] of [['## Scope\nTODO', list, 'ins'], [list, '## Scope\nTODO', 'del']]) {
+      const box = await render(from, to)
+      assert.deepEqual([...box.querySelectorAll('li')].map(li => [li.querySelector('input')?.checked, squash(li.textContent).replace('TODO', '')]),
+        [[!first.includes('[ ]'), 'Sign NDA'], [second.includes('[x]'), 'Send']])
+      assert.equal(box.querySelector(`li ${tag}`).textContent.split('\n')[0], 'Sign NDA')
+    }
+  }
+  // Not a task: a heading that starts with "[x]".
+  assert.equal(markRunInMarkdown('\n\n# [x] a', 'ins', 'c'), '\n\n# <ins class="c">[x] a</ins>')
+})
+
 test('Track Changes keeps a backslash at the end of a changed run', async () => {
   // A line break: "a b", then "two".
   const box = await render('a one two', 'a b\\\ntwo')

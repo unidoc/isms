@@ -175,6 +175,46 @@ func TestExportPolicyServerRefusalWritesNothing(t *testing.T) {
 	}
 }
 
+func TestExportPolicyChecksContentType(t *testing.T) {
+	const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	for _, tc := range []struct {
+		name, format, contentType, output string
+		valid                             bool
+	}{
+		{"HTML instead of PDF", "pdf", "text/html; charset=utf-8", "out.pdf", false},
+		{"HTML instead of DOCX", "docx", "text/html", "-", false},
+		{"wrong format", "docx", "application/pdf", "out.docx", false},
+		{"missing type", "pdf", "", "-", false},
+		{"malformed type", "pdf", "application/pdf; broken", "-", false},
+		{"DOCX with parameters", "docx", docx + "; name=policy.docx", "-", true},
+		{"mixed case PDF", "pdf", "Application/PDF", "-", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = io.WriteString(w, "response body")
+			}))
+			defer srv.Close()
+			t.Setenv("ISMS_API_URL", srv.URL)
+			t.Setenv("ISMS_API_KEY", "test-token")
+
+			dir, out, errOut, err := runExport(t, "policy", "pol-1", "--format", tc.format, "-o", tc.output)
+			if tc.valid {
+				if err != nil || out != "response body" {
+					t.Fatalf("stdout = %q, err = %v", out, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "ISMS_API_URL") || !strings.Contains(err.Error(), strings.ToUpper(tc.format)) {
+				t.Errorf("expected a format error with a URL hint, got %v", err)
+			}
+			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 || out != "" || strings.Contains(errOut, "Saved") {
+				t.Errorf("unexpected download: files = %v, err = %v, stdout = %q, stderr = %q", entries, err, out, errOut)
+			}
+		})
+	}
+}
+
 func TestExportUnsupportedAndSingleDocumentOnly(t *testing.T) {
 	exportServer(t, 0)
 	for _, f := range []string{"xlsx", "odt"} {

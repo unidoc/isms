@@ -357,3 +357,188 @@ test('comments stay anchored to a block that gained the bare text beside it', ()
   assert.deepEqual(buildContentBlocks('Send to <company name> now.\n\n<x>\nsee **this**').map(b => b.raw),
     ['<p>Send to <company name=""> now.</company></p>', '<x>\nsee **this**</x>'])
 })
+
+// Such a tag is left alone; its closing tag was shown as text, so the element
+// stayed open and the next save stored "\\</city>" (#621).
+test('the closing tag of an unknown tag with an attribute is left alone', () => {
+  const inline = 'In <city code="RVK">Reykjavik</city> now'
+  assert.equal(visible(renderMarkdown(inline)), 'In Reykjavik now')
+  assert.equal(htmlToMarkdown(markdownToHtml(inline)), 'In Reykjavik now')
+
+  const lines = '<my-note type="info">\ntext\n</my-note>\n\nPara one.\n\nPara two.'
+  assert.deepEqual(buildContentBlocks(lines).map(b => b.text.trim()), ['text', 'Para one.', 'Para two.'])
+  assert.equal(htmlToMarkdown(markdownToHtml(lines)), 'text\n\nPara one.\n\nPara two.')
+
+  // The closing tag in a paragraph of its own, in another case.
+  const apart = buildContentBlocks('<My-note a="1">\n\npara\n\n</my-NOTE>\n\nNext')
+  assert.deepEqual(apart.map(b => b.text.trim()), ['para', 'Next'])
+
+  // Markup in code before it does not hide the opening tag.
+  assert.equal(visible(renderMarkdown('`<title>` ' + inline)), '<title> In Reykjavik now')
+
+  // One that comes first closes nothing.
+  assert.equal(visible(renderMarkdown('see </city>\n\n<city code="1">')), 'see </city>')
+
+  // Not carried over to the next text, nor to other names.
+  for (const parse of [parseMd, markdownToHtml]) {
+    parse(inline)
+    assert.equal(visible(parse('typed </city> alone')), 'typed </city> alone')
+    assert.equal(visible(parse('<city code="1">a</city> </town>')), 'a </town>')
+  }
+})
+
+// Pairs by nesting, and only by tags that are tags: not in code, not escaped.
+for (const [md, text, saved] of [
+  ['<city>Oslo</city> and <city code="RVK">Reykjavik</city> now', '<city>Oslo</city> and Reykjavik now', '\\<city>Oslo\\</city> and Reykjavik now'],
+  ['<city code="RVK">Reykjavik</city> and <city>Oslo</city> now', 'Reykjavik and <city>Oslo</city> now', 'Reykjavik and \\<city>Oslo\\</city> now'],
+  ['<city code="1">a <city>b</city> c</city> d', 'a <city>b</city> c d', 'a \\<city>b\\</city> c d'],
+  ['`</city>` <city code="RVK">Reykjavik</city> now', '</city> Reykjavik now', '`</city>` Reykjavik now'],
+  ['Use `<city code="RVK">`. Write <city>Oslo</city> now', 'Use <city code="RVK">. Write <city>Oslo</city> now', 'Use `<city code="RVK">`. Write \\<city>Oslo\\</city> now'],
+  ['\\<city code="x"> <city>Oslo</city> now', '<city code="x"> <city>Oslo</city> now', '\\<city code="x"> \\<city>Oslo\\</city> now'],
+]) {
+  test(`a closing tag goes with its own opening tag: ${md}`, () => {
+    assert.equal(visible(renderMarkdown(md)), text)
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), saved)
+  })
+}
+
+test('a closing tag on its own line goes with its own opening tag', () => {
+  const texts = md => buildContentBlocks(md).map(b => b.text.replace(/\s+/g, ' ').trim())
+  const fence = '```\n<my-note type="info">\n```\n\n'
+  assert.deepEqual(texts(`${fence}<my-note>\ntext\n\n</my-note>\n\nNext`).slice(1), ['<my-note>text', '</my-note>', 'Next'])
+  assert.deepEqual(texts('<my-note>\n\na\n\n</my-note>\n\n<my-note type="info">\n\nb\n\n</my-note>\n\nNext'),
+    ['<my-note>', 'a', '</my-note>', 'b', 'Next'])
+})
+
+// An element ends with the paragraph, cell or item it was opened in.
+for (const [md, texts, saved] of [
+  ['Start with <city code="RVK"> here.\n\nEnd with </city> there.', ['Start with here.', 'End with </city> there.'], 'Start with here.\n\nEnd with \\</city> there.'],
+  ['- a <city code="RVK"> b\n- c </city> d', ['a b', 'c </city> d'], '-   a b\n-   c \\</city> d'],
+  ['# A <city code="RVK">\n\nEnd </city>', ['A', 'End </city>'], '# A\n\nEnd \\</city>'],
+  ['> <city code="RVK">\n> a\n\n</city>\n\nb', ['a', '</city>', 'b']],
+  // A tag inside the element does not take its closing tag.
+  ['<note type="x">\n\nUse <note> here\n\n</note>\n\nP1\n\nP2', ['Use <note> here', 'P1', 'P2'], 'Use \\<note> here\n\nP1\n\nP2'],
+  // The line after a closing tag is markdown.
+  ['<my-note type="a">\n\ntext</my-note>\n\nUse <my-note> here.\n\n</my-note>\nmore **bold**', ['text Use <my-note> here. </my-note> more bold']],
+  ['<my-note type="info">\n<svg viewBox="0 0 10 10"></svg>\n\ntext\n\n</my-note>\nmore **bold**', ['text', 'more bold'], 'text\n\nmore **bold**'],
+]) {
+  test(`unknown tags are paired where they are open: ${JSON.stringify(md)}`, () => {
+    assert.deepEqual(buildContentBlocks(md).map(b => b.text.replace(/\s+/g, ' ').trim()), texts)
+    const stored = htmlToMarkdown(markdownToHtml(md))
+    if (saved) assert.equal(stored, saved)
+    if (md.includes('**')) assert.match(stored, /more \*\*bold\*\*$/)
+  })
+}
+
+// Without a blank line before it, the closing tag is read as part of the last
+// paragraph, item or quote.
+for (const [md, text, saved] of [
+  ['First.\n\nSecond.\n</note>\n\nNext.', 'First. Second. Next.', 'First.\n\nSecond.\n\nNext.'],
+  ['\nFirst.\n\nSecond.</note>\n\nNext.', 'First. Second. Next.', 'First.\n\nSecond.\n\nNext.'],
+  ['\n- a\n</note>\n\nNext.', 'a Next.', '-   a\n\nNext.'],
+  ['\n> a\n</note>\n\nNext.', 'a Next.', '> a\n\nNext.'],
+  ['\n> - a\n</note>\n\nNext.', 'a Next.', '> -   a\n\nNext.'],
+  ['\n## H\n</note>\n\nNext.', 'H Next.', '## H\n\nNext.'],
+  // It closes one element only: the next one is text.
+  ['First.\n\nSecond.\n</note>\n\nThird </note> x', 'First. Second. Third </note> x', 'First.\n\nSecond.\n\nThird \\</note> x'],
+  ['First.\n\nSecond.\n</note>\n\n</note>\n\nNext.', 'First. Second. </note> Next.', 'First.\n\nSecond.\n\n\\</note>\n\nNext.'],
+  // An element opened in a quote ends with it.
+  ['\n> <note a="1">\n> q\n\nSecond.\n</note>\n\nThird </note> x', 'q Second. Third </note> x'],
+]) {
+  test(`a closing tag right after text closes the element around it: ${JSON.stringify(md)}`, () => {
+    const doc = '<note type="x">\n' + md
+    const flat = buildContentBlocks(doc).map(b => b.text).join(' ').replace(/\s+/g, ' ').trim()
+    assert.equal(flat, text)
+    if (saved) assert.equal(htmlToMarkdown(markdownToHtml(doc)).replace(/\s*\n(?:>\s*)?\n\s*/g, '\n\n'), saved)
+  })
+}
+
+test('a cell does not take the closing tag of another one', () => {
+  const html = renderMarkdown('| a | b |\n|---|---|\n| x <city code="1"> | y </city> |')
+  assert.deepEqual([...dom_(html).querySelectorAll('td')].map(td => td.textContent.trim()), ['x', 'y </city>'])
+})
+
+test('a block that only held an image gives its comments to no other block', () => {
+  const blocks = buildContentBlocks('<div>x</div>\n<b>a</b> b <i>![c](c.png)</i>\n<div>![d](d.png)</div>\ne')
+  assert.equal(blocks.at(-1).text.trim(), 'e')
+  assert.ok(blocks.every(b => b.raw === undefined))
+})
+
+test('an image keeps its comments when the caption beside it is shown', () => {
+  const blocks = buildContentBlocks('<img src="logo.png">\nCaption text\n\nNext.')
+  assert.deepEqual(blocks.map(b => b.text.trim()), ['Caption text', 'Next.'])
+  assert.equal(blocks[0].raw, '<img src="logo.png">')
+})
+
+test('an image in a quote keeps its comments when the caption beside it is shown', () => {
+  const image = '<blockquote><img src="logo.png"></blockquote>'
+  const blocks = buildContentBlocks('> Intro\n>\n> <img src="logo.png">\n> Caption text')
+  assert.deepEqual(blocks.map(b => [b.text.trim(), b.raw]), [['Intro', undefined], ['Caption text', image]])
+  // Not when another block takes its place.
+  const moved = buildContentBlocks('> Intro\n>\n> <div>x</div>\n> <b>a</b> b <i>![c](c.png)</i>\n> <div>![d](d.png)</div>\n> e')
+  assert.equal(moved.at(-1).text.trim(), 'e')
+  assert.ok(moved.every(b => b.raw === undefined))
+})
+
+test('deeply nested quotes and lists still open', () => {
+  const depth = 400
+  const lines = (count, line) => Array.from({ length: count }, (_, i) => line(i)).join('\n')
+  for (const [name, md] of [
+    ['quote', '>'.repeat(depth) + ' <city code="1">x</city>'],
+    ['list', '- '.repeat(depth) + '<city code="1">x</city>'],
+    ['indented list', lines(depth, i => '  '.repeat(i) + '- x')],
+    ['quotes and lists', '> - '.repeat(depth / 2) + 'x'],
+    ['quote with a line after it', '>'.repeat(depth) + ' x\ny'],
+    ['list with a line after it', '> ' + '- '.repeat(depth) + 'x\ny'],
+    // Few levels: marked itself is slow on this one.
+    ['quote that loses a level per line', lines(16, i => '>'.repeat(16 - i) + ' x')],
+  ]) {
+    for (const parse of [parseMd, markdownToHtml, buildContentBlocks]) assert.doesNotThrow(() => parse(md), name)
+  }
+})
+
+test('a tag that is left open ends with the item, cell or element it is in', () => {
+  for (const [md, text, saved] of [
+    ['- <city code="RVK">\n- </city>', '</city>', /\\<\/city>/],
+    ['- a\n\n  <city code="RVK">\n\n- b </city> c', 'a b </city> c', /b \\<\/city> c/],
+    ['<table><tr><td>Start <city code="RVK"> here</td><td>End </city> there</td></tr></table>', 'Start hereEnd </city> there', /End (?:&lt;|\\<)\/city/],
+    ['<div>Start <city code="RVK"> here</div>\n<div>End </city> there</div>', 'Start here End </city> there', /End \\<\/city> there/],
+    ['<div>\n\n<city code="RVK">\n\n</div>\n\nEnd </city> there', 'End </city> there', /End \\<\/city> there/],
+    ['a <span><city code="RVK"> b</span> </city> c', 'a b </city> c', /b \\<\/city> c/],
+    // Still closed inside it.
+    ['<div><city code="RVK">Reykjavik</city> now</div>', 'Reykjavik now', /^Reykjavik now$/],
+    ['<div>\n<city code="RVK"><b>Reykjavik</b> x</city> now\n</div>', 'Reykjavik x now', /^\*\*Reykjavik\*\* x now$/],
+  ]) {
+    assert.equal(visible(renderMarkdown(md)).replace(/\s+/g, ' ').trim(), text, md)
+    assert.match(htmlToMarkdown(markdownToHtml(md)), saved, md)
+  }
+})
+
+test('an indented line after a closing tag is no code', () => {
+  for (const indent of ['    ', '\t', '      ']) {
+    const md = `<my-note type="info">\n\ntext\n\n</my-note>\n${indent}Signed by HR`
+    assert.equal(htmlToMarkdown(markdownToHtml(md)), 'text\n\nSigned by HR')
+  }
+  // After a blank line it is.
+  assert.match(renderMarkdown('<my-note type="info">\n\ntext\n\n</my-note>\n\n    code'), /<pre>/)
+})
+
+test('many closing tags on their own lines do not stall the parser', () => {
+  const start = performance.now()
+  parseMd('<x a="1">\n'.repeat(30000) + '\n' + '</x>\n'.repeat(30000))
+  assert.ok(performance.now() - start < 1500)
+})
+
+test('a long run of unclosed images does not stall the page', () => {
+  const start = performance.now()
+  for (const part of ['![', '](', '![![![]']) buildContentBlocks(`a <x> b\n\n${part.repeat(16000)}`)
+  assert.ok(performance.now() - start < 1500)
+})
+
+test('comments stay anchored where an unknown tag holds a link or an image', () => {
+  for (const link of ['[policy](https://a.example/p)', '[policy](https://a.example/p "Title") ![alt](i.png)']) {
+    const note = `<note>\nSee ${link}\n</note>`
+    const blocks = buildContentBlocks(`Send to <company name> now.\n\n${note}\n\nNext.`)
+    assert.deepEqual(blocks.map(b => b.raw ?? b.html), ['<p>Send to <company name=""> now.</company></p>', note, '<p>Next.</p>'])
+  }
+})

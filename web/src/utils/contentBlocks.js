@@ -285,8 +285,13 @@ function wrapBareText(parent) {
 }
 
 // The letters and digits of a text, without the tags shown in it: the old HTML
-// hid those, and may hold markdown that is rendered now.
-const words = text => text.replace(/<\/?[a-z][^<>]*>/gi, '').replace(/[^\p{L}\p{N}]+/gu, '')
+// hid those, and may hold markdown that is rendered now. Images and link
+// addresses have no text on the page.
+const words = text => text
+  .replace(/!\[[^\[\]]*\]\([^()]*\)/g, '')
+  .replace(/\]\([^()]*\)/g, ']')
+  .replace(/<\/?[a-z][^<>]*>/gi, '')
+  .replace(/[^\p{L}\p{N}]+/gu, '')
 
 // Parses and splits `content`. A block that now shows a tag as text, or gained
 // the bare text beside it, keeps the hash of what it was before, so stored
@@ -312,7 +317,15 @@ export function anchoredBlocks(content, split) {
   // Blocks can also merge while others are added: the same count, but not the
   // same blocks.
   const linedUp = oldBlocks.length === blocks.length &&
-    oldBlocks.every((block, i) => words(blocks[i].text).includes(words(block.text)))
+    oldBlocks.every((block, i) => {
+      const before = words(block.text)
+      const now = words(blocks[i].text)
+      // Every text includes an empty one, which says nothing about the block: one
+      // that only holds an image has to be in the new block as it is.
+      // In a quote the new one has a paragraph around it.
+      return before ? now.includes(before)
+        : !now || blocks[i].html.includes(block.html.replace(/^<blockquote>(<[\s\S]+)<\/blockquote>$/, '$1'))
+    })
   if (linedUp) {
     blocks.forEach((block, i) => {
       const anchor = oldBlocks[i].raw ?? oldBlocks[i].html

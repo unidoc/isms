@@ -19,11 +19,11 @@ export function escapeHtmlInMarkdown(t) {
 }
 
 // What only works alone on its line, or first on it, and so has to stay clear of
-// the tags: a rule or heading underline, a heading or list marker, a code fence,
-// and indented code after a blank line.
+// the tags: a rule or heading underline, a heading, list or task marker, a code
+// fence, and indented code after a blank line.
 const RULE = '[ ]{0,3}(?:={2,}|-{2,}|(?:-[ \\t]*){3,}|(?:\\*[ \\t]*){3,}|(?:_[ \\t]*){3,})[ \\t]*'
 const LEAD = new RegExp(`^\\s*\\n(?:${RULE}\\n(?:\\s*\\n)?)*`)
-const MARKERS = /^(?:[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)+/
+const MARKERS = /^(?:[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)])[ \t]+)+(?:(?<=(?:[-*+]|[.)])[ \t]+)\[[ xX]\][ \t]+(?=\S))?/
 const RULE_LINE = new RegExp(`^${RULE}$`)
 const FENCE_FIRST = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:`{3,}[^`\n]*|~{3,}[^\n]*)(?:\n|$)/
 const CODE_LAST = /\n[ \t]*(?:`{3,}|~{3,}|\n(?:(?: {4}|\t)[^\n]*\n)*(?: {4}|\t)[^\n]*)$/

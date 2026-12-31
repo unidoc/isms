@@ -536,3 +536,23 @@ func TestRenderTrustMarkdownWrittenAddressesInCells(t *testing.T) {
 		})
 	}
 }
+
+// A plain <br> in text is a line break; other raw HTML stays out.
+func TestRenderTrustMarkdownLineBreakTag(t *testing.T) {
+	for _, br := range []string{"<br>", "<br/>", "<br />", "<BR>"} {
+		t.Run(br, func(t *testing.T) {
+			wantContains(t, renderTrust(t, "first"+br+"second"), []string{"<p>first<br>\nsecond</p>"}, nil)
+			wantContains(t, renderTrust(t, "| a |\n|---|\n| first"+br+"second |"), []string{"<td>first<br>\nsecond</td>"}, nil)
+		})
+	}
+	// In the text of an image it is a space.
+	t.Run("image", func(t *testing.T) {
+		wantContains(t, renderTrust(t, "![a<br>b](https://e.example/i.png)"), []string{`alt="a b"`}, []string{"<br"})
+		wantContains(t, renderTrust(t, "![a<br>b](/x.png)"), []string{"<p>a b</p>"}, []string{"<br"})
+	})
+	for _, md := range []string{`first<br class="x">second`, "first<brx>second", "first</br>second", "first<wbr>second"} {
+		t.Run(md, func(t *testing.T) {
+			wantContains(t, renderTrust(t, md), []string{"<p>first<!-- raw HTML omitted -->second</p>"}, []string{"<br"})
+		})
+	}
+}

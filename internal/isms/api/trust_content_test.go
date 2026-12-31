@@ -116,6 +116,21 @@ func TestParseTrustFAQAddressOnlyAnswer(t *testing.T) {
 	}
 }
 
+// A <br> keeps the words apart in the plain text too.
+func TestParseTrustFAQLineBreakTag(t *testing.T) {
+	c, _, reason := parseTrustFAQ("## first<br>second\n\nthird<br/>fourth\n", tcPolicy())
+	if reason != "" || len(c.Entries) != 1 {
+		t.Fatalf("reason %q content %+v", reason, c)
+	}
+	if q := c.Entries[0].Question; q != "first second" {
+		t.Errorf("question = %q", q)
+	}
+	tree := newTrustTree("third<br />fourth", tcPolicy())
+	if got := tree.plain(trustChildren(tree.root)...); got != "third fourth" {
+		t.Errorf("plain text = %q", got)
+	}
+}
+
 // c. updates
 func TestParseTrustUpdates(t *testing.T) {
 	body := "# Updates\n\n" +

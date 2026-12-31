@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -24,8 +25,9 @@ import (
 // tree, never on the source or on the HTML:
 //
 //   - raw HTML in the body is omitted (no html.WithUnsafe), and goldmark drops
-//     dangerous URL schemes. The one exception is a table as the document
-//     editor saves it: it is parsed and rebuilt as nodes (trust_table.go), and
+//     dangerous URL schemes. There are two exceptions: a <br> with no
+//     attributes in text becomes a line break, and a table as the document
+//     editor saves it is parsed and rebuilt as nodes (trust_table.go), where
 //     the rules below apply to it;
 //   - an internal link or image is reduced to its text (a bare internal URL has
 //     no text but the URL, so it is dropped), except a link to a
@@ -89,20 +91,32 @@ func newTrustMarkdown(p trustLinkPolicy) goldmark.Markdown {
 	)
 }
 
+// trustBreakTag is the one inline tag that is read: <br> without attributes.
+var trustBreakTag = regexp.MustCompile(`(?i)^<br\s*/?>$`)
+
 type trustLinkTransformer struct{ policy trustLinkPolicy }
 
 func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
 	src := reader.Source()
 	var nodes []ast.Node
+	var breaks []*ast.RawHTML
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if entering {
-			switch n.(type) {
+			switch n := n.(type) {
 			case *ast.Link, *ast.Image, *ast.AutoLink:
 				nodes = append(nodes, n)
+			case *ast.RawHTML:
+				if trustBreakTag.Match(n.Segments.Value(src)) {
+					breaks = append(breaks, n)
+				}
 			}
 		}
 		return ast.WalkContinue, nil
 	})
+	// Before the images: an internal one is unwrapped below.
+	for _, n := range breaks {
+		replaceBreak(n)
+	}
 	for _, n := range nodes {
 		if n.Parent() == nil {
 			continue
@@ -212,6 +226,20 @@ func unescapeValid(s string) string {
 		b.WriteByte(s[i])
 	}
 	return b.String()
+}
+
+// replaceBreak puts a line break in place of a <br> tag. The text of an image
+// is one line, so there it is a space.
+func replaceBreak(n ast.Node) {
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		if _, ok := p.(*ast.Image); ok {
+			n.Parent().ReplaceChild(n.Parent(), n, rawString(" "))
+			return
+		}
+	}
+	br := ast.NewTextSegment(text.NewSegment(0, 0))
+	br.SetHardLineBreak(true)
+	n.Parent().ReplaceChild(n.Parent(), n, br)
 }
 
 // unwrapNode replaces n with its children, so a link keeps its text and an

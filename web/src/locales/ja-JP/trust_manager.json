@@ -270,6 +270,7 @@
     "warn_update_bad_date": "見出し #{index} の日付が存在しないためスキップしました",
     "warn_truncated": "項目 #{index} の{what}が長すぎるため短縮しました",
     "warn_too_many": "{what}が多すぎます: {count} 件中 {max} 件を保持しました",
+    "warn_table_too_large": "項目 #{index} の{what}にある表が大きすぎるため表示されません",
     "remove_title": "トラストセンターから削除しますか？",
     "remove_body": "文書は残りますが、ここから再び追加することはできません。",
     "created": "作成しました。内容を書いてレビューに送ってください。承認されると訪問者に表示されます。",

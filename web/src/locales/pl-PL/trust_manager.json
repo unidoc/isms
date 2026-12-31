@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Nagłówek nr {index} ma nieistniejącą datę i został pominięty",
     "warn_truncated": "Pole „{what}” we wpisie nr {index} jest za długie i zostało skrócone",
     "warn_too_many": "Zbyt wiele: {what}. Zachowano {max} z {count}",
+    "warn_table_too_large": "Tabela w polu „{what}” we wpisie nr {index} jest za duża i nie jest wyświetlana",
     "remove_title": "Usunąć z centrum zaufania?",
     "remove_body": "Dokument pozostaje, ale nie można go tu ponownie dodać.",
     "created": "Utworzono. Napisz treść i wyślij do przeglądu: odwiedzający zobaczą ją po zatwierdzeniu.",

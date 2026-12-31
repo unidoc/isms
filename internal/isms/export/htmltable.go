@@ -44,31 +44,36 @@ var tableTags = map[string]bool{
 // HTMLTable reads src like htmlTable, for callers outside the export. With
 // keepLinks an <a href> becomes a Link holding the href as HTML reads it
 // (decoded once); the caller decides which destinations may be shown.
-func HTMLTable(src string, keepLinks bool) ([]Block, bool) {
-	return parseHTMLTable(src, keepLinks)
+//
+// The table may take at most maxCells grid positions (rows times columns, at
+// least one column). A larger one, or one over the export's own limits, is
+// refused before its grid grows: ok is false and tooLarge says why.
+func HTMLTable(src string, keepLinks bool, maxCells int) (blocks []Block, tooLarge, ok bool) {
+	return parseHTMLTable(src, keepLinks, maxCells)
 }
 
 // htmlTable returns the blocks for src (an HTML block's source), or false when
 // src is not exactly one well-formed table. Links are reduced to their text.
 func htmlTable(src string) ([]Block, bool) {
-	return parseHTMLTable(src, false)
+	blocks, _, ok := parseHTMLTable(src, false, maxGridCells)
+	return blocks, ok
 }
 
-func parseHTMLTable(src string, keepLinks bool) ([]Block, bool) {
+func parseHTMLTable(src string, keepLinks bool, maxCells int) (blocks []Block, tooLarge, ok bool) {
 	s := strings.TrimSpace(src)
 	if len(s) < len("<table></table>") || !strings.EqualFold(s[:6], "<table") ||
 		!strings.ContainsRune(" \t\n\r\f>", rune(s[6])) || !strings.EqualFold(s[len(s)-8:], "</table>") {
-		return nil, false
+		return nil, false, false
 	}
 	if !tagsBalanced(s) {
-		return nil, false
+		return nil, false, false
 	}
 	body := &html.Node{Type: html.ElementNode, DataAtom: atom.Body, Data: "body"}
 	nodes, err := html.ParseFragment(strings.NewReader(s), body)
 	if err != nil || len(nodes) != 1 || nodes[0].Type != html.ElementNode || nodes[0].DataAtom != atom.Table {
-		return nil, false
+		return nil, false, false
 	}
-	return buildTable(nodes[0], hstyle{links: keepLinks})
+	return buildTable(nodes[0], hstyle{links: keepLinks}, min(maxCells, maxGridCells))
 }
 
 // tagsBalanced reports whether the structural tags are balanced and properly
@@ -129,7 +134,7 @@ type hcell struct {
 	th bool
 }
 
-func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
+func buildTable(t *html.Node, base hstyle, maxCells int) (blocks []Block, tooLarge, ok bool) {
 	var out []Block
 	var rows [][]hcell
 	var walkRows func(n *html.Node)
@@ -158,7 +163,10 @@ func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 	}
 	walkRows(t)
 	if len(rows) == 0 {
-		return nil, false // nothing to draw: the source stays as text
+		return nil, false, false // nothing to draw: the source stays as text
+	}
+	if len(rows) > maxCells {
+		return nil, true, false
 	}
 
 	// Occupancy grid: a cell takes the first free slot of its row, and its
@@ -171,9 +179,6 @@ func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 		cell Cell
 	}
 	var cells []placed
-	if len(rows) > maxGridCells {
-		return nil, false
-	}
 	for r, row := range rows {
 		c := 0
 		for _, hc := range row {
@@ -200,8 +205,8 @@ func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 				}
 			}
 			// Refuse an oversized grid before growing anything for it.
-			if c+cs > maxCols || max(cols, c+cs)*len(rows) > maxGridCells {
-				return nil, false
+			if c+cs > maxCols || max(cols, c+cs)*len(rows) > maxCells {
+				return nil, true, false
 			}
 			for rr := r; rr < r+rs; rr++ {
 				for len(taken[rr]) < c+cs {
@@ -233,7 +238,7 @@ func buildTable(t *html.Node, base hstyle) ([]Block, bool) {
 		grid = grid[1:]
 	}
 	tb.Rows = grid
-	return append(out, tb), true
+	return append(out, tb), false, true
 }
 
 // allTh reports whether a row is non-empty and made of header cells only.

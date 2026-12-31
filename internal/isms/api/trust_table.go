@@ -29,8 +29,12 @@ import (
 const trustTableMaxSlots = 50_000
 
 // trustTableMaxSkipped bounds the work on tables that are not shown: after this
-// many over the budget, no more tables of the text are read.
+// many too large ones, no more tables of the text are read.
 const trustTableMaxSkipped = 5
+
+// trustLeftOutAttr marks the block of a table that is too large to be shown, or
+// that was not read after too many of those.
+const trustLeftOutAttr = "trust-left-out"
 
 type trustTableTransformer struct{ policy trustLinkPolicy }
 
@@ -54,33 +58,55 @@ func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader,
 			raw.Write(n.ClosureLine.Value(src))
 		}
 		if skipped >= trustTableMaxSkipped {
-			break
+			if startsLikeTable(raw.String()) {
+				n.SetAttributeString(trustLeftOutAttr, true)
+			}
+			continue
 		}
-		blocks, ok := export.HTMLTable(raw.String(), true)
+		blocks, tooLarge, ok := export.HTMLTable(raw.String(), true, budget)
+		if tooLarge {
+			skipped++
+			n.SetAttributeString(trustLeftOutAttr, true)
+		}
 		if !ok {
 			continue
 		}
-		slots := 0
 		for _, b := range blocks {
-			// Counted before the grid is built. A table of empty rows has no
-			// columns and is still drawn with one.
+			// A table of empty rows has no columns and is still drawn with one.
 			if tb, ok := b.(export.Table); ok {
 				rows := len(tb.Rows)
 				if len(tb.Header) > 0 {
 					rows++
 				}
-				slots += rows * max(tb.Cols, 1)
+				budget -= rows * max(tb.Cols, 1)
 			}
 		}
-		if slots > budget {
-			skipped++
-			continue
-		}
-		budget -= slots
 		wrap := &trustElement{}
 		t.addBlocks(wrap, blocks)
 		n.Parent().ReplaceChild(n.Parent(), n, wrap)
 	}
+}
+
+// startsLikeTable reports whether the source of an HTML block begins a table.
+func startsLikeTable(src string) bool {
+	s := strings.TrimSpace(src)
+	return len(s) > 6 && strings.EqualFold(s[:6], "<table") && strings.IndexByte(" \t\n\r\f>", s[6]) >= 0
+}
+
+// hasLeftOutTable reports whether a table in nodes is too large to be shown.
+func hasLeftOutTable(nodes []ast.Node) bool {
+	found := false
+	for _, n := range nodes {
+		_ = ast.Walk(n, func(c ast.Node, _ bool) (ast.WalkStatus, error) {
+			if h, ok := c.(*ast.HTMLBlock); ok {
+				if _, out := h.AttributeString(trustLeftOutAttr); out {
+					found = true
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	return found
 }
 
 func (t *trustTableTransformer) addBlocks(parent ast.Node, blocks []export.Block) {

@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Le titre n° {index} contient une date inexistante et est ignoré",
     "warn_truncated": "Le champ « {what} » de l'entrée n° {index} est trop long et a été raccourci",
     "warn_too_many": "Trop de {what} : {max} conservés sur {count}",
+    "warn_table_too_large": "Un tableau du champ « {what} » de l'entrée n° {index} est trop grand et n'est pas affiché",
     "remove_title": "Retirer du centre de confiance ?",
     "remove_body": "Le document est conservé, mais il ne peut pas être ajouté à nouveau ici.",
     "created": "Créé. Rédigez-le puis envoyez-le en relecture : les visiteurs le verront une fois approuvé.",

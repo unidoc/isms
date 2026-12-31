@@ -658,7 +658,7 @@ func TestParseHTMLTableManyTextNodesIsLinear(t *testing.T) {
 func TestParseHTMLTableTallRowSpan(t *testing.T) {
 	src := `<table><tr><td rowspan="60">tall</td><td>a0</td><td>b0</td></tr>` +
 		strings.Repeat("<tr><td>a</td><td>b</td></tr>", 59) + "</table>"
-	blocks, ok := HTMLTable(src, false)
+	blocks, _, ok := HTMLTable(src, false, maxGridCells)
 	if !ok || len(blocks) != 1 {
 		t.Fatalf("ok %v blocks %d", ok, len(blocks))
 	}
@@ -669,6 +669,33 @@ func TestParseHTMLTableTallRowSpan(t *testing.T) {
 	for r := 1; r < 60; r++ {
 		if len(tb.Rows[r][0].Blocks) != 0 || len(tb.Rows[r][1].Blocks) != 1 || len(tb.Rows[r][2].Blocks) != 1 {
 			t.Fatalf("row %d: %+v", r, tb.Rows[r])
+		}
+	}
+}
+
+// HTMLTable counts rows times columns, the header included, and tells a table
+// over the limit from HTML that is no table.
+func TestHTMLTableMaxCells(t *testing.T) {
+	grid := "<table><tr><th>a</th><th>b</th></tr><tr><td>c</td></tr><tr></tr></table>" // 3 x 2
+	empty := "<table><tr></tr><tr></tr></table>"                                       // 2 x 1
+	wide := "<table><tr>" + strings.Repeat("<td></td>", maxCols+1) + "</tr></table>"
+	for _, c := range []struct {
+		name, src    string
+		max          int
+		tooLarge, ok bool
+	}{
+		{"fits", grid, 6, false, true},
+		{"one over", grid, 5, true, false},
+		{"nothing left", grid, 0, true, false},
+		{"empty rows", empty, 1, true, false},
+		{"empty rows fit", empty, 2, false, true},
+		{"too many columns", wide, maxGridCells, true, false},
+		{"over the export limit", "<table>" + strings.Repeat("<tr></tr>", maxGridCells+1) + "</table>", 2 * maxGridCells, true, false},
+		{"not a table", "<div>x</div>", 0, false, false},
+		{"no rows", "<table></table>", 0, false, false},
+	} {
+		if _, tooLarge, ok := HTMLTable(c.src, false, c.max); tooLarge != c.tooLarge || ok != c.ok {
+			t.Errorf("%s: tooLarge %v ok %v", c.name, tooLarge, ok)
 		}
 	}
 }

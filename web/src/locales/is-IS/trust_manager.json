@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Fyrirsögn #{index} er með dagsetningu sem er ekki til og er sleppt",
     "warn_truncated": "{what} í færslu #{index} er of langt og var stytt",
     "warn_too_many": "Of mörg {what}: {max} af {count} geymd",
+    "warn_table_too_large": "{what} í færslu #{index} inniheldur töflu sem er of stór og er ekki sýnd",
     "remove_title": "Fjarlægja úr traustmiðstöðinni?",
     "remove_body": "Skjalið helst, en ekki er hægt að bæta því við aftur hér.",
     "created": "Búið til. Skrifaðu það og sendu til yfirferðar: gestir sjá það þegar það hefur verið samþykkt.",

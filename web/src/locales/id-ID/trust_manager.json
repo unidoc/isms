@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Judul #{index} memiliki tanggal yang tidak ada dan dilewati",
     "warn_truncated": "{what} pada entri #{index} terlalu panjang dan dipersingkat",
     "warn_too_many": "Terlalu banyak {what}: {max} dari {count} dipertahankan",
+    "warn_table_too_large": "Sebuah tabel pada {what} entri #{index} terlalu besar dan tidak ditampilkan",
     "remove_title": "Hapus dari trust center?",
     "remove_body": "Dokumen tetap ada, tetapi tidak dapat ditambahkan kembali di sini.",
     "created": "Dibuat. Tulis isinya, lalu kirim untuk ditinjau: pengunjung akan melihatnya setelah disetujui.",

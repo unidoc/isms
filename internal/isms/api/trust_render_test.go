@@ -3,8 +3,11 @@ package api
 import (
 	"html"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+
+	"isms.sh/internal/isms/export"
 )
 
 func trustTestPolicy() trustLinkPolicy {
@@ -554,5 +557,26 @@ func TestRenderTrustMarkdownLineBreakTag(t *testing.T) {
 		t.Run(md, func(t *testing.T) {
 			wantContains(t, renderTrust(t, md), []string{"<p>first<!-- raw HTML omitted -->second</p>"}, []string{"<br"})
 		})
+	}
+}
+
+// A table over the budget is refused before its grid is built: it costs a
+// fraction of what reading the same table in full does.
+func TestRenderTrustMarkdownEditorTableOverBudgetNotBuilt(t *testing.T) {
+	src := []byte("<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", 999) + "</table>\n")
+	allocated := func(f func() error) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	full := allocated(func() error { _, err := export.Parse(src); return err })
+	refused := allocated(func() error { _, err := renderTrustMarkdown(src, trustTestPolicy()); return err })
+	t.Logf("read in full %d bytes, refused %d bytes", full, refused)
+	if refused*3 > full {
+		t.Errorf("refused table allocated %d bytes, read in full %d", refused, full)
 	}
 }

@@ -270,6 +270,7 @@
     "warn_update_bad_date": "O título nº {index} tem uma data inexistente e foi ignorado",
     "warn_truncated": "O campo \"{what}\" da entrada nº {index} é longo demais e foi encurtado",
     "warn_too_many": "Itens demais ({what}): {max} de {count} mantidos",
+    "warn_table_too_large": "Uma tabela no campo \"{what}\" da entrada nº {index} é grande demais e não é exibida",
     "remove_title": "Remover da central de confiança?",
     "remove_body": "O documento permanece, mas não pode ser adicionado de volta aqui.",
     "created": "Criado. Escreva o conteúdo e envie para revisão: os visitantes o verão depois de aprovado.",

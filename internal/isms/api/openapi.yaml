@@ -1048,10 +1048,15 @@ paths:
         approved version of the document, never the repository's current draft,
         as HTML rendered on the server. The document's frontmatter (authors,
         owners, reviewers, approvers) is never included, raw HTML in the body is
-        dropped (except a table as the document editor saves it, which is rebuilt
-        as a plain table without its colours and widths), and internal links are reduced to their text, except a link to
-        another published document, which becomes `<a data-trust-document="<id>">`
-        with no `href`. Returns the fixed 404 body for an unknown id, another
+        dropped (except a `<br>` without attributes in text, which is a line
+        break, and a table as the document editor saves it, which is rebuilt
+        as a plain table without its colours and widths), and internal links are
+        reduced to their text, except a link to another published document, which
+        becomes `<a data-trust-document="<id>">` with no `href`. A written email
+        address is a `mailto:` link; any other written external address that is
+        no link is plain text; an internal one, or one that cannot be read for
+        sure, is left out. Returns the fixed
+        404 body for an unknown id, another
         organization's id, an item that is hidden, a document that is retired or
         deleted, a document with no approved version, a `gated` document without a
         valid visitor session (none, expired, revoked, blocked or another
@@ -6171,7 +6176,7 @@ components:
             type: object
             required: [html, source]
             properties:
-              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is sent without its editor tables; text still over 300, or a bullet that is only tables, is cut at a word boundary and sent as escaped plain text ending in `...`." }
+              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except a plain `<br>` and an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is sent without its editor tables; text still over 300, or a bullet that is only tables (no text and no image besides them), is cut at a word boundary and sent as escaped plain text ending in `...`." }
               source: { type: [object, 'null'], description: "The first link in the bullet to a published trust document; null when none.", required: [id, title], properties: { id: { type: string, format: uuid }, title: { type: string } } }
         entries:
           type: array
@@ -6181,7 +6186,7 @@ components:
             required: [question, html]
             properties:
               question: { type: string, description: "Plain text, at most 200 characters (cut with `...`)." }
-              html: { type: string, description: "The answer, rendered like a document body. Over 3000 characters it is sent without its editor tables; text still over 3000, or an answer that is only tables, is escaped plain text ending in `...`." }
+              html: { type: string, description: "The answer, rendered like a document body. Over 3000 characters it is sent without its editor tables; text still over 3000, or an answer that is only tables (no text and no image besides them), is escaped plain text ending in `...`." }
         notices:
           type: array
           description: "Updates only: one notice per `## YYYY-MM-DD Title` heading, newest first (equal dates keep document order), at most 100."
@@ -6461,7 +6466,7 @@ components:
                 type: object
                 required: [code]
                 properties:
-                  code: { type: string, enum: [faq_empty_answer, faq_empty_question, card_empty_item, update_bad_heading, update_bad_date, truncated, too_many] }
+                  code: { type: string, enum: [faq_empty_answer, faq_empty_question, card_empty_item, update_bad_heading, update_bad_date, truncated, too_many, table_too_large], description: "table_too_large: an editor table in the piece (what, index) is too large and is not shown." }
                   what: { type: string, enum: [item, question, answer, title, text, items, entries, notices] }
                   index: { type: integer, description: 1-based position of the piece in the document. }
                   count: { type: integer, description: For too_many, how many there were. }

@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Überschrift #{index} enthält ein Datum, das es nicht gibt, und wird übersprungen",
     "warn_truncated": "{what} von Eintrag #{index} ist zu lang und wurde gekürzt",
     "warn_too_many": "Zu viele {what}: {max} von {count} behalten",
+    "warn_table_too_large": "Eine Tabelle im Feld „{what}“ von Eintrag #{index} ist zu groß und wird nicht angezeigt",
     "remove_title": "Aus dem Trust Center entfernen?",
     "remove_body": "Das Dokument bleibt erhalten, kann hier aber nicht wieder hinzugefügt werden.",
     "created": "Erstellt. Schreiben Sie den Inhalt und senden Sie ihn zur Prüfung: Besucher sehen ihn nach der Freigabe.",

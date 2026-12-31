@@ -270,6 +270,7 @@
     "warn_update_bad_date": "Heading #{index} has a date that does not exist and is skipped",
     "warn_truncated": "The {what} of entry #{index} is too long and was shortened",
     "warn_too_many": "Too many {what}: kept {max} of {count}",
+    "warn_table_too_large": "A table in the {what} of entry #{index} is too large and is not shown",
     "remove_title": "Remove from the trust center?",
     "remove_body": "The document stays, but it cannot be added back here.",
     "created": "Created. Write it, send it for review: visitors see it once approved.",

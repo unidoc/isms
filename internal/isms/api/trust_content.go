@@ -29,7 +29,7 @@ import (
 // longer than their cap are cut at a word boundary and rendered as escaped plain
 // text, so truncation can never leave broken markup, and a cut is a warning,
 // never a parse error. A body piece over its cap first loses its editor tables
-// (see capped).
+// (see capped). A table too large to be shown at all is a warning too.
 
 // Caps, counted in characters of the plain text of a piece.
 const (
@@ -225,7 +225,8 @@ func trustCutHTML(plain string, max int) string {
 // reporting whether something was left out. A piece over the cap is shown
 // without its editor tables, so they do not flatten the text around them; what
 // is left is cut like any text when it is still too long. A piece that is only
-// tables has their text cut, so it does not vanish.
+// tables (no text and no image besides them) has their text cut, so it does not
+// vanish.
 func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err error) {
 	if plain := t.plain(nodes...); utf8.RuneCountInString(plain) > max {
 		cut = true
@@ -234,7 +235,7 @@ func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err 
 			e.hidden = true
 		}
 		rest := t.plain(nodes...)
-		if rest == "" {
+		if rest == "" && !trustHasImage(nodes) {
 			for _, e := range tables {
 				e.hidden = false
 			}
@@ -246,6 +247,23 @@ func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err 
 	}
 	h, err = t.render(nodes...)
 	return h, cut, err
+}
+
+// trustHasImage reports whether the nodes show an image outside a hidden table.
+func trustHasImage(nodes []ast.Node) bool {
+	found := false
+	for _, n := range nodes {
+		_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+			if e, ok := c.(*trustElement); ok && e.hidden {
+				return ast.WalkSkipChildren, nil
+			}
+			if _, ok := c.(*ast.Image); ok && entering {
+				found = true
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	return found
 }
 
 // trustSourceOf is the first link in n to a published trust document.
@@ -294,7 +312,14 @@ func parseTrustCard(body string, p trustLinkPolicy) (*trustContent, []trustWarni
 			index++
 			parts := trustChildren(li)
 			plain := t.plain(parts...)
+			tooLarge := hasLeftOutTable(parts)
+			warnTooLarge := func() {
+				if tooLarge {
+					warns = append(warns, trustWarning{Code: "table_too_large", What: "item", Index: index})
+				}
+			}
 			if plain == "" {
+				warnTooLarge()
 				warns = append(warns, trustWarning{Code: "card_empty_item", Index: index})
 				continue
 			}
@@ -302,6 +327,7 @@ func parseTrustCard(body string, p trustLinkPolicy) (*trustContent, []trustWarni
 			if len(items) >= trustCardMaxItems {
 				continue
 			}
+			warnTooLarge()
 			h, cut, err := t.capped(trustCardItemMaxChars, parts...)
 			if err != nil {
 				return nil, nil, trustUnparseableRender
@@ -359,7 +385,14 @@ func parseTrustFAQ(body string, p trustLinkPolicy) (*trustContent, []trustWarnin
 			continue
 		}
 		answer := t.plain(sec.body...)
+		tooLarge := hasLeftOutTable(sec.body)
+		warnTooLarge := func() {
+			if tooLarge {
+				warns = append(warns, trustWarning{Code: "table_too_large", What: "answer", Index: index})
+			}
+		}
 		if answer == "" {
+			warnTooLarge()
 			warns = append(warns, trustWarning{Code: "faq_empty_answer", Index: index})
 			continue
 		}
@@ -367,6 +400,7 @@ func parseTrustFAQ(body string, p trustLinkPolicy) (*trustContent, []trustWarnin
 		if len(entries) >= trustFAQMaxEntries {
 			continue
 		}
+		warnTooLarge()
 		e := trustFAQEntry{Question: q}
 		if cut, was := trustCut(q, trustQuestionMaxChars); was {
 			e.Question = cut + "..."
@@ -440,6 +474,9 @@ func parseTrustUpdates(body string, p trustLinkPolicy) (*trustContent, []trustWa
 		}
 		if cut {
 			warns = append(warns, trustWarning{Code: "truncated", What: "text", Index: d.index, Max: trustNoticeTextMaxChars})
+		}
+		if hasLeftOutTable(d.body) {
+			warns = append(warns, trustWarning{Code: "table_too_large", What: "text", Index: d.index})
 		}
 		n.HTML = h
 		notices = append(notices, n)

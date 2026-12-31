@@ -3044,6 +3044,7 @@
   "trust_manager.content.warn_card_empty_item",
   "trust_manager.content.warn_faq_empty_answer",
   "trust_manager.content.warn_faq_empty_question",
+  "trust_manager.content.warn_table_too_large",
   "trust_manager.content.warn_too_many",
   "trust_manager.content.warn_truncated",
   "trust_manager.content.warn_update_bad_date",

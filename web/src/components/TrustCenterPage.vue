@@ -1128,6 +1128,8 @@ onBeforeUnmount(() => {
 .trust-prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 1em 0; }
 .trust-prose th, .trust-prose td { border: 1px solid #cbd5e1; padding: .4em .7em; text-align: left; vertical-align: top; }
 .trust-prose th { background: #f1f5f9; font-weight: 600; }
+/* A column is never narrower than its words; a wide table scrolls. */
+.trust-prose :is(th, td) { overflow-wrap: break-word; }
 .trust-prose :is(th, td) > :first-child { margin-top: 0; }
 .trust-prose :is(th, td) > :last-child { margin-bottom: 0; }
 .trust-prose :is(th, td) li > p { margin: 0; }

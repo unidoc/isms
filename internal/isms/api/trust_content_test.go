@@ -106,6 +106,31 @@ func TestParseTrustFAQ(t *testing.T) {
 	}
 }
 
+// An answer that is only an address has something to show.
+func TestParseTrustFAQAddressOnlyAnswer(t *testing.T) {
+	for _, answer := range []string{"security@acme.example", "ftp://files.example.com/x"} {
+		c, warns, reason := parseTrustFAQ("## Contact?\n\n"+answer+"\n", tcPolicy())
+		if reason != "" || len(c.Entries) != 1 || len(warns) != 0 || !strings.Contains(c.Entries[0].HTML, answer) {
+			t.Errorf("%s: reason %q content %+v warnings %+v", answer, reason, c, warns)
+		}
+	}
+}
+
+// A <br> keeps the words apart in the plain text too.
+func TestParseTrustFAQLineBreakTag(t *testing.T) {
+	c, _, reason := parseTrustFAQ("## first<br>second\n\nthird<br/>fourth\n", tcPolicy())
+	if reason != "" || len(c.Entries) != 1 {
+		t.Fatalf("reason %q content %+v", reason, c)
+	}
+	if q := c.Entries[0].Question; q != "first second" {
+		t.Errorf("question = %q", q)
+	}
+	tree := newTrustTree("third<br />fourth", tcPolicy())
+	if got := tree.plain(trustChildren(tree.root)...); got != "third fourth" {
+		t.Errorf("plain text = %q", got)
+	}
+}
+
 // c. updates
 func TestParseTrustUpdates(t *testing.T) {
 	body := "# Updates\n\n" +
@@ -393,6 +418,10 @@ func TestTrustContentEditorTablesOverCap(t *testing.T) {
 				t.Errorf("with table %q\nwithout %q", with, without)
 			}
 
+			// An image is content too: it stays when the table goes.
+			const image = "![diagram](https://example.com/d.png)"
+			check(image+"\n\n"+table(12, k.max/10), []string{`<img src="https://example.com/d.png" alt="diagram">`}, []string{"<table", "word"})
+
 			// Nothing but the table: its text is cut.
 			h, _ := check(table(12, k.max/10), []string{"word word"}, []string{"<"})
 			if !strings.HasSuffix(h, "...") {
@@ -417,6 +446,90 @@ func TestTrustContentEditorTablesOverCap(t *testing.T) {
 		c, _, _ := parseTrustCard("- Text\n\n  "+strings.ReplaceAll(pipe, "\n", "\n  ")+"\n", tcPolicy())
 		if h := c.Items[0].HTML; strings.Contains(h, "<") || !strings.Contains(h, "word") {
 			t.Errorf("html = %q", h)
+		}
+	})
+}
+
+// A table too large to be shown is reported for the entry that holds it.
+func TestTrustContentTableTooLarge(t *testing.T) {
+	rows := func(cols, n int) string {
+		return "<table><tr>" + strings.Repeat("<td></td>", cols) + "</tr>" + strings.Repeat("<tr></tr>", n-1) + "</table>"
+	}
+	over := rows(200, 300) // more cells than one text may have
+	tooLarge := func(what string, index int) trustWarning {
+		return trustWarning{Code: "table_too_large", What: what, Index: index}
+	}
+	count := func(ws []trustWarning) (n int) {
+		for _, w := range ws {
+			if w.Code == "table_too_large" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("card", func(t *testing.T) {
+		c, warns, _ := parseTrustCard("- Text\n\n  "+over+"\n\n  "+over+"\n- "+over+"\n", tcPolicy())
+		if c == nil || len(c.Items) != 1 || count(warns) != 2 || !hasWarning(warns, tooLarge("item", 1)) ||
+			!hasWarning(warns, tooLarge("item", 2)) || !hasWarning(warns, trustWarning{Code: "card_empty_item", Index: 2}) {
+			t.Errorf("content %+v warnings %+v", c, warns)
+		}
+	})
+
+	t.Run("faq", func(t *testing.T) {
+		c, warns, _ := parseTrustFAQ("## One?\n\nText.\n\n> "+over+"\n\n## Two?\n\n"+over+"\n", tcPolicy())
+		if c == nil || len(c.Entries) != 1 || count(warns) != 2 || !hasWarning(warns, tooLarge("answer", 1)) ||
+			!hasWarning(warns, tooLarge("answer", 2)) || !hasWarning(warns, trustWarning{Code: "faq_empty_answer", Index: 2}) {
+			t.Errorf("content %+v warnings %+v", c, warns)
+		}
+	})
+
+	t.Run("update", func(t *testing.T) {
+		c, warns, _ := parseTrustUpdates("## 2026-01-05 T\n\nText.\n\n"+over+"\n", tcPolicy())
+		if c == nil || fmt.Sprint(warns) != fmt.Sprint([]trustWarning{tooLarge("text", 1)}) {
+			t.Errorf("content %+v warnings %+v", c, warns)
+		}
+	})
+
+	// Entries past the cap are not served: nothing to report, unless the
+	// entry is empty and reported anyway.
+	t.Run("past the cap", func(t *testing.T) {
+		items := strings.Repeat("- Text\n\n  "+over+"\n", trustCardMaxItems+1)
+		_, warns, _ := parseTrustCard(items+"- "+over+"\n", tcPolicy())
+		if n := count(warns); n != trustCardMaxItems+1 || hasWarning(warns, tooLarge("item", trustCardMaxItems+1)) ||
+			!hasWarning(warns, tooLarge("item", trustCardMaxItems+2)) {
+			t.Errorf("card: %d warnings %+v", n, warns)
+		}
+		entries := strings.Repeat("## Q?\n\nText.\n\n"+over+"\n\n", trustFAQMaxEntries+1)
+		_, warns, _ = parseTrustFAQ(entries+"## Q?\n\n"+over+"\n", tcPolicy())
+		if n := count(warns); n != trustFAQMaxEntries+1 || hasWarning(warns, tooLarge("answer", trustFAQMaxEntries+1)) ||
+			!hasWarning(warns, tooLarge("answer", trustFAQMaxEntries+2)) {
+			t.Errorf("faq: %d warnings", n)
+		}
+	})
+
+	t.Run("too many columns", func(t *testing.T) {
+		_, warns, _ := parseTrustFAQ("## Q?\n\nText.\n\n"+rows(201, 1)+"\n", tcPolicy())
+		if !hasWarning(warns, tooLarge("answer", 1)) {
+			t.Errorf("warnings %+v", warns)
+		}
+	})
+
+	// After a few too large ones no more tables are read: a later table is
+	// left out too, other HTML is not a table.
+	t.Run("not read", func(t *testing.T) {
+		body := "## One?\n\nText.\n\n" + strings.Repeat(over+"\n\n", trustTableMaxSkipped) +
+			"## Two?\n\nText.\n\n" + editorCell("<p>small</p>") + "\n\n## Three?\n\nText.\n\n<div>x</div>\n"
+		_, warns, _ := parseTrustFAQ(body, tcPolicy())
+		if fmt.Sprint(warns) != fmt.Sprint([]trustWarning{tooLarge("answer", 1), tooLarge("answer", 2)}) {
+			t.Errorf("warnings %+v", warns)
+		}
+	})
+
+	t.Run("html that is no table", func(t *testing.T) {
+		_, warns, _ := parseTrustFAQ("## Q?\n\nText.\n\n<div>x</div>\n\n<table></table>\n", tcPolicy())
+		if len(warns) != 0 {
+			t.Errorf("warnings %+v", warns)
 		}
 	})
 }

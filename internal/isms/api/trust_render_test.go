@@ -3,8 +3,11 @@ package api
 import (
 	"html"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+
+	"isms.sh/internal/isms/export"
 )
 
 func trustTestPolicy() trustLinkPolicy {
@@ -372,15 +375,14 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 
 func TestRenderTrustMarkdownEditorTableTypedAddressesInCellsOnly(t *testing.T) {
 	for name, tc := range map[string][2]string{
-		// Paragraphs drop email addresses today; a cell must not copy that.
+		// Email addresses stay.
 		"email":                {"<p>mail a@b.example now</p>", "mail a@b.example now"},
 		"email apex":           {"<p>mail sec@isms.test now</p>", "mail sec@isms.test now"},
 		"after a link":         {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>、次に確認</p>`, "、次に確認"},
 		"glued after a link":   {`<p><a href="https://isms.test/risks/1">https://isms.test/risks/1</a>next</p>`, "next"},
 		"unparseable external": {"<p>x https://example.com/%zz y</p>", "x https://example.com/%zz y"},
 		"unparseable internal": {"<p>x https://isms.test/%zz y</p>", "x y"},
-		// Only an internal host goes, whatever the scheme. A paragraph drops an
-		// external ftp address too.
+		// Only an internal host goes, whatever the scheme.
 		"external ftp":          {"<p>x ftp://files.example.com/r y</p>", "x ftp://files.example.com/r y"},
 		"external ftp label":    {`<p>Get <a href="ftp://files.example.com/r">ftp://files.example.com/r</a> daily</p>`, "Get ftp://files.example.com/r daily"},
 		"internal ftp label":    {`<p>Get <a href="ftp://isms.test/r">ftp://isms.test/r</a> daily</p>`, "Get daily"},
@@ -434,5 +436,147 @@ func TestRenderTrustMarkdownEditorTableAddressAfterStyle(t *testing.T) {
 				t.Errorf("cell text %q, paragraph text %q", cell, para)
 			}
 		})
+	}
+}
+
+// An address that is written out stays readable: an email address as a mailto
+// link, any other external one that is no link as plain text. An address of
+// this application appears nowhere.
+func TestRenderTrustMarkdownWrittenAddresses(t *testing.T) {
+	const mail = `<a href="mailto:security@acme.example">security@acme.example</a>`
+	for _, tc := range []struct{ md, want string }{
+		{"Contact security@acme.example for details.", "<p>Contact " + mail + " for details.</p>"},
+		{"<security@acme.example>", "<p>" + mail + "</p>"},
+		{"| a |\n|---|\n| security@acme.example |", "<td>" + mail + "</td>"},
+		{"see ftp://files.example.com/x now", "<p>see ftp://files.example.com/x now</p>"},
+		{"<ftp://files.example.com/x>", "<p>ftp://files.example.com/x</p>"},
+		{"see https://example.com/100% now", "<p>see https://example.com/100% now</p>"},
+		{"<https://example.com/100%>", "<p>https://example.com/100%</p>"},
+		{"<tel:+4912345>", "<p>tel:+4912345</p>"},
+		{"<slack://channel?id=1>", "<p>slack://channel?id=1</p>"},
+		{`<foo://x.example/?a=1&b="2">`, "<p>foo://x.example/?a=1&amp;b=&quot;2&quot;</p>"},
+		{"<javascript:alert(1)>", "<p>javascript:alert(1)</p>"},
+		{"<sip:a@b.example>", "<p>sip:a@b.example</p>"},
+		{"<urn:isbn:0451450523>", "<p>urn:isbn:0451450523</p>"},
+	} {
+		t.Run(tc.md, func(t *testing.T) {
+			wantContains(t, renderTrust(t, tc.md), []string{tc.want}, nil)
+		})
+	}
+
+	for name, md := range map[string]string{
+		"ftp apex":                          "ftp://isms.test/x",
+		"ftp subdomain":                     "ftp://acme.isms.test/x",
+		"other scheme, own domain":          "<slack://trust.acme.example/x>",
+		"unreadable, apex":                  "https://isms.test/100%",
+		"backslashes":                       `<https://isms.test\risks\RISK-12>`,
+		"unreadable, escaped dot":           "<https://isms%2Etest/100%>",
+		"address inside an address":         "<foo:https://isms.test/risks/1>",
+		"escaped address inside an address": "<foo:https://isms%2Etest/100%>",
+		"does not parse":                    "<https:/x/100%>",
+		"does not parse, port only":         "<https://:80/x/100%>",
+		"does not parse, user only":         "<https://u@/x/100%>",
+		"address without a host":            "<ftp:/risks/RISK-12>",
+		"address with an empty host":        "<ftp:///risks/RISK-12>",
+		"path without slashes first":        "<x-y:risks/RISK-12>",
+		"path under another scheme":         "<foo:/documents/secret-doc>",
+		"escaped path":                      "<x-y:risks%2FRISK-12>",
+		"user but no host":                  "<ftp://u@/risks/RISK-12>",
+		"port but no host":                  "<ftp://:21/risks/RISK-12>",
+		"host that is not plain ASCII":      "<ftp://isms\u3002test/x>",
+		"host of punctuation only":          "<ftp://./risks/RISK-12>",
+		"host that is an escaped slash":     "<ftp://%2F/risks/RISK-12>",
+		"host of one name with a path":      "<slack://risks/RISK-12>",
+		"leading dot before one name":       "<x-y://.risks/RISK-12>",
+		"ftp host of one name":              "<ftp://isms/x>",
+		"escaped path after a bracket":      "<x-y://[::1]risks%2FRISK-12>",
+		"user and nothing else":             "<slack://u@>",
+		"dotted host, not plain ASCII":      "<ftp://isms\u3002test.example/x>",
+		"escaped slash in a dotted host":    "<x-y://a.b%2Frisks%2FRISK-12>",
+		"ftp host of one name, no path":     "<ftp://risks>",
+		"web host of one name, no path":     "<https://x%>",
+		"does not parse, no path":           "<https:x#%>",
+		"no slashes, not plain ASCII":       "<sip:a@isms\u3002test>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := strings.TrimSpace(renderTrust(t, "a "+md+" b")); got != "<p>a  b</p>" {
+				t.Errorf("output = %q", got)
+			}
+		})
+	}
+}
+
+// A link typed against an address is read as part of it: none of it is shown.
+func TestRenderTrustMarkdownAddressWithLinkAgainstIt(t *testing.T) {
+	for _, tc := range [][2]string{
+		{"ftp://files.example.com/x[risk](/risks/RISK-12)", "<p></p>"},
+		{"see https://example.com/100%,[risk](/documents/secret-doc)", "<p>see </p>"},
+		{"ftp://files.example.com/x![d](/documents/secret-doc)", "<p></p>"},
+	} {
+		t.Run(tc[0], func(t *testing.T) {
+			if got := strings.TrimSpace(renderTrust(t, tc[0])); got != tc[1] {
+				t.Errorf("output = %q", got)
+			}
+		})
+	}
+}
+
+// A written address reads the same in a paragraph and in an editor table.
+func TestRenderTrustMarkdownWrittenAddressesInCells(t *testing.T) {
+	for _, s := range []string{
+		"x security@acme.example y",
+		"x ftp://files.example.com/r y",
+		"x https://example.com/100% y",
+		"x ftp://isms.test/r y",
+		"x ftp://acme.isms.test/r y",
+		"x https://isms.test/100% y",
+	} {
+		t.Run(s, func(t *testing.T) {
+			para := visibleText(renderTrust(t, s))
+			if cell := visibleText(renderTrust(t, editorCell("<p>"+s+"</p>"))); cell != para {
+				t.Errorf("cell text %q, paragraph text %q", cell, para)
+			}
+		})
+	}
+}
+
+// A plain <br> in text is a line break; other raw HTML stays out.
+func TestRenderTrustMarkdownLineBreakTag(t *testing.T) {
+	for _, br := range []string{"<br>", "<br/>", "<br />", "<BR>"} {
+		t.Run(br, func(t *testing.T) {
+			wantContains(t, renderTrust(t, "first"+br+"second"), []string{"<p>first<br>\nsecond</p>"}, nil)
+			wantContains(t, renderTrust(t, "| a |\n|---|\n| first"+br+"second |"), []string{"<td>first<br>\nsecond</td>"}, nil)
+		})
+	}
+	// In the text of an image it is a space.
+	t.Run("image", func(t *testing.T) {
+		wantContains(t, renderTrust(t, "![a<br>b](https://e.example/i.png)"), []string{`alt="a b"`}, []string{"<br"})
+		wantContains(t, renderTrust(t, "![a<br>b](/x.png)"), []string{"<p>a b</p>"}, []string{"<br"})
+	})
+	for _, md := range []string{`first<br class="x">second`, "first<brx>second", "first</br>second", "first<wbr>second"} {
+		t.Run(md, func(t *testing.T) {
+			wantContains(t, renderTrust(t, md), []string{"<p>first<!-- raw HTML omitted -->second</p>"}, []string{"<br"})
+		})
+	}
+}
+
+// A table over the budget is refused before its grid is built: it costs a
+// fraction of what reading the same table in full does.
+func TestRenderTrustMarkdownEditorTableOverBudgetNotBuilt(t *testing.T) {
+	src := []byte("<table><tr>" + strings.Repeat("<td></td>", 200) + "</tr>" + strings.Repeat("<tr></tr>", 999) + "</table>\n")
+	allocated := func(f func() error) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	full := allocated(func() error { _, err := export.Parse(src); return err })
+	refused := allocated(func() error { _, err := renderTrustMarkdown(src, trustTestPolicy()); return err })
+	t.Logf("read in full %d bytes, refused %d bytes", full, refused)
+	if refused*3 > full {
+		t.Errorf("refused table allocated %d bytes, read in full %d", refused, full)
 	}
 }

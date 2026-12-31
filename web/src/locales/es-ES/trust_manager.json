@@ -270,6 +270,7 @@
     "warn_update_bad_date": "El encabezado n.º {index} tiene una fecha que no existe y se omite",
     "warn_truncated": "{what} de la entrada n.º {index} es demasiado largo y se acortó",
     "warn_too_many": "Demasiados {what}: se conservan {max} de {count}",
+    "warn_table_too_large": "Una tabla en el campo «{what}» de la entrada n.º {index} es demasiado grande y no se muestra",
     "remove_title": "¿Quitar del centro de confianza?",
     "remove_body": "El documento se conserva, pero no se puede volver a añadir aquí.",
     "created": "Creado. Escríbalo y envíelo a revisión: los visitantes lo verán una vez aprobado.",

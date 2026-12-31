@@ -88,6 +88,7 @@ test('status text per state, the parse error, and the warnings', async () => {
       { code: 'faq_empty_answer', index: 3 }, { code: 'faq_empty_question', index: 4 }, { code: 'card_empty_item', index: 2 },
       { code: 'update_bad_heading', index: 5 }, { code: 'update_bad_date', index: 6 },
       { code: 'truncated', what: 'answer', index: 7, max: 3000 }, { code: 'too_many', what: 'items', count: 14, max: 12 },
+      { code: 'table_too_large', what: 'answer', index: 8 },
     ] }),
   ])
   const st = {}
@@ -114,6 +115,7 @@ test('status text per state, the parse error, and the warnings', async () => {
     'Heading #6 has a date that does not exist and is skipped',
     'The answer of entry #7 is too long and was shortened',
     'Too many items: kept 12 of 14',
+    'A table in the answer of entry #8 is too large and is not shown',
   ])
 })
 

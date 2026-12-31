@@ -1,0 +1,5 @@
+go test fuzz v1
+string("http://her.0xam")
+string("x")
+byte('\x00')
+string("")

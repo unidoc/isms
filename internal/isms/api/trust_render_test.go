@@ -233,10 +233,10 @@ func TestRenderTrustMarkdownEditorTableHostile(t *testing.T) {
 		{"encoded internal path", `<p><a href="&#47;risks&#47;RISK-1">r</a></p>`, []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
 		// The address that was classified is the address the browser gets: one
 		// decoding of the attribute, never a second one.
-		{"once encoded dot stays encoded", `<p><a href="https://isms&amp;#46;test/risks/RISK-1">r</a></p>`,
-			[]string{`href="https://isms&amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
-		{"twice encoded dot stays encoded", `<p><a href="https://isms&amp;amp;#46;test/risks/RISK-1">r</a></p>`,
-			[]string{`href="https://isms&amp;amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
+		{"once encoded dot stays encoded", `<p><a href="https://a.example&amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://a.example&amp;#46;test/risks/RISK-1"`}, []string{"a.example.test", `example&#46;`}},
+		{"twice encoded dot stays encoded", `<p><a href="https://a.example&amp;amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://a.example&amp;amp;#46;test/risks/RISK-1"`}, []string{"a.example.test", `example&#46;`}},
 		{"quote in href", `<p><a href='https://example.com/"onmouseover="x'>q</a></p>`, []string{`href="https://example.com/%22onmouseover=%22x"`}, []string{`"onmouseover="`}},
 		{"text escaped once", `<p>&lt;script&gt; &amp;lt; \* "q" 'a' &amp;amp;</p>`,
 			[]string{`<p>&lt;script&gt; &amp;lt; \* &quot;q&quot; 'a' &amp;amp;</p>`}, []string{"<script"}},
@@ -506,12 +506,13 @@ func TestRenderTrustMarkdownWrittenAddresses(t *testing.T) {
 	}
 }
 
-// A link typed against an address is read as part of it: none of it is shown.
+// A link typed against an address is read as a link of its own: an internal
+// one keeps only its text.
 func TestRenderTrustMarkdownAddressWithLinkAgainstIt(t *testing.T) {
 	for _, tc := range [][2]string{
-		{"ftp://files.example.com/x[risk](/risks/RISK-12)", "<p></p>"},
-		{"see https://example.com/100%,[risk](/documents/secret-doc)", "<p>see </p>"},
-		{"ftp://files.example.com/x![d](/documents/secret-doc)", "<p></p>"},
+		{"ftp://files.example.com/x[risk](/risks/RISK-12)", "<p>ftp://files.example.com/xrisk</p>"},
+		{"see https://example.com/100%,[risk](/documents/secret-doc)", "<p>see https://example.com/100%,risk</p>"},
+		{"ftp://files.example.com/x![d](/documents/secret-doc)", "<p>ftp://files.example.com/xd</p>"},
 	} {
 		t.Run(tc[0], func(t *testing.T) {
 			if got := strings.TrimSpace(renderTrust(t, tc[0])); got != tc[1] {

@@ -100,6 +100,11 @@ func TestTrustLinkPolicyExternalAsBefore(t *testing.T) {
 		{"| https://web.archive.org/web/2020/https://bücher.example/x |\n|---|\n", "<table>\n<thead>\n<tr>\n<th><a href=\"https://web.archive.org/web/2020/https://b\">https://web.archive.org/web/2020/https://b</a>ücher.example/x</th>\n</tr>\n</thead>\n</table>\n"},
 		{editorCell("<p>https://translate.example/?u=https://müller.example/</p>"), "<table>\n<tbody>\n<tr>\n<td>\n<p>https://translate.example/?u=https://müller.example/</p>\n</td>\n</tr>\n</tbody>\n</table>\n"},
 		{"https://e.example/a[note](see below)", "<p><a href=\"https://e.example/a%5Bnote%5D(see\">https://e.example/a[note](see</a> below)</p>\n"},
+		{"See https://a.example/x,https://müller.example/ for more", "<p>See <a href=\"https://a.example/x,https://m\">https://a.example/x,https://m</a>üller.example/ for more</p>\n"},
+		{"https://a.example/x;https://b.example/y", "<p><a href=\"https://a.example/x;https://b.example/y\">https://a.example/x;https://b.example/y</a></p>\n"},
+		{"[x](https://e.example/wiki/Http:/2)", "<p><a href=\"https://e.example/wiki/Http:/2\">x</a></p>\n"},
+		{"[x](https://e.example/?t=http:/x)", "<p><a href=\"https://e.example/?t=http:/x\">x</a></p>\n"},
+		{"a https://--- b http://_/x", "<p>a https://--- b http://_/x</p>\n"},
 		{"set http://app-{env}.example.com/x", "<p>set http://app-{env}.example.com/x</p>\n"},
 		{"set http://api$ENV.example.com/x", "<p>set http://api$ENV.example.com/x</p>\n"},
 		{"x https://e.example/a[a](b c) y", "<p>x <a href=\"https://e.example/a%5Ba%5D(b\">https://e.example/a[a](b</a> c) y</p>\n"},
@@ -208,7 +213,9 @@ func TestTrustLinkPolicyPublishedDocumentTitle(t *testing.T) {
 	}
 }
 
-// Rendering grows with the text, not with its square.
+// A text of many address beginnings renders in about the time its length
+// takes. The limit is far above that, for a slow machine, and far below what
+// reading the text over for each beginning takes.
 func TestTrustLinkPolicyTime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
@@ -216,19 +223,28 @@ func TestTrustLinkPolicyTime(t *testing.T) {
 	for _, piece := range []string{
 		"_http://foo", "~http://a", "http://a_b~", "(www.[", "https://isms.test/x ", "plain prose, nothing else here. ",
 		"_http://a.example/", "www.a_", "http://a,", "(http://a.example/[", "(http://a.b[x](y ", "http://a.example/_", "http://intranet/(", "http://[", "_http://[", "http://a:", "http://a@", "//@", "[x](https://e.example/a?b=c",
+		"*https://e.example/[a](", "*http://a.b[a][b]", "*http://é.b[a][b]", "*http:[a][b]", "*http://a.b[](x)", "http://a,http://é",
 	} {
-		took := func(size int) time.Duration {
-			md := strings.Repeat(piece, size/len(piece))
-			start := time.Now()
-			renderTrust(t, md)
-			return time.Since(start)
+		md := strings.Repeat(piece, 200_000/len(piece))
+		start := time.Now()
+		renderTrust(t, md)
+		if took := time.Since(start); took > 10*time.Second {
+			t.Errorf("%q: 200 KB took %v", piece, took)
 		}
-		small, large := took(50_000), took(200_000)
-		t.Logf("%q 50 KB %v, 200 KB %v", piece, small, large)
-		// A quadratic text takes 16 times as long as a quarter of it. The
-		// ratio holds on a slow machine; the floor leaves short times out.
-		if large > 20*time.Second || (large > 300*time.Millisecond && large > 10*small) {
-			t.Errorf("%q: 50 KB %v, 200 KB %v", piece, small, large)
+	}
+}
+
+// www. begins an address after a mark, as in a numbered list.
+func TestTrustLinkPolicyWwwAfterMark(t *testing.T) {
+	for _, tc := range [][2]string{
+		{"1.www.isms.test/SECRET", "<p>1.</p>\n"},
+		{"-www.isms.test/SECRET", "<p>-</p>\n"},
+		{"![1.WWW.isms.test/SECRET](https://e.example/i.png)", "<p><img src=\"https://e.example/i.png\" alt=\"1.\"></p>\n"},
+		{"1.www.e.example/x", "<p>1.www.e.example/x</p>\n"},
+		{"http://intranet/x، ok", "<p>، ok</p>\n"},
+	} {
+		if got := renderTrust(t, tc[0]); got != tc[1] {
+			t.Errorf("%q:\n got %q\nwant %q", tc[0], got, tc[1])
 		}
 	}
 }

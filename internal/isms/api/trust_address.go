@@ -207,7 +207,7 @@ func addressPrefix(s string, i int) int {
 	case 'f':
 		prefixes = []string{"ftp://"}
 	case 'w':
-		if i > 0 && (asciiAlnum(rune(s[i-1])) || strings.IndexByte(".-@", s[i-1]) >= 0) {
+		if i > 0 && (asciiAlnum(rune(s[i-1])) || s[i-1] == '@') {
 			return 0
 		}
 		prefixes = []string{"www."}
@@ -227,7 +227,7 @@ func pathEnd(r rune) bool {
 	}
 	// Dashes, bullets and arrows between words, closing and quoting marks, and
 	// the punctuation of CJK text.
-	if strings.ContainsRune("–—―…•", r) || r >= '←' && r <= '⇿' {
+	if strings.ContainsRune("–—―…•،؛", r) || r >= '←' && r <= '⇿' {
 		return true
 	}
 	return r >= utf8.RuneSelf && (unicode.In(r, unicode.Pe, unicode.Pf, unicode.Pi) || r == '„' || r == '‚' ||
@@ -275,7 +275,7 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 	} else {
 		j = h + hostLength(s[h:])
 	}
-	if j == h || p.partOfName(s[h:], j-h) {
+	if strings.Trim(s[h:j], ".-_%") == "" || p.partOfName(s[h:], j-h) {
 		return none, false
 	}
 	if www {
@@ -377,8 +377,9 @@ func (p trustLinkPolicy) internalAddresses(s string, bounds ...int) [][2]int {
 // proxiedScheme is how one link checking service writes https:// in a query.
 const proxiedScheme = "-3A__"
 
-// shortScheme is a scheme without both slashes, which a browser completes.
-var shortScheme = regexp.MustCompile(`(?i)(https?|ftp):/+`)
+// shortScheme is a scheme with one slash, which a browser completes. It counts
+// for an own host only: a path may hold one.
+var shortScheme = regexp.MustCompile(`(?i)(https?|ftp):/([^/])`)
 
 // carriesInternal reports an internal address anywhere in s, as a redirect
 // carries its target: written out or percent-encoded once or twice.
@@ -400,7 +401,7 @@ func (p trustLinkPolicy) namesInternal(s string) bool {
 	if before, after, ok := strings.Cut(s, proxiedScheme); ok {
 		s = before + "://" + strings.ReplaceAll(after, "_", "/")
 	}
-	s = shortScheme.ReplaceAllString(s, "$1://")
+	s = shortScheme.ReplaceAllString(s, "${1}+://$2")
 	for at := 0; ; at++ {
 		i := strings.Index(s[at:], "//")
 		if i < 0 {
@@ -500,16 +501,6 @@ func decodeMarkdown(b []byte) []byte {
 // holdsAddress reports an address in s that is not shown to visitors.
 func (p trustLinkPolicy) holdsAddress(s string) bool {
 	return s != "" && (len(p.internalAddresses(s)) > 0 || p.carriesInternal(s))
-}
-
-// startsAddress reports the beginnings linkify knows an address by.
-func startsAddress(s string) bool {
-	for _, prefix := range []string{"http:", "https:", "ftp:", "www."} {
-		if strings.HasPrefix(s, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 // dropAddresses removes, in place, every address that is not shown from the
@@ -676,8 +667,16 @@ func (l trustLinkify) Parse(parent ast.Node, block text.Reader, pc parser.Contex
 		}
 	}
 	node := l.InlineParser.Parse(parent, block, pc)
-	// One that goes beyond what was judged holds more than one address.
-	if link, ok := node.(*ast.AutoLink); ok && whole > 0 && len(link.Label(block.Source())) <= whole {
+	if link, ok := node.(*ast.AutoLink); ok && whole > 0 {
+		// It may hold more addresses than the one judged.
+		s, n := util.BytesToReadOnlyString(line[skip:]), len(link.Label(block.Source()))
+		for i := whole; i < n; {
+			a, _ := l.policy.addressAt(s, i, nil)
+			if a.internal {
+				return node
+			}
+			i = max(i+1, a.end)
+		}
 		link.SetAttributeString(trustWholeAttr, true)
 	}
 	return node
@@ -745,10 +744,16 @@ func opensLink(s []byte) bool {
 
 const trustMaxAddress = 8192
 
+// trustLinksRead holds for each ] looked at whether it ends the text of a link.
+var trustLinksRead = parser.NewContextKey()
+
+// linkEnd is a ] by the end of the line it was seen from and its offset.
+type linkEnd struct{ line, at int }
+
 // linkAhead is where a [text](…) or [text][label] link, or such an image,
 // begins inside the address at the start of the line; 0 when none does.
 func linkAhead(block text.Reader, pc parser.Context) int {
-	line, _ := block.PeekLine()
+	line, segment := block.PeekLine()
 	if len(line) < 2 {
 		return 0
 	}
@@ -756,7 +761,9 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 	if strings.IndexByte(" *_~(", line[0]) >= 0 {
 		addr = line[1:]
 	}
-	if !startsAddress(string(addr[:min(len(addr), 6)])) {
+	// linkify takes only an address with a dot in its host.
+	prefix := addressPrefix(util.BytesToReadOnlyString(addr), 0)
+	if prefix == 0 || bytes.IndexByte(addr[:max(0, bytes.IndexByte(addr, '['))], '.') < 0 {
 		return 0
 	}
 	// The address cannot go past a space. The length looked at is bounded: a
@@ -789,7 +796,7 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 		return 0
 	}
 	// linked reports whether what follows the ] at c makes [open:c] a link.
-	linked := func(open, c int) bool {
+	read := func(open, c int) bool {
 		after := rest[c+1 : min(len(rest), c+1+trustMaxAddress)] // bounded as an address is
 		if len(after) == 0 {
 			return false
@@ -808,6 +815,21 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 		}
 		_, ok := pc.Reference(util.ToLinkReference(label))
 		return ok
+	}
+	// Each ] is read once, however many addresses seem to begin before it.
+	seen, _ := pc.Get(trustLinksRead).(map[linkEnd]bool)
+	if seen == nil {
+		seen = map[linkEnd]bool{}
+		pc.Set(trustLinksRead, seen)
+	}
+	linked := func(open, c int) bool {
+		key := linkEnd{segment.Stop, segment.Start + c}
+		is, ok := seen[key]
+		if !ok {
+			is = read(open, c)
+			seen[key] = is
+		}
+		return is
 	}
 	// One pass pairs the brackets; the first link wins.
 	var open []int

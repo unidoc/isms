@@ -1,0 +1,5 @@
+go test fuzz v1
+string("http://ſs'.t")
+string("\xd2")
+byte('8')
+string("\xb2r(&")

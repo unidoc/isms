@@ -523,17 +523,14 @@ func oracleTyped(text string) string {
 				continue
 			}
 		}
-		// A browser takes these signs for part of the name.
-		if strings.ContainsRune("=+~$&!*{}", next) {
-			continue
-		}
 		// A symbol may go on the name.
 		if next >= utf8.RuneSelf && !unicode.IsSpace(next) && !unicode.IsPunct(next) {
 			continue
 		}
 		host = host[strings.LastIndex(host, "@")+1:]
 		host, _, _ = strings.Cut(host, ":")
-		host = strings.TrimRight(host, ".")
+		// As after an address, punctuation at the end is not part of it.
+		host = strings.TrimRight(host, "._")
 		if www && strings.Count(host, ".") < 2 {
 			continue
 		}
@@ -542,8 +539,14 @@ func oracleTyped(text string) string {
 			continue
 		}
 		switch oracleHost(host) {
-		case "own host", "private address", "company host":
+		case "own host", "private address":
 			return text[at[0]:at[1]] + host
+		case "company host":
+			// A browser takes these signs for part of the name, which is
+			// then not this short one.
+			if !strings.ContainsRune("=+~$&!*{}'(),;`", next) {
+				return text[at[0]:at[1]] + host
+			}
 		}
 	}
 	return ""

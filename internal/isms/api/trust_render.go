@@ -197,7 +197,9 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			_, whole := n.AttributeString(trustWholeAttr)
 			policy := t.policy
 			policy.appHostsOnly = whole
-			if kind, _ := policy.classify(u); kind == destKeep {
+			// The label is read as typed text too: a sign a browser takes into
+			// the host does not hide the address from a reader.
+			if kind, _ := policy.classify(u); kind == destKeep && (whole || len(policy.internalAddresses(u)) == 0) {
 				continue
 			}
 			// The label of an autolink is the URL itself: it is shown as text,

@@ -789,7 +789,7 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 	}
 	// linked reports whether what follows the ] at c makes [open:c] a link.
 	linked := func(open, c int) bool {
-		after := rest[c+1:]
+		after := rest[c+1 : min(len(rest), c+1+trustMaxAddress)] // bounded as an address is
 		if len(after) == 0 {
 			return false
 		}

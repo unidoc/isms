@@ -67,7 +67,7 @@ func TestTrustLinkPolicyTypedPath(t *testing.T) {
 
 // An address inside an autolink of another scheme is found too.
 func TestTrustLinkPolicyInsideAutolink(t *testing.T) {
-	for _, md := range []string{"<shttp://intranet>", "<foo:http://localhost>"} {
+	for _, md := range []string{"<shttp://intranet>", "<foo:http://localhost>", `<http://isms.test">`} {
 		if got := renderTrust(t, "a "+md+" b"); got != "<p>a  b</p>\n" {
 			t.Errorf("%q: %q", md, got)
 		}
@@ -222,9 +222,9 @@ func TestTrustLinkPolicyTime(t *testing.T) {
 		}
 		small, large := took(50_000), took(200_000)
 		t.Logf("%q 50 KB %v, 200 KB %v", piece, small, large)
-		// Generous, for a loaded machine: a quadratic text takes 16 times as
-		// long as a quarter of it, and many seconds.
-		if large > 8*time.Second || (large > 3*time.Second && large > 8*small) {
+		// A quadratic text takes 16 times as long as a quarter of it. The
+		// ratio holds on a slow machine; the floor leaves short times out.
+		if large > 20*time.Second || (large > 300*time.Millisecond && large > 10*small) {
 			t.Errorf("%q: 50 KB %v, 200 KB %v", piece, small, large)
 		}
 	}

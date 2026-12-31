@@ -350,7 +350,9 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 		// Only the address goes.
 		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
 		{"https://isms.test/risks/1—after dash", "—after dash"},
-		{"https://isms.test/risks/1|Approved|2026-01-01", "|Approved|2026-01-01"},
+		// A bar belongs to the path: all of it goes.
+		{"https://isms.test/risks/1|Approved|2026-01-01", ""},
+		{"https://isms.test|Approved|2026-01-01", "|Approved|2026-01-01"},
 		{"https://isms.test—our app", "—our app"},
 		{"https://isms.test、次に", "、次に"},
 		{"https://isms.test(prod)", "(prod)"},
@@ -423,8 +425,8 @@ func TestRenderTrustMarkdownEditorTableAddressAfterStyle(t *testing.T) {
 			mark + "Link:" + mark + "https://ok.example/p end", "Link:https://ok.example/p end"})
 	}
 	cases = append(cases,
-		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:https://isms.test/1"},
-		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `"https://isms.test/1"`})
+		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:"},
+		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `""`})
 	for _, c := range cases {
 		t.Run(c.cell, func(t *testing.T) {
 			cell := visibleText(renderTrust(t, editorCell("<p>"+c.cell+"</p>")))

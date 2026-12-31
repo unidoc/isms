@@ -1,0 +1,5 @@
+go test fuzz v1
+string("http://%")
+string("F")
+byte('Y')
+string("P\x90\xc0++++++++#.")

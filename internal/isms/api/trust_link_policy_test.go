@@ -5,14 +5,19 @@ import (
 	"html"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	ghtml "github.com/yuin/goldmark/renderer/html"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/idna"
+	"golang.org/x/text/unicode/norm"
 
 	"isms.sh/internal/isms/db"
 )
@@ -421,6 +426,11 @@ func oracleBad(target string) string {
 	if decoded, err := url.PathUnescape(host); err == nil {
 		host = decoded
 	}
+	return oracleHost(host)
+}
+
+// oracleHost judges a host name.
+func oracleHost(host string) string {
 	if !strings.Contains(host, ":") {
 		mapped, err := oracleIDNA.ToASCII(host)
 		if err != nil {
@@ -453,6 +463,120 @@ func oracleBad(target string) string {
 	return ""
 }
 
+// oracleShown is the text and alt text a reader gets of h, without code.
+func oracleShown(h string) string {
+	var b strings.Builder
+	code := 0
+	z := xhtml.NewTokenizer(strings.NewReader(h))
+	for {
+		kind := z.Next()
+		if kind == xhtml.ErrorToken {
+			return b.String()
+		}
+		tok := z.Token()
+		switch {
+		case kind == xhtml.TextToken && code == 0:
+			b.WriteString(tok.Data)
+		case tok.Data == "code" && kind == xhtml.StartTagToken:
+			code++
+			b.WriteByte(' ')
+		case tok.Data == "code" && kind == xhtml.EndTagToken:
+			code--
+		case tok.Data != "a" && tok.Data != "strong" && tok.Data != "em" && tok.Data != "del":
+			b.WriteByte(' ')
+			for _, a := range tok.Attr {
+				if a.Key == "alt" {
+					b.WriteString(a.Val + " ")
+				}
+			}
+		}
+	}
+}
+
+var oracleAddress = regexp.MustCompile(`(?i)(?:https?://|\bwww\.)`)
+
+// oracleTyped is the address of an internal host that is written out in text,
+// "" when there is none.
+func oracleTyped(text string) string {
+	// Another full stop with more of a name behind it is a dot.
+	text = otherDot.ReplaceAllString(text, ".$1")
+	for _, at := range oracleAddress.FindAllStringIndex(text, -1) {
+		rest := text[at[1]:]
+		www := strings.EqualFold(text[at[0]:at[0]+1], "w")
+		if www {
+			if at[0] > 0 && strings.ContainsRune(".-@", rune(text[at[0]-1])) {
+				continue
+			}
+			rest = text[at[0]:]
+		}
+		end := strings.IndexFunc(rest, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !unicode.Is(unicode.Cf, r) && !strings.ContainsRune(".-_%@:", r)
+		})
+		host, next := rest, ' '
+		if end >= 0 {
+			host = rest[:end]
+			next, _ = utf8.DecodeRuneInString(rest[end:])
+		}
+		// Bytes that are no text behind a full stop leave no address at all.
+		if after, ok := strings.CutPrefix(rest[len(host):], "。"); ok {
+			if r, _ := utf8.DecodeRuneInString(after); r == utf8.RuneError {
+				continue
+			}
+		}
+		// A browser takes these signs for part of the name.
+		if strings.ContainsRune("=+~$&!*{}", next) {
+			continue
+		}
+		// A symbol may go on the name.
+		if next >= utf8.RuneSelf && !unicode.IsSpace(next) && !unicode.IsPunct(next) {
+			continue
+		}
+		host = host[strings.LastIndex(host, "@")+1:]
+		host, _, _ = strings.Cut(host, ":")
+		host = strings.TrimRight(host, ".")
+		if www && strings.Count(host, ".") < 2 {
+			continue
+		}
+		// A name that decodes to these is no host.
+		if host = unescapeForTest(host); strings.ContainsAny(host, `%:/?#@`) {
+			continue
+		}
+		switch oracleHost(host) {
+		case "own host", "private address", "company host":
+			return text[at[0]:at[1]] + host
+		}
+	}
+	return ""
+}
+
+var otherDot = regexp.MustCompile(`[。．｡]([0-9A-Za-z！-ｚ])`)
+
+// namesOwnHost is generous: may raw name a host of the test policy, or of the
+// unused one, however it is written?
+func namesOwnHost(raw string) bool {
+	for range 3 {
+		raw = html.UnescapeString(unescapeForTest(raw))
+	}
+	raw = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Mn, r) || strings.ContainsRune("*~\\_", r) {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(raw))
+	return ownName.MatchString(raw)
+}
+
+var ownName = regexp.MustCompile(`(?i)isms|acme|unused|xn--`)
+
+func unescapeForTest(s string) string {
+	return percent.ReplaceAllStringFunc(s, func(m string) string {
+		v, _ := strconv.ParseUint(m[1:], 16, 8)
+		return string([]byte{byte(v)})
+	})
+}
+
+var percent = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+
 func FuzzTrustLinks(f *testing.F) {
 	for _, dest := range []string{
 		"https://isms.test/risks/R-1", "https://isms。test/x", "https://ｉｓｍｓ.test/x", "https://isms\u00ad.test", "https://is\u200bms.test",
@@ -468,6 +592,14 @@ func FuzzTrustLinks(f *testing.F) {
 	f.Add("https://other.example", "https://isms.test/x", uint8(0), "")
 	f.Add("/documents/secret-doc", "x", uint8(3), "https://ext.example/ok,")
 	f.Add("/risks/R-1", "a b", uint8(0), "(https://ext.example/ok)")
+	for _, typed := range []string{
+		`("https://isms.test/x")`, "Links:HTTPS://isms.test./x", "a、https://isms.test", "http://intranet/文書", "http://192.168.1.10上の",
+		"https://web.archive.org/web/2020/https://bücher.example/x", "https://ext.example/?q=grc.isms.test/x", "_http://foo_http://a.b/_",
+		"https://login.example/?scope=api://1234/.default", "https://e.example/a[note](see below)", "WWW.ISMS.test",
+	} {
+		f.Add(typed, "x", uint8(3), "")
+		f.Add("https://other.example", typed, uint8(0), "")
+	}
 	f.Fuzz(func(t *testing.T, dest, label string, place uint8, before string) {
 		link := "[" + label + "](" + dest + ")"
 		var md string
@@ -498,6 +630,21 @@ func FuzzTrustLinks(f *testing.F) {
 		for _, target := range linkTargets(got) {
 			if why := oracleBad(target); why != "" {
 				t.Errorf("%s: %q from %q\n%s", why, target, md, got)
+			}
+		}
+		if found := oracleTyped(oracleShown(got)); found != "" {
+			t.Errorf("shows %q from %q\n%s", found, md, got)
+		}
+		// Content that names no own host does not depend on which hosts are own.
+		if !namesOwnHost(dest + " " + label + " " + before) {
+			p := trustTestPolicy()
+			p.ApexHost, p.OrgHost = "unused-apex.zz", "unused-org.zz"
+			other, err := renderTrustMarkdown([]byte(md), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if other != got {
+				t.Errorf("depends on the hosts: %q\n%s\n%s", md, got, other)
 			}
 		}
 	})

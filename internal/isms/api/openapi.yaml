@@ -1052,7 +1052,8 @@ paths:
         break, and a table as the document editor saves it, which is rebuilt
         as a plain table without its colours and widths), and internal links are
         reduced to their text, except a link to another published document, which
-        becomes `<a data-trust-document="<id>">` with no `href`. Internal means
+        becomes `<a data-trust-document="<id>">` with no `href` (its text is that
+        document's title when it showed only an address). Internal means
         this application, or a host that only works inside a company or on one
         machine. An external address that carries an internal one, or one a
         browser would read differently, is also reduced to its text. Internal

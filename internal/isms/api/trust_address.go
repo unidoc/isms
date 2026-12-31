@@ -12,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
@@ -54,11 +53,8 @@ func mapHost(host string) (string, bool) {
 	return host, true
 }
 
-func (p trustLinkPolicy) hostKind(host string) hostKind {
-	host, ok := mapHost(host)
-	if !ok {
-		return hostUnreadable
-	}
+// withHosts maps the configured hosts, once for all addresses of a text.
+func (p trustLinkPolicy) withHosts() trustLinkPolicy {
 	configured := func(h string) string {
 		if name, _, err := net.SplitHostPort(h); err == nil {
 			h = name
@@ -66,13 +62,35 @@ func (p trustLinkPolicy) hostKind(host string) hostKind {
 		h, _ = mapHost(h)
 		return h
 	}
-	if a := configured(p.ApexHost); a != "" && (host == a || strings.HasSuffix(host, "."+a)) {
+	p.apex, p.org, p.mapped = configured(p.ApexHost), configured(p.OrgHost), true
+	return p
+}
+
+func (p trustLinkPolicy) hostKind(host string) hostKind {
+	if !p.mapped {
+		p = p.withHosts()
+	}
+	own := func(h string) bool {
+		return p.apex != "" && (h == p.apex || strings.HasSuffix(h, "."+p.apex)) || p.org != "" && h == p.org
+	}
+	name, ok := mapHost(host)
+	if !ok {
+		// A browser opens nothing, but the own name is there to read.
+		visible := strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Cf, r) {
+				return -1
+			}
+			return r
+		}, unescapeValid(host))
+		if name, ok = mapHost(visible); ok && own(name) {
+			return hostApp
+		}
+		return hostUnreadable
+	}
+	if own(name) {
 		return hostApp
 	}
-	if o := configured(p.OrgHost); o != "" && host == o {
-		return hostApp
-	}
-	if companyHost(host) {
+	if companyHost(name) {
 		return hostCompany
 	}
 	return hostPublic
@@ -120,58 +138,325 @@ func splitAddress(u string) (userinfo, host, rest string) {
 	return userinfo, host, rest
 }
 
-// hostEnd reports a rune that cannot go on a host name.
-func hostEnd(r rune) bool {
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && !unicode.Is(unicode.Cf, r) &&
-		!strings.ContainsRune(".-_%。．｡", r)
+// dotVariants are the other full stops a browser reads as the dot of a host.
+const dotVariants = "。．｡"
+
+// hostRune reports a rune that can go on a host name. Symbols such as emoji
+// can; punctuation, arrows and signs of mathematics cannot.
+func hostRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return asciiAlnum(r) || strings.ContainsRune(".-_%", r)
+	}
+	return !unicode.IsPunct(r) && !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Sm, r) &&
+		(r < '←' || r > '⇿')
 }
 
-// carriesInternal reports an internal address anywhere in s, as a redirect
-// carries its target: written out or percent-encoded once or twice. A company
-// host counts only where the // starts an address, not inside a path.
-func (p trustLinkPolicy) carriesInternal(s string) bool {
-	for range 3 {
-		for at := 0; ; at++ {
-			i := strings.Index(s[at:], "//")
-			if i < 0 {
+func asciiAlnum(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+// hostLength is how far the host name at the start of s goes. One of the
+// dotVariants belongs to it only with more of the name behind it.
+func hostLength(s string) int {
+	for i, r := range s {
+		if hostRune(r) {
+			continue
+		}
+		if strings.ContainsRune(dotVariants, r) {
+			next, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
+			if asciiAlnum(next) || (next >= '0' && next <= 'z') {
+				continue
+			}
+		}
+		return i
+	}
+	return len(s)
+}
+
+// partOfName reports that the first n bytes of s, which read as a company host
+// of one name, are the start of a public one: a browser takes these signs for
+// part of a name, and placeholders are written with them.
+func (p trustLinkPolicy) partOfName(s string, n int) bool {
+	const signs = "=+~$&!*{}"
+	if n == len(s) || strings.IndexByte(signs, s[n]) < 0 || strings.Contains(s[:n], ".") || p.hostKind(s[:n]) != hostCompany {
+		return false
+	}
+	end := n
+	for end < len(s) && end < 255 { // the longest name there is
+		r, size := utf8.DecodeRuneInString(s[end:])
+		if !hostRune(r) && !strings.ContainsRune(signs, r) {
+			break
+		}
+		end += size
+	}
+	return strings.Contains(s[n:end], ".")
+}
+
+// userinfoByte reports a byte of the user information before a typed host.
+func userinfoByte(c byte) bool {
+	return asciiAlnum(rune(c)) || strings.IndexByte("-._~%!$'*+:", c) >= 0
+}
+
+// addressPrefix is the length of the beginning of an address at s[i:], and 0
+// when none begins there. www. counts only where a word starts.
+func addressPrefix(s string, i int) int {
+	var prefixes []string
+	switch s[i] | 0x20 {
+	case 'h':
+		prefixes = []string{"http://", "https://"}
+	case 'f':
+		prefixes = []string{"ftp://"}
+	case 'w':
+		if i > 0 && (asciiAlnum(rune(s[i-1])) || strings.IndexByte(".-@", s[i-1]) >= 0) {
+			return 0
+		}
+		prefixes = []string{"www."}
+	}
+	for _, prefix := range prefixes {
+		if len(s)-i >= len(prefix) && strings.EqualFold(s[i:i+len(prefix)], prefix) {
+			return len(prefix)
+		}
+	}
+	return 0
+}
+
+// pathEnd reports a rune that ends the path of a typed address.
+func pathEnd(r rune) bool {
+	if unicode.IsSpace(r) || unicode.IsControl(r) || r == '<' || r == '>' || r == '"' {
+		return true
+	}
+	// Dashes, bullets and arrows between words, closing and quoting marks, and
+	// the punctuation of CJK text.
+	if strings.ContainsRune("–—―…•", r) || r >= '←' && r <= '⇿' {
+		return true
+	}
+	return r >= utf8.RuneSelf && (unicode.In(r, unicode.Pe, unicode.Pf, unicode.Pi) || r == '„' || r == '‚' ||
+		unicode.IsPunct(r) && (r >= 0x3000 && r <= 0x303f || r >= 0xff00 && r <= 0xff65))
+}
+
+// typedAddress is an address as it stands in text.
+type typedAddress struct {
+	end      int
+	internal bool
+}
+
+// addressAt reads the address that begins at s[i:]. bounds are the offsets, in
+// order, at which another style begins: an address may go on over one, but a
+// new one may begin there, and so may text written against a host.
+func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress, bool) {
+	none := typedAddress{}
+	n := addressPrefix(s, i)
+	if n == 0 {
+		return none, false
+	}
+	www := n == len("www.")
+	h := i + n // where the host begins
+	if www {
+		h = i
+	} else {
+		for u := h; u < len(s); u++ {
+			if s[u] == '@' {
+				h = u + 1
+			} else if !userinfoByte(s[u]) {
 				break
 			}
-			at += i
-			starts := at > 0 && (s[at-1] == ':' || s[at-1] == '=')
-			for at+1 < len(s) && s[at+1] == '/' {
-				at++
+		}
+	}
+	var j int // where it ends
+	if h < len(s) && s[h] == '[' {
+		c := strings.IndexByte(s[h:min(len(s), h+64)], ']') // as long as an address gets
+		if c < 0 {
+			return none, false
+		}
+		if _, err := netip.ParseAddr(s[h+1 : h+c]); err != nil {
+			return none, false // a placeholder in brackets
+		}
+		j = h + c + 1
+	} else {
+		j = h + hostLength(s[h:])
+	}
+	if j == h || p.partOfName(s[h:], j-h) {
+		return none, false
+	}
+	if www {
+		if name, ok := mapHost(s[h:j]); ok && strings.Count(name, ".") < 2 {
+			return none, false
+		}
+	}
+	end := j
+	if end < len(s) && s[end] == ':' {
+		k := end + 1
+		for k < len(s) && s[k] >= '0' && s[k] <= '9' {
+			k++
+		}
+		if k > end+1 || (k < len(s) && s[k] == '/') {
+			end = k
+		}
+	}
+	if end < len(s) && strings.IndexByte(`/?#\`, s[end]) >= 0 {
+		for from, k := end, end; k < len(s); {
+			r, size := utf8.DecodeRuneInString(s[k:])
+			if pathEnd(r) {
+				break
 			}
-			authority := s[at+1:]
-			if end := strings.IndexAny(authority, "/?#\\ "); end >= 0 {
-				authority = authority[:end]
-			}
-			// The host is at the start, or after an @ of user info.
-			for {
-				host := authority
-				if v6, ok := strings.CutPrefix(host, "["); ok {
-					host, _, _ = strings.Cut(v6, "]")
-				} else if end := strings.IndexFunc(host, hostEnd); end >= 0 {
-					host = host[:end]
-				}
-				if host != "" {
-					if kind := p.hostKind(host); kind == hostApp || (kind == hostCompany && starts) {
-						return true
-					}
-				}
-				var more bool
-				if _, authority, more = strings.Cut(authority, "@"); !more {
+			// A list of addresses; one in a query or a path is a redirect.
+			if k > from {
+				_, bound := slices.BinarySearch(bounds, k)
+				if (bound || strings.IndexByte(",;|", s[k-1]) >= 0) && addressPrefix(s, k) > 0 {
 					break
 				}
 			}
+			k += size
+			end = k
+		}
+	}
+	// Punctuation after an address is not part of it.
+	unopened := map[rune]int{}
+	for _, pair := range []string{"()", "[]", "{}"} {
+		unopened[rune(pair[1])] = strings.Count(s[i:end], pair[1:]) - strings.Count(s[i:end], pair[:1])
+	}
+	for end > h {
+		r, size := utf8.DecodeLastRuneInString(s[:end])
+		if unopened[r] > 0 {
+			unopened[r]--
+		} else if !strings.ContainsRune("?!.,:;*_~'|", r) && (r < utf8.RuneSelf || !unicode.IsPunct(r)) {
+			break
+		}
+		end -= size
+	}
+	url := s[i:end]
+	if www {
+		url = "http://" + url
+	}
+	if !p.keepsTypedURL(url) {
+		return typedAddress{end, true}, true
+	}
+	j = min(j, end)
+	// Text of a script without spaces written against an internal host.
+	if k := strings.IndexFunc(s[h:j], func(r rune) bool { return r >= utf8.RuneSelf }); k > 0 {
+		prefix, rest := s[h:h+k], s[h+k:j]
+		if !strings.HasSuffix(prefix, ".") && !strings.ContainsFunc(rest, func(r rune) bool { return r == '.' || asciiAlnum(r) }) {
+			if kind := p.hostKind(prefix); kind == hostApp || kind == hostCompany {
+				if end == j {
+					end = h + k
+				}
+				return typedAddress{end, true}, true
+			}
+		}
+	}
+	// Or other styled text written against it.
+	for _, b := range bounds {
+		if b > h && b < j {
+			kind := p.hostKind(s[h:b])
+			if kind == hostApp || (kind == hostCompany && strings.Contains(s[h:b], ".")) {
+				return typedAddress{b, true}, true
+			}
+		}
+	}
+	return typedAddress{end, false}, true
+}
+
+// internalAddresses are the byte ranges of the URLs in s that are not shown to
+// visitors, in order and apart. Email addresses are left alone.
+func (p trustLinkPolicy) internalAddresses(s string, bounds ...int) [][2]int {
+	var out [][2]int
+	for i := 0; i < len(s); {
+		a, ok := p.addressAt(s, i, bounds)
+		if !ok {
+			i++
+			continue
+		}
+		if a.internal {
+			out = append(out, [2]int{i, a.end})
+		}
+		i = a.end
+	}
+	return out
+}
+
+// proxiedScheme is how one link checking service writes https:// in a query.
+const proxiedScheme = "-3A__"
+
+// shortScheme is a scheme without both slashes, which a browser completes.
+var shortScheme = regexp.MustCompile(`(?i)(https?|ftp):/+`)
+
+// carriesInternal reports an internal address anywhere in s, as a redirect
+// carries its target: written out or percent-encoded once or twice.
+func (p trustLinkPolicy) carriesInternal(s string) bool {
+	for range 3 {
+		if p.namesInternal(s) {
+			return true
 		}
 		s = unescapeValid(s)
 	}
 	return false
 }
 
-// keepsTypedURL reports whether a URL typed as text stays readable: its host,
-// whatever the scheme, is not internal and it carries no internal address. A
-// host that cannot be read, such as a placeholder, is left as written.
+// namesInternal looks for an own host after any //, and as a value of a query
+// without a scheme. A company host counts only after http:, https: or ftp:,
+// for other schemes and doubled slashes name other things.
+func (p trustLinkPolicy) namesInternal(s string) bool {
+	s = strings.ReplaceAll(s, `\`, "/")
+	if before, after, ok := strings.Cut(s, proxiedScheme); ok {
+		s = before + "://" + strings.ReplaceAll(after, "_", "/")
+	}
+	s = shortScheme.ReplaceAllString(s, "$1://")
+	for at := 0; ; at++ {
+		i := strings.Index(s[at:], "//")
+		if i < 0 {
+			break
+		}
+		at += i
+		scheme := strings.ToLower(s[max(0, at-len("https:")):at])
+		web := strings.HasSuffix(scheme, "http:") || strings.HasSuffix(scheme, "https:") || strings.HasSuffix(scheme, "ftp:")
+		for at+1 < len(s) && s[at+1] == '/' {
+			at++
+		}
+		authority := s[at+1:]
+		if end := strings.IndexAny(authority, "/?# "); end >= 0 {
+			authority = authority[:end]
+		}
+		// The host is at the start, or after an @ of user info.
+		for {
+			host := authority
+			if v6, ok := strings.CutPrefix(host, "["); ok {
+				host, _, _ = strings.Cut(v6, "]")
+			} else {
+				host = host[:hostLength(host)]
+			}
+			// What an @ follows at once is user information, not a host.
+			user := false
+			if before, _, ok := strings.Cut(authority[len(host):], "@"); ok {
+				user = strings.IndexFunc(before, func(r rune) bool { return r >= utf8.RuneSelf || !userinfoByte(byte(r)) }) < 0
+			}
+			if host = strings.TrimRight(host, "_"); host != "" {
+				kind := p.hostKind(host)
+				if kind == hostApp || (kind == hostCompany && web && !user && !p.appHostsOnly) {
+					return true
+				}
+			}
+			var more bool
+			if _, authority, more = strings.Cut(authority, "@"); !more {
+				break
+			}
+		}
+	}
+	if _, query, ok := strings.Cut(s, "?"); ok {
+		values := strings.Split(query, "=")
+		for _, v := range values[1:] {
+			n := hostLength(v)
+			if (n == len(v) || strings.IndexByte("/?#&", v[n]) >= 0) && p.hostKind(v[:n]) == hostApp {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// keepsTypedURL reports whether a URL typed as text stays readable: its host
+// is not internal and it carries no internal address. The scheme does not
+// matter. A host that cannot be read, such as a placeholder, is left as
+// written.
 func (p trustLinkPolicy) keepsTypedURL(u string) bool {
 	userinfo, host, rest := splitAddress(u)
 	if host != "" {
@@ -182,99 +467,33 @@ func (p trustLinkPolicy) keepsTypedURL(u string) bool {
 	return !p.carriesInternal(userinfo) && !p.carriesInternal(rest)
 }
 
-// oneReading refuses the addresses a browser reads differently from classify:
+// oneReading parses dest, refusing the addresses a browser reads differently:
 // backslashes are slashes to it, it drops tabs and line breaks, and an http or
 // scheme-relative address without a host takes one from the path.
-func oneReading(dest string) bool {
+func oneReading(dest string) (*url.URL, bool) {
 	if strings.Contains(dest, `\`) || strings.ContainsFunc(dest, unicode.IsControl) {
-		return false
+		return nil, false
 	}
 	u, err := url.Parse(dest)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	// Without brackets a browser ends the host at the first colon.
 	if strings.Contains(u.Hostname(), ":") && !strings.HasPrefix(u.Host, "[") {
-		return false
+		return nil, false
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
-		return u.Hostname() != ""
+		return u, u.Hostname() != ""
 	case "":
-		return !strings.HasPrefix(dest, "//") || u.Hostname() != ""
+		return u, !strings.HasPrefix(dest, "//") || u.Hostname() != ""
 	}
-	return true
+	return u, true
 }
 
 // decodeMarkdown reads a link destination or text as goldmark's renderer does.
 func decodeMarkdown(b []byte) []byte {
 	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(b)))
-}
-
-// trustLinkifier reads text with goldmark's linkify and nothing else, so the
-// addresses found in typed text are the ones found in a paragraph.
-// trustHostFinder also finds hosts that linkify does not take for one (a single
-// name, an IP address, other than ASCII letters and dots).
-var (
-	trustHostRegexp = regexp.MustCompile(
-		`^(?:http|https|ftp)://(?:\[[0-9a-fA-F:.]+\]|[-a-zA-Z0-9@:%._+~#=\p{L}\p{M}\p{N}\p{Cf}。．｡]+)(?::\d+)?` +
-			`(?:[/#?][-a-zA-Z0-9@:%_+.~#$!?&/=\(\);,'">\^{}\[\]` + "`" + `]*)?`)
-	trustLinkifier  = textLinkifier()
-	trustHostFinder = textLinkifier(extension.WithLinkifyURLRegexp(trustHostRegexp))
-)
-
-func textLinkifier(opts ...extension.LinkifyOption) parser.Parser {
-	return parser.NewParser(
-		parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
-		parser.WithInlineParsers(util.Prioritized(extension.NewLinkifyParser(opts...), 999)),
-	)
-}
-
-// internalAddresses are the byte ranges of the URLs in s that are not shown to
-// visitors, in order and apart. Email addresses are left alone.
-func (p trustLinkPolicy) internalAddresses(s string) [][2]int {
-	src := []byte(s)
-	var found [][2]int
-	// The host finder's address counts only where it ends at a space or a
-	// punctuation mark: stopped by anything else, its host is a part of one.
-	whole := func(end int) bool {
-		r, _ := utf8.DecodeRune(src[end:])
-		return end == len(src) || unicode.IsSpace(r) || unicode.IsPunct(r) || (r != utf8.RuneError && r <= '~')
-	}
-	for _, finder := range []parser.Parser{trustLinkifier, trustHostFinder} {
-		at := 0 // nodes come in text order; everything before at is read
-		_ = ast.Walk(finder.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-			if !entering {
-				return ast.WalkContinue, nil
-			}
-			switch n := n.(type) {
-			case *ast.Text:
-				at = max(at, n.Segment.Stop)
-			case *ast.AutoLink:
-				label := n.Label(src)
-				i := bytes.Index(src[at:], label)
-				if i < 0 {
-					break
-				}
-				start := at + i
-				at = start + len(label)
-				if n.AutoLinkType == ast.AutoLinkURL && (finder != trustHostFinder || whole(at)) && !p.keepsTypedURL(string(n.URL(src))) {
-					found = append(found, [2]int{start, at})
-				}
-			}
-			return ast.WalkContinue, nil
-		})
-	}
-	slices.SortFunc(found, func(a, b [2]int) int { return a[0] - b[0] })
-	var out [][2]int
-	for _, r := range found {
-		if n := len(out); n > 0 && r[0] <= out[n-1][1] {
-			out[n-1][1] = max(out[n-1][1], r[1])
-		} else {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 // holdsAddress reports an address in s that is not shown to visitors.
@@ -290,36 +509,6 @@ func startsAddress(s string) bool {
 		}
 	}
 	return false
-}
-
-// internalAddressesInRuns is internalAddresses over the runs' joined text s,
-// where starts are the offsets the later runs begin at. In markdown the mark
-// that opens or closes a style lets linkify start right after it, so a run that
-// begins like an address is set off by a space in the text linkify reads.
-func (p trustLinkPolicy) internalAddressesInRuns(s string, starts []int) [][2]int {
-	var read strings.Builder
-	var spaces []int // where they are in the text read
-	done := 0
-	for _, at := range starts {
-		if startsAddress(s[at:]) {
-			read.WriteString(s[done:at])
-			spaces = append(spaces, read.Len())
-			read.WriteByte(' ')
-			done = at
-		}
-	}
-	read.WriteString(s[done:])
-	out := p.internalAddresses(read.String())
-	// Back to offsets in s; no address holds one of the spaces.
-	before := 0
-	for i := range out {
-		for before < len(spaces) && spaces[before] < out[i][0] {
-			before++
-		}
-		out[i][0] -= before
-		out[i][1] -= before
-	}
-	return out
 }
 
 // dropAddresses removes, in place, every address that is not shown from the
@@ -359,7 +548,7 @@ func (p trustLinkPolicy) dropAddresses(root ast.Node, src []byte) {
 			ends = append(ends, b.Len())
 		}
 		s := b.String()
-		drop := p.internalAddressesInRuns(s, starts)
+		drop := p.internalAddresses(s, starts...)
 		start, next := 0, 0 // next is the first range not yet behind us
 		for i, n := range run {
 			end := ends[i]
@@ -440,25 +629,57 @@ func hasContent(n ast.Node, src []byte) bool {
 
 // trustLinkify is goldmark's linkify, except that an address ends where a link
 // is typed against it (linkify would take the link for part of the address),
-// and that an internal address linkify sees only the start of is left as text,
-// to be removed whole.
+// and that an internal address is left as text, to be removed whole: linkify
+// may see only the start of it.
 type trustLinkify struct {
 	parser.InlineParser
 	policy trustLinkPolicy
 }
 
+// trustWholeAttr marks an autolink that is, or is the start of, an address
+// which was judged whole and is not internal.
+const trustWholeAttr = "trust-whole"
+
+// trustJudged is the last address judged, so that each stretch of a text is
+// read once however often an address seems to begin in it.
+var trustJudged = parser.NewContextKey()
+
+type judgedAddress struct {
+	start, end int // offsets in the source
+	internal   bool
+}
+
 func (l trustLinkify) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
-	line, _ := block.PeekLine()
+	line, segment := block.PeekLine()
+	skip := 0
 	if len(line) > 0 && strings.IndexByte(" *_~(", line[0]) >= 0 {
-		line = line[1:]
+		skip = 1
 	}
-	if n := linkAhead(block, pc); n > 0 {
-		block = cutReader{block, n}
-	} else if m := trustHostRegexp.Find(line); bytes.ContainsFunc(m, func(r rune) bool { return r > '~' }) &&
-		!l.policy.keepsTypedURL(string(m)) {
+	at := segment.Start + skip
+	last, _ := pc.Get(trustJudged).(judgedAddress)
+	known := at >= last.start && at < last.end
+	if known && last.internal {
 		return nil
 	}
-	return l.InlineParser.Parse(parent, block, pc)
+	if n := linkAhead(block, pc); n > 0 {
+		block, line = cutReader{block, n}, line[:n]
+	}
+	whole := 0 // where the address judged here ends, when it is not internal
+	if !known && len(line) > skip {
+		if a, ok := l.policy.addressAt(util.BytesToReadOnlyString(line[skip:]), 0, nil); ok {
+			pc.Set(trustJudged, judgedAddress{at, at + a.end, a.internal})
+			if a.internal {
+				return nil
+			}
+			whole = a.end
+		}
+	}
+	node := l.InlineParser.Parse(parent, block, pc)
+	// One that goes beyond what was judged holds more than one address.
+	if link, ok := node.(*ast.AutoLink); ok && whole > 0 && len(link.Label(block.Source())) <= whole {
+		link.SetAttributeString(trustWholeAttr, true)
+	}
+	return node
 }
 
 // cutReader shows only the start of the current line.
@@ -470,6 +691,55 @@ type cutReader struct {
 func (r cutReader) PeekLine() ([]byte, text.Segment) {
 	line, segment := r.Reader.PeekLine()
 	return line[:r.n], segment
+}
+
+// opensLink reports whether s, which begins with "(", goes on as the
+// destination and title of an inline link.
+func opensLink(s []byte) bool {
+	i := 1
+	space := func() bool {
+		from := i
+		for i < len(s) && strings.IndexByte(" \t\r\n", s[i]) >= 0 {
+			i++
+		}
+		return i > from
+	}
+	space()
+	if i < len(s) && s[i] == '<' {
+		n := bytes.IndexByte(s[i:], '>')
+		if n < 0 {
+			return false
+		}
+		i += n + 1
+	} else {
+		for depth := 0; i < len(s) && s[i] > ' '; i++ {
+			if s[i] == '\\' {
+				i++
+			} else if s[i] == '(' {
+				depth++
+			} else if s[i] == ')' {
+				if depth == 0 {
+					return true
+				}
+				depth--
+			}
+		}
+	}
+	spaced := space()
+	if i < len(s) && spaced && strings.IndexByte(`"'(`, s[i]) >= 0 {
+		end := s[i]
+		if end == '(' {
+			end = ')'
+		}
+		for i++; i < len(s) && s[i] != end; i++ {
+			if s[i] == '\\' {
+				i++
+			}
+		}
+		i++
+		space()
+	}
+	return i < len(s) && s[i] == ')'
 }
 
 const trustMaxAddress = 8192
@@ -512,6 +782,11 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 		}
 		block.SetPosition(number, position)
 	}
+	// Most texts have neither, which is found faster than the brackets are
+	// paired.
+	if window := rest[:min(len(rest), end+1000)]; !bytes.Contains(window, []byte("](")) && !bytes.Contains(window, []byte("][")) {
+		return 0
+	}
 	// linked reports whether what follows the ] at c makes [open:c] a link.
 	linked := func(open, c int) bool {
 		after := rest[c+1:]
@@ -519,7 +794,7 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 			return false
 		}
 		if after[0] == '(' {
-			return true
+			return opensLink(after)
 		}
 		// [text][label] is a link only with a definition; a[0][1]=x has none.
 		n := bytes.IndexByte(after, ']')

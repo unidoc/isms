@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -34,7 +33,8 @@ import (
 //     no text but the URL, so it is dropped), except a link to a
 //     document that is published in the same trust center, which becomes
 //     <a data-trust-document="<public id>">text</a> with no href so the page
-//     can route it in any hosting mode;
+//     can route it in any hosting mode. If it showed nothing but an address,
+//     it shows the document's title;
 //   - external http(s) links and images and mailto links are kept; every other
 //     scheme is reduced to its text, as is an address a browser would read
 //     differently;
@@ -64,6 +64,12 @@ type trustLinkPolicy struct {
 	// DocTitles maps the public id of a published document to its title; the
 	// card parser names the source of a bullet with it. Optional.
 	DocTitles map[string]string
+
+	// The hosts as mapped by withHosts.
+	apex, org string
+	mapped    bool
+	// appHostsOnly leaves company hosts out of what an address carries.
+	appHostsOnly bool
 }
 
 const trustDocAttr = "data-trust-document"
@@ -82,6 +88,7 @@ func renderTrustMarkdown(src []byte, p trustLinkPolicy) (string, error) {
 // the content parsers parse with it and render pieces of the tree with it, so
 // a bullet or an answer gets exactly the rules of a document body.
 func newTrustMarkdown(p trustLinkPolicy) goldmark.Markdown {
+	p = p.withHosts()
 	return goldmark.New(
 		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList),
 		goldmark.WithParserOptions(
@@ -184,12 +191,18 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 				continue
 			}
 			u := string(n.URL(src))
-			if kind, _ := t.policy.classify(u); kind == destKeep {
+			// linkify may end an address early and make its last host look
+			// like a company one, which does not count when the whole address
+			// was judged.
+			_, whole := n.AttributeString(trustWholeAttr)
+			policy := t.policy
+			policy.appHostsOnly = whole
+			if kind, _ := policy.classify(u); kind == destKeep {
 				continue
 			}
 			// The label of an autolink is the URL itself: it is shown as text,
 			// or, for an internal address, not at all.
-			if t.policy.showsAsText(u) {
+			if whole || t.policy.showsAsText(u) {
 				n.Parent().ReplaceChild(n.Parent(), n, rawString(string(n.Label(src))))
 			} else {
 				n.Parent().RemoveChild(n.Parent(), n)
@@ -197,10 +210,27 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 		}
 	}
 	for _, l := range slices.Backward(shown) {
-		if l.Parent() != nil && !hasContent(l, src) {
+		if l.Parent() != nil && !hasContent(l, src) && !t.policy.showTitle(l) {
 			unwrapNode(l)
 		}
 	}
+}
+
+// showTitle gives a link to a published document, which showed nothing but an
+// address, the document's title as its text.
+func (p trustLinkPolicy) showTitle(l *ast.Link) bool {
+	pub, ok := l.AttributeString(trustDocAttr)
+	if !ok {
+		return false
+	}
+	id, _ := pub.([]byte)
+	title := p.DocTitles[string(id)]
+	if title == "" || p.holdsAddress(title) {
+		return false
+	}
+	l.RemoveChildren(l)
+	l.AppendChild(l, rawString(title))
+	return true
 }
 
 // showsAsText reports whether an autolink that is no link stays readable: its
@@ -237,7 +267,7 @@ func (p trustLinkPolicy) showsAsText(u string) bool {
 	} else if web || hasSlash(rest) || !plainASCII(unescapeValid(rest)) {
 		return false
 	}
-	if (web || scheme == "ftp") && !p.keepsTypedURL(u) {
+	if (web || scheme == "ftp") && !p.keepsTypedURL(u) || len(p.internalAddresses(u)) > 0 {
 		return false
 	}
 	read := strings.ToLower(u + " " + unescapeValid(u))
@@ -327,11 +357,8 @@ func (p trustLinkPolicy) classify(dest string) (destKind, string) {
 	if strings.HasPrefix(dest, "#") {
 		return destKeep, ""
 	}
-	if dest == "" || !oneReading(dest) {
-		return destText, ""
-	}
-	u, err := url.Parse(dest)
-	if err != nil {
+	u, ok := oneReading(dest)
+	if dest == "" || !ok {
 		return destText, ""
 	}
 	scheme := strings.ToLower(u.Scheme)

@@ -225,6 +225,14 @@ test('with a data source the page loads through it and makes no anonymous trust 
   assert.deepEqual(calls.filter(c => c.url.includes('/api/v1/trust/')), [], 'the default anonymous calls must not be made')
 })
 
+// The server writes "<!-- raw HTML omitted -->" next to the text it escapes.
+// DOMPurify took a paragraph holding both for markup and deleted it (#609).
+test('a paragraph with tag-like text beside an omitted-HTML comment stays on the page', async () => {
+  stub({ docs: { [PUB]: doc(PUB, '<p>Send to &lt;company name&gt; <!-- raw HTML omitted -->x<!-- raw HTML omitted --></p>') } })
+  const html = await mount(props({ docId: PUB }), null, h => h.includes('data-trust="doc-body"'))
+  assert.match(norm(html), /<p>Send to &lt;company name&gt; x<\/p>/, html)
+})
+
 // A table saved by the document editor arrives with merged cells (#577).
 test('document html keeps a table with merged cells', async () => {
   const table = '<table><thead><tr><th colspan="2"><p>Head</p></th></tr></thead>'

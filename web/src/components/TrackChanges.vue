@@ -122,7 +122,7 @@
 import { ref, computed, watch, reactive } from 'vue'
 import DOMPurify from 'dompurify'
 import { parseMd } from '../composables/useRenderMd'
-import { tokenize, diffTokens, diffLines, escapeHtml } from '../composables/useWordDiff'
+import { diffLines, wordDiffMarkdown } from '../composables/useWordDiff'
 import { diffTables, regroupPipeTables } from '../composables/useTableDiff'
 import { wrapTables } from '../utils/wideTables.js'
 import DiffView from './DiffView.vue'
@@ -391,8 +391,6 @@ function renderMd(text) { return text ? DOMPurify.sanitize(parseMd(text)) : '' }
 // Prose word-diff: equal text stays raw so markdown still renders; only the
 // del/ins payloads are escaped. (Table cells use the plain-text path instead.)
 function wordDiffHtml(oldText, newText) {
-  const ops = diffTokens(tokenize(oldText), tokenize(newText))
-  const parts = ops.map(op => op.type === 'equal' ? op.text : op.type === 'remove' ? `<del class="tc-word-del">${escapeHtml(op.text)}</del>` : `<ins class="tc-word-ins">${escapeHtml(op.text)}</ins>`)
-  return DOMPurify.sanitize(parseMd(parts.join('')), { ADD_TAGS: ['del', 'ins'], ADD_ATTR: ['class'] })
+  return DOMPurify.sanitize(parseMd(wordDiffMarkdown(oldText, newText)), { ADD_TAGS: ['del', 'ins'], ADD_ATTR: ['class'] })
 }
 </script>

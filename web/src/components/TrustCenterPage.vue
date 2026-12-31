@@ -442,6 +442,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue'
 import DOMPurify from 'dompurify'
+import '../utils/removeCommentNodes.js'
 import api, { getApiToken } from '../api.js'
 import { i18n, t } from '../i18n.js'
 import { applyConfigLocales } from '../composables/useLocale.js'

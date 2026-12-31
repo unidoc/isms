@@ -1455,6 +1455,7 @@ import { ref, reactive, computed, watch, onMounted, nextTick, onBeforeUnmount, d
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { buildContentBlocks } from '../utils/contentBlocks.js'
+import { hasEditorUnsafeHtml } from '../utils/unsafeHtml.js'
 import { syncTableScroll } from '../utils/tableScroll.js'
 import DOMPurify from 'dompurify'
 import { formatDate as formatDateValue, formatRecent } from '../composables/useFormat.js'
@@ -1957,16 +1958,6 @@ function resolveUserName(email) {
   if (!email) return null
   const user = allUsers.value.find(u => u.email === email)
   return user?.name || email
-}
-
-// Block-level raw HTML / SVG the WYSIWYG editor can't represent — it would be
-// silently dropped on save. Tables are excluded (they round-trip as HTML).
-function hasEditorUnsafeHtml(md) {
-  if (!md) return false
-  // <div> is intentionally excluded: ProseMirror extracts its text content, so
-  // only the wrapper is lost (structural) — not the complete data loss of
-  // svg/canvas/iframe etc., which have no node type and vanish entirely.
-  return /<\s*(svg|iframe|object|embed|canvas|video|audio|form|style|script|figure|details|section|article|aside|nav)\b/i.test(md)
 }
 
 // Guard the editor against silent data loss: if the document has embedded

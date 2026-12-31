@@ -445,7 +445,8 @@ func (p trustLinkPolicy) namesInternal(s string) bool {
 		values := strings.Split(query, "=")
 		for _, v := range values[1:] {
 			n := hostLength(v)
-			if (n == len(v) || strings.IndexByte("/?#&", v[n]) >= 0) && p.hostKind(v[:n]) == hostApp {
+			// The name alone, as in utm_source, is no address of a page.
+			if n+1 < len(v) && v[n] == '/' && strings.IndexByte("?#&", v[n+1]) < 0 && p.hostKind(v[:n]) == hostApp {
 				return true
 			}
 		}

@@ -119,6 +119,9 @@ func TestTrustLinkPolicyNotCarried(t *testing.T) {
 		"https://img.example/render?src=gs://bucket/logo.png",
 		"https://www.google.com/search?q=//TODO",
 		"https://ext.example/?q=intranet",
+		"https://ext.example/?utm_source=isms.test&utm_medium=web",
+		"https://ext.example/?ref=isms.test",
+		"https://ext.example/?ref=isms.test/",
 		"https://ext.example/?q=notisms.test/x",
 		"https://ext.example/?q=isms.test.evil.example",
 	} {
@@ -135,7 +138,7 @@ func TestTrustLinkPolicyNotCarried(t *testing.T) {
 func TestTrustLinkPolicyRedirectSpellings(t *testing.T) {
 	for _, u := range []string{
 		"https://ext.example/?q=grc.isms.test/documents/SECRET",
-		"https://ext.example/?q=isms.test",
+		"https://ext.example/?q=isms.test/SECRET",
 		"https://ext.example/?a=1&q=grc.isms.test%2FSECRET&b=2",
 		"https://ext.example/?u=https:/isms.test/SECRET",
 		"https://ext.example/?u=http:%5C%5Cisms.test%5CSECRET",

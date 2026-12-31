@@ -133,6 +133,9 @@ func (s *Store) loadMarkdownRecursive(root string) ([]DocumentFile, error) {
 // parseFrontmatter splits a markdown file into YAML frontmatter and body.
 func parseFrontmatter(content string) (string, string, error) {
 	scanner := bufio.NewScanner(strings.NewReader(content))
+	// The editor saves a table as one line, so let the line limit follow the
+	// document: no line is too long.
+	scanner.Buffer(nil, max(len(content)+1, bufio.MaxScanTokenSize))
 
 	// Expect opening ---
 	if !scanner.Scan() || strings.TrimSpace(scanner.Text()) != "---" {
@@ -152,6 +155,9 @@ func parseFrontmatter(content string) (string, string, error) {
 	var bodyLines []string
 	for scanner.Scan() {
 		bodyLines = append(bodyLines, scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		return "", "", fmt.Errorf("reading document: %w", err)
 	}
 
 	fm := strings.Join(fmLines, "\n")

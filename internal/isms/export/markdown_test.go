@@ -140,6 +140,8 @@ func TestParse(t *testing.T) {
 		{"relative link kept as is", "[r](/risks/RISK-12) [d](../a/b.md#c) [f](#frag)",
 			`P[L(/risks/RISK-12)["r"] " " L(../a/b.md#c)["d"] " " L(#frag)["f"]]`},
 		{"autolink and linkify", "<https://a.example> and www.b.example/x", `P[L(https://a.example)["https://a.example"] " and " L(http://www.b.example/x)["www.b.example/x"]]`},
+		{"email addresses", "<sec@a.example>, ops@a.example and <mailto:x@a.example>",
+			`P[L(mailto:sec@a.example)["sec@a.example"] ", " L(mailto:ops@a.example)["ops@a.example"] " and " L(mailto:x@a.example)["mailto:x@a.example"]]`},
 		{"image never fetched", "![alt text](https://evil.example/x.png)", `P[IMG(alt text|https://evil.example/x.png)]`},
 		{"image local path", "![l](/etc/passwd) ![f](file:///etc/hosts)", `P[IMG(l|/etc/passwd) " " IMG(f|file:///etc/hosts)]`},
 		{"bullet list", "- a\n- b", `UL[<P["a"]><P["b"]>]`},

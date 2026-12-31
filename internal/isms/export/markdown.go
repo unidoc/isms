@@ -242,6 +242,10 @@ func (w *walker) inlines(n ast.Node, st style) []Inline {
 		case *ast.AutoLink:
 			label := string(c.Label(w.src))
 			href := string(c.URL(w.src))
+			// An email address has no scheme in the source.
+			if c.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(strings.ToLower(href), "mailto:") {
+				href = "mailto:" + href
+			}
 			emit(Link{Href: href, Inlines: []Inline{Text{Text: label, Bold: st.bold, Italic: st.italic, Strike: st.strike}}})
 		case *ast.Image:
 			emit(Image{Alt: w.plain(c), Src: string(c.Destination)})

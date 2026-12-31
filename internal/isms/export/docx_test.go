@@ -625,3 +625,26 @@ func TestBuildDOCXRepeatedDiagramStoredOnce(t *testing.T) {
 		ids[m[1]] = true
 	}
 }
+
+// A written email address is clickable in both formats.
+func TestEmailAutolinkIsClickable(t *testing.T) {
+	blocks, err := Parse([]byte("Write to security@acme.example today."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	href := blocks[0].(Paragraph).Inlines[1].(Link).Href
+	if !linkAllowed(href) {
+		t.Errorf("PDF: linkAllowed(%q) = false", href)
+	}
+	d := richDoc("draft")
+	d.Blocks = blocks
+	var links []string
+	for _, r := range buildDOCX(d).DocRels().Relationships() {
+		if strings.HasSuffix(r.Type(), "/hyperlink") {
+			links = append(links, r.Target())
+		}
+	}
+	if len(links) != 1 || links[0] != "mailto:security@acme.example" {
+		t.Errorf("DOCX hyperlinks = %v", links)
+	}
+}

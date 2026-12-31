@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark"
@@ -32,7 +33,10 @@ import (
 //     <a data-trust-document="<public id>">text</a> with no href so the page
 //     can route it in any hosting mode;
 //   - external http(s) links and images and mailto links are kept; every other
-//     scheme is reduced to its text.
+//     scheme is reduced to its text;
+//   - a written address (autolink) is its own text: an email address stays a
+//     mailto link, and any other external one that is no link stays readable.
+//     An address of this application stays hidden.
 
 // trustLinkPolicy says which destinations are internal and which documents a
 // link may point at.
@@ -122,15 +126,92 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 				unwrapNode(n)
 			}
 		case *ast.AutoLink:
-			kind, _ := t.policy.classify(string(n.URL(src)))
-			if kind == destKeep {
+			// The URL of an email autolink has no mailto:, so classify would
+			// read it as a path; goldmark's renderer adds the scheme.
+			if n.AutoLinkType == ast.AutoLinkEmail {
 				continue
 			}
-			// The label of an autolink is the URL itself, so there is no text
-			// to keep: the internal address must not appear either way.
-			n.Parent().RemoveChild(n.Parent(), n)
+			u := string(n.URL(src))
+			if kind, _ := t.policy.classify(u); kind == destKeep {
+				continue
+			}
+			// The label of an autolink is the URL itself: it is shown as text,
+			// or, for an internal address, not at all.
+			if t.policy.showsAsText(u) {
+				n.Parent().ReplaceChild(n.Parent(), n, rawString(string(n.Label(src))))
+			} else {
+				n.Parent().RemoveChild(n.Parent(), n)
+			}
 		}
 	}
+}
+
+// showsAsText reports whether an autolink that is no link stays readable: its
+// address must be external, and one that cannot be read for sure stays hidden.
+//
+//   - after // there must be a host in plain ASCII. A host of one name is not
+//     enough for an address with a path, nor for the schemes read in typed text;
+//   - without // the address must be plain ASCII with no path (tel:, urn:), and
+//     not http(s);
+//   - it must not name this application anywhere;
+//   - it must not hold "](": a link typed against an address is read as part
+//     of it, with the link's target.
+func (p trustLinkPolicy) showsAsText(u string) bool {
+	if strings.Contains(u, "](") {
+		return false
+	}
+	scheme, rest, _ := strings.Cut(u, ":")
+	scheme = strings.ToLower(scheme)
+	web := scheme == "http" || scheme == "https"
+	if hostAndPath, ok := strings.CutPrefix(rest, "//"); ok {
+		authority := hostAndPath
+		if i := strings.IndexAny(authority, `/?#\`); i >= 0 {
+			authority = authority[:i]
+		}
+		host, _, _ := strings.Cut(authority[strings.LastIndex(authority, "@")+1:], ":")
+		host = unescapeValid(host)
+		if host == "" || !plainASCII(host) || strings.ContainsAny(host, `/\`) {
+			return false
+		}
+		if !strings.Contains(strings.Trim(host, "."), ".") && (web || scheme == "ftp" || hasSlash(hostAndPath)) {
+			return false
+		}
+	} else if web || hasSlash(rest) || !plainASCII(unescapeValid(rest)) {
+		return false
+	}
+	read := strings.ToLower(u + " " + unescapeValid(u))
+	for _, h := range []string{p.ApexHost, p.OrgHost} {
+		if h != "" && strings.Contains(read, strings.ToLower(h)) {
+			return false
+		}
+	}
+	return true
+}
+
+func plainASCII(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r > '~' })
+}
+
+// hasSlash reports a slash or backslash in s, written out or percent-encoded.
+func hasSlash(s string) bool {
+	return strings.ContainsAny(s+unescapeValid(s), `/\`)
+}
+
+// unescapeValid decodes every valid percent escape in s and leaves the rest,
+// where url.PathUnescape gives up on the whole string.
+func unescapeValid(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(v))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // unwrapNode replaces n with its children, so a link keeps its text and an

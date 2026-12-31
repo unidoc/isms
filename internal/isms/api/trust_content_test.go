@@ -106,6 +106,16 @@ func TestParseTrustFAQ(t *testing.T) {
 	}
 }
 
+// An answer that is only an address has something to show.
+func TestParseTrustFAQAddressOnlyAnswer(t *testing.T) {
+	for _, answer := range []string{"security@acme.example", "ftp://files.example.com/x"} {
+		c, warns, reason := parseTrustFAQ("## Contact?\n\n"+answer+"\n", tcPolicy())
+		if reason != "" || len(c.Entries) != 1 || len(warns) != 0 || !strings.Contains(c.Entries[0].HTML, answer) {
+			t.Errorf("%s: reason %q content %+v warnings %+v", answer, reason, c, warns)
+		}
+	}
+}
+
 // c. updates
 func TestParseTrustUpdates(t *testing.T) {
 	body := "# Updates\n\n" +

@@ -225,7 +225,8 @@ func trustCutHTML(plain string, max int) string {
 // reporting whether something was left out. A piece over the cap is shown
 // without its editor tables, so they do not flatten the text around them; what
 // is left is cut like any text when it is still too long. A piece that is only
-// tables has their text cut, so it does not vanish.
+// tables (no text and no image besides them) has their text cut, so it does not
+// vanish.
 func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err error) {
 	if plain := t.plain(nodes...); utf8.RuneCountInString(plain) > max {
 		cut = true
@@ -234,7 +235,7 @@ func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err 
 			e.hidden = true
 		}
 		rest := t.plain(nodes...)
-		if rest == "" {
+		if rest == "" && !trustHasImage(nodes) {
 			for _, e := range tables {
 				e.hidden = false
 			}
@@ -246,6 +247,23 @@ func (t *trustTree) capped(max int, nodes ...ast.Node) (h string, cut bool, err 
 	}
 	h, err = t.render(nodes...)
 	return h, cut, err
+}
+
+// trustHasImage reports whether the nodes show an image outside a hidden table.
+func trustHasImage(nodes []ast.Node) bool {
+	found := false
+	for _, n := range nodes {
+		_ = ast.Walk(n, func(c ast.Node, entering bool) (ast.WalkStatus, error) {
+			if e, ok := c.(*trustElement); ok && e.hidden {
+				return ast.WalkSkipChildren, nil
+			}
+			if _, ok := c.(*ast.Image); ok && entering {
+				found = true
+			}
+			return ast.WalkContinue, nil
+		})
+	}
+	return found
 }
 
 // trustSourceOf is the first link in n to a published trust document.

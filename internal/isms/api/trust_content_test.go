@@ -418,6 +418,10 @@ func TestTrustContentEditorTablesOverCap(t *testing.T) {
 				t.Errorf("with table %q\nwithout %q", with, without)
 			}
 
+			// An image is content too: it stays when the table goes.
+			const image = "![diagram](https://example.com/d.png)"
+			check(image+"\n\n"+table(12, k.max/10), []string{`<img src="https://example.com/d.png" alt="diagram">`}, []string{"<table", "word"})
+
 			// Nothing but the table: its text is cut.
 			h, _ := check(table(12, k.max/10), []string{"word word"}, []string{"<"})
 			if !strings.HasSuffix(h, "...") {

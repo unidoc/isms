@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"mime"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"golang.org/x/text/language"
 	"isms.sh/internal/isms/client"
 	"isms.sh/internal/isms/db"
+	"isms.sh/internal/isms/export"
 	"isms.sh/internal/isms/timefmt"
 )
 
@@ -92,6 +94,10 @@ func downloadExport(c *client.Client, docID, format, version, output string) err
 	f, err := c.ExportDocument(docID, format, version)
 	if err != nil {
 		return err
+	}
+	mediaType, _, err := mime.ParseMediaType(f.ContentType)
+	if err != nil || mediaType != export.MIMEType(format) {
+		return fmt.Errorf("expected a %s, got Content-Type %q (check ISMS_API_URL)", strings.ToUpper(format), f.ContentType)
 	}
 	if output == "-" {
 		_, err := os.Stdout.Write(f.Data)

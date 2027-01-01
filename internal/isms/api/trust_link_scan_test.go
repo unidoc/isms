@@ -54,11 +54,12 @@ func TestTrustLinkPolicyTypedAnywhere(t *testing.T) {
 	}
 }
 
-// Letters of any language and any ASCII go with the path.
+// Letters of any language go with the path. Text against it is in
+// TestTrustLinkPolicyTextAgainstPath.
 func TestTrustLinkPolicyTypedPath(t *testing.T) {
 	for _, addr := range []string{
-		"see http://intranet/hr/SECRETÜbersicht.pdf", "http://intranet/SECRET文書", "https://10.0.0.5/SECRETgröße",
-		"https://isms.test/documents/über-SECRET.pdf and more", "https://isms.test/a|SECRET", `https://isms.test/a\_SECRET`,
+		"see http://intranet/hr/SECRETÜbersicht.pdf", "http://intranet/SECRET文書.pdf", "https://10.0.0.5/SECRETgröße",
+		"https://isms.test/documents/über-SECRET.pdf and more", `https://isms.test/a\_SECRET`,
 		"https://isms.test/a*SECRET*", "https://isms.test/a_SECRET_", "http://intranet/a(1)/SECRET",
 	} {
 		assertGone(t, addr, "SECRET", "bersicht", "文書", "größe", "isms.test", "intranet")
@@ -224,12 +225,36 @@ func TestTrustLinkPolicyTime(t *testing.T) {
 		"_http://foo", "~http://a", "http://a_b~", "(www.[", "https://isms.test/x ", "plain prose, nothing else here. ",
 		"_http://a.example/", "www.a_", "http://a,", "(http://a.example/[", "(http://a.b[x](y ", "http://a.example/_", "http://intranet/(", "http://[", "_http://[", "http://a:", "http://a@", "//@", "[x](https://e.example/a?b=c",
 		"*https://e.example/[a](", "*http://a.b[a][b]", "*http://é.b[a][b]", "*http:[a][b]", "*http://a.b[](x)", "http://a,http://é",
+		"http://intranet/a|x", "http://intranet/1を", "http://intranet/|", "1を", "http://a.example/?u=http://intranet/|x", "http://app-{", "http://app-{e}.", "http://app-<e>.", "http://a:{p}", "http://a:$",
+		"http://a.example/x,http://localhost,", "_http://a.example/x,http://localhost,", "http://a.b,http://é.b,", "(http://a.example/,", "http://a.example&#46;", "a&#46;", "http://intranet/" + strings.Repeat("1を", 20_000) + "/", "http://intranet/" + strings.Repeat("|", 100_000) + "/", "http://a.example/?u=http://intranet/x" + strings.Repeat("|", 100_000),
 	} {
 		md := strings.Repeat(piece, 200_000/len(piece))
 		start := time.Now()
 		renderTrust(t, md)
 		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("%q: 200 KB took %v", piece, took)
+		}
+	}
+}
+
+// Ten times the text takes about ten times as long. Reading on to the end of the
+// line from each address beginning takes some fifty times as long.
+func TestTrustLinkPolicyTimeGrowth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("timing")
+	}
+	for _, piece := range []string{"_http://a.example/x,http://localhost,", "_http://a.b,http://é.b,", "_http://[a]"} {
+		took := func(size int) time.Duration {
+			best := time.Hour
+			for range 3 {
+				start := time.Now()
+				renderTrust(t, strings.Repeat(piece, size/len(piece)))
+				best = min(best, time.Since(start))
+			}
+			return best
+		}
+		if short, long := took(200_000), took(2_000_000); long > 25*short {
+			t.Errorf("%q: 200 KB took %v, 2 MB %v", piece, short, long)
 		}
 	}
 }

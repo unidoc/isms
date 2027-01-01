@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"net"
 	"net/netip"
@@ -14,6 +15,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/idna"
@@ -173,23 +175,156 @@ func hostLength(s string) int {
 	return len(s)
 }
 
-// partOfName reports that the first n bytes of s, which read as a company host
-// of one name, are the start of a public one: a browser takes these signs for
-// part of a name, and placeholders are written with them.
-func (p trustLinkPolicy) partOfName(s string, n int) bool {
-	const signs = "=+~$&!*{}"
-	if n == len(s) || strings.IndexByte(signs, s[n]) < 0 || strings.Contains(s[:n], ".") || p.hostKind(s[:n]) != hostCompany {
-		return false
+// placeholderEnd is where a placeholder in brackets at s[i:] ends, 0 when none
+// begins there.
+func placeholderEnd(s string, i int) int {
+	closing := map[byte]byte{'{': '}', '[': ']', '<': '>'}
+	if i >= len(s) || closing[s[i]] == 0 {
+		return 0
 	}
+	n := strings.IndexByte(s[i:min(len(s), i+64)], closing[s[i]])
+	if n < 2 || strings.ContainsAny(s[i:i+n], "/\n") {
+		return 0
+	}
+	return i + n + 1
+}
+
+// placeholderName reads on from the host name in the first n bytes of s, over
+// placeholders and the signs they are written with. A browser takes those signs
+// for part of a name too. It returns the name with an x for each of them, and
+// where it ends, which is before a sign or placeholder when the name is an own host there.
+func (p trustLinkPolicy) placeholderName(s string, n int) (string, int) {
+	var b strings.Builder
+	b.WriteString(s[:n])
+	own := func() bool { return b.Len() > n && p.hostKind(b.String()) == hostApp }
 	end := n
-	for end < len(s) && end < 255 { // the longest name there is
+	for end < len(s) && end < n+255 { // the longest name there is
+		if e := placeholderEnd(s, end); e > 0 {
+			if own() {
+				return b.String(), end
+			}
+			b.WriteByte('x')
+			end = e
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(s[end:])
-		if !hostRune(r) && !strings.ContainsRune(signs, r) {
-			break
+		switch {
+		case hostRune(r):
+			b.WriteRune(r)
+		case strings.ContainsRune("=+~$&!*{}", r):
+			if own() {
+				return b.String(), end
+			}
+			b.WriteByte('x')
+		default:
+			return b.String(), end
 		}
 		end += size
 	}
-	return strings.Contains(s[n:end], ".")
+	return b.String(), end
+}
+
+// placeholderHost judges a host name with a placeholder behind its first n
+// bytes. unreadable means that those are the start of a name nobody can read;
+// otherwise the host goes to end, which is n when there is no placeholder or
+// the name before it is whole.
+func (p trustLinkPolicy) placeholderHost(s string, n int) (end int, unreadable bool) {
+	if n == len(s) || strings.IndexByte("=+~$&!*{}[<", s[n]) < 0 {
+		return n, false
+	}
+	before := s[:n]
+	open := n == 0 || strings.HasSuffix(before, ".") || strings.HasSuffix(before, "-")
+	if !open && strings.Contains(before, ".") {
+		return n, false
+	}
+	kind := hostUnreadable
+	if n > 0 {
+		kind = p.hostKind(before)
+	}
+	if kind == hostApp {
+		return n, false
+	}
+	name, end := p.placeholderName(s, n)
+	dotted := strings.Contains(strings.Trim(name[n:], "."), ".")
+	switch p.hostKind(name) {
+	case hostApp:
+		return end, false
+	case hostCompany:
+		if dotted {
+			return end, false
+		}
+	}
+	if n > 0 && kind != hostCompany {
+		return n, false
+	}
+	// One more name must follow, or the sign must be one of a placeholder and
+	// not of a note or tag written against the host.
+	sign := s[n] == '$' && end > n+1 || s[n] == '{' && placeholderEnd(s, n) > 0
+	if bracket := s[n] == '[' || s[n] == '<'; bracket && open && end < len(s) {
+		sign = s[end] == '/' || s[end] == ':'
+	}
+	return n, dotted || sign
+}
+
+// placeholderPort is where a port that is no number ends, s[i:] being what
+// follows the colon; 0 when it is no port. A word is one only with a path
+// behind it, for text may be written against the colon.
+func placeholderPort(s string, i int) int {
+	k, sure := i, false
+	for k < len(s) && k < i+255 {
+		if e := placeholderEnd(s, k); e > 0 {
+			sure = sure || s[k] != '['
+			k = e
+		} else if asciiAlnum(rune(s[k])) || strings.IndexByte("_-%$}", s[k]) >= 0 {
+			sure = sure || s[k] == '$'
+			k++
+		} else {
+			break
+		}
+	}
+	if k > i && (sure || k < len(s) && strings.IndexByte(`/?#\`, s[k]) >= 0) {
+		return k
+	}
+	return 0
+}
+
+// unspaced are the scripts written without spaces between words.
+var unspaced = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Bopomofo, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
+
+// pathSyntax is what shows that a path goes on behind a word.
+var pathSyntax = regexp.MustCompile(`[/=\\]|[.?#&%_-][0-9A-Za-z]`)
+
+// pathGoesOn reads the path of an address at s[k:]. It returns 0 when text
+// written against the path begins there: a cell sign, or a word of a script
+// without spaces after a letter or digit. Otherwise it returns up to where the
+// path is known to go, so that no stretch is looked at twice.
+func pathGoesOn(s string, k int) int {
+	const far = 512 // as far as is looked; the path goes on when that is not enough
+	r, size := utf8.DecodeRuneInString(s[k:])
+	cell := r == '|'
+	if !cell && !(r >= utf8.RuneSelf && (asciiAlnum(rune(s[k-1])) || s[k-1] == ')') && unicode.In(r, unspaced...)) {
+		return k + size
+	}
+	tail := s[k:min(len(s), k+far)]
+	end := strings.IndexFunc(tail, func(r rune) bool { return pathEnd(r) || r == '|' && !cell })
+	cut := end < 0 && len(tail) == far
+	if end < 0 {
+		end = len(tail)
+	}
+	// What shows that more of the address follows.
+	more := strings.IndexByte(tail[:end], '=')
+	if at := pathSyntax.FindStringIndex(tail[:end]); !cell && at != nil {
+		more = at[0]
+	}
+	switch {
+	case more >= 0:
+		return k + more + 1
+	case cut:
+		return k + far
+	}
+	return 0
 }
 
 // userinfoByte reports a byte of the user information before a typed host.
@@ -257,6 +392,8 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		for u := h; u < len(s); u++ {
 			if s[u] == '@' {
 				h = u + 1
+			} else if e := placeholderEnd(s, u); e > 0 {
+				u = e - 1
 			} else if !userinfoByte(s[u]) {
 				break
 			}
@@ -268,20 +405,30 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		if c < 0 {
 			return none, false
 		}
-		if _, err := netip.ParseAddr(s[h+1 : h+c]); err != nil {
-			return none, false // a placeholder in brackets
+		j = h
+		if _, err := netip.ParseAddr(s[h+1 : h+c]); err == nil {
+			j = h + c + 1
 		}
-		j = h + c + 1
 	} else {
 		j = h + hostLength(s[h:])
 	}
-	if strings.Trim(s[h:j], ".-_%") == "" || p.partOfName(s[h:], j-h) {
+	own := false // the host itself is not shown
+	if n, unreadable := p.placeholderHost(s[h:], j-h); unreadable {
+		return none, false
+	} else if h+n > j {
+		j, own = h+n, true
+	}
+	if strings.Trim(s[h:j], ".-_%") == "" {
 		return none, false
 	}
 	if www {
 		if name, ok := mapHost(s[h:j]); ok && strings.Count(name, ".") < 2 {
 			return none, false
 		}
+	}
+	if j < len(s) && strings.IndexByte(`:/?#\`, s[j]) >= 0 {
+		kind := p.hostKind(strings.Trim(s[h:j], "[]"))
+		own = own || kind == hostApp || kind == hostCompany
 	}
 	end := j
 	if end < len(s) && s[end] == ':' {
@@ -292,8 +439,12 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		if k > end+1 || (k < len(s) && s[k] == '/') {
 			end = k
 		}
+		if own && (end == j || end < len(s) && placeholderEnd(s, end) > 0) {
+			end = max(end, placeholderPort(s, j+1))
+		}
 	}
 	if end < len(s) && strings.IndexByte(`/?#\`, s[end]) >= 0 {
+		known := 0 // up to where the path of an own host is known to go
 		for from, k := end, end; k < len(s); {
 			r, size := utf8.DecodeRuneInString(s[k:])
 			if pathEnd(r) {
@@ -304,6 +455,11 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 				_, bound := slices.BinarySearch(bounds, k)
 				if (bound || strings.IndexByte(",;|", s[k-1]) >= 0) && addressPrefix(s, k) > 0 {
 					break
+				}
+				if own && k >= known {
+					if known = pathGoesOn(s, k); known == 0 {
+						break
+					}
 				}
 			}
 			k += size
@@ -328,8 +484,11 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 	if www {
 		url = "http://" + url
 	}
-	if !p.keepsTypedURL(url) {
+	if own {
 		return typedAddress{end, true}, true
+	}
+	if !p.keepsTypedURL(url) {
+		return typedAddress{h + p.carrierEnd(s[h:end], j-h), true}, true
 	}
 	j = min(j, end)
 	// Text of a script without spaces written against an internal host.
@@ -354,6 +513,30 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		}
 	}
 	return typedAddress{end, false}, true
+}
+
+// carrierEnd is where an address that carries an internal one ends, s being the
+// address from its host on and from the end of that host. Text against its path
+// is left only when all of the internal address is before it.
+func (p trustLinkPolicy) carrierEnd(s string, from int) int {
+	known := from + 1
+	for k := range s {
+		if k < known {
+			continue
+		}
+		if known = pathGoesOn(s, k); known > 0 {
+			continue
+		}
+		tail := s[k:]
+		if strings.Contains(tail, "//") || strings.Contains(strings.ToLower(tail), "www.") || p.carriesInternal(tail) {
+			return len(s)
+		}
+		if !p.keepsTypedURL("//" + s[:k]) {
+			return k
+		}
+		return len(s)
+	}
+	return len(s)
 }
 
 // internalAddresses are the byte ranges of the URLs in s that are not shown to
@@ -493,7 +676,31 @@ func oneReading(dest string) (*url.URL, bool) {
 	return u, true
 }
 
-// decodeMarkdown reads a link destination or text as goldmark's renderer does.
+// decodeText reads text, or the title of an image, as goldmark writes it: in one
+// pass, where decodeMarkdown takes several and reads a number that begins with a
+// zero as octal. The writer itself is used, and its escapes are undone.
+func decodeText(b []byte) []byte {
+	if !bytes.ContainsAny(b, "&\\\x00") {
+		return b
+	}
+	var buf bytes.Buffer
+	w := bufio.NewWriter(&buf)
+	// A NUL ends an address; the writer would make a sign of it that does not.
+	// What is written back is rendered, which replaces it then.
+	for i, part := range bytes.Split(b, []byte{0}) {
+		if i > 0 {
+			_ = w.WriteByte(0)
+		}
+		html.DefaultWriter.Write(w, part)
+	}
+	_ = w.Flush()
+	return []byte(writerEscapes.Replace(buf.String()))
+}
+
+// writerEscapes undoes the escapes the writer makes; it writes no others.
+var writerEscapes = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`)
+
+// decodeMarkdown reads a link destination as goldmark's renderer does.
 func decodeMarkdown(b []byte) []byte {
 	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(b)))
 }
@@ -503,18 +710,43 @@ func (p trustLinkPolicy) holdsAddress(s string) bool {
 	return s != "" && (len(p.internalAddresses(s)) > 0 || p.carriesInternal(s))
 }
 
+// trustAngled is raw HTML that may be a placeholder, and trustTextTags are the
+// tags that are none: text of its own follows them.
+var (
+	trustAngled   = regexp.MustCompile(`^<([A-Za-z][0-9A-Za-z_-]*)>$`)
+	trustTextTags = map[string]bool{
+		"a": true, "abbr": true, "b": true, "big": true, "br": true, "center": true, "cite": true, "code": true, "del": true, "div": true,
+		"em": true, "font": true, "i": true, "img": true, "ins": true, "kbd": true, "li": true, "mark": true, "p": true, "pre": true, "q": true,
+		"s": true, "samp": true, "small": true, "span": true, "strike": true, "strong": true, "sub": true, "sup": true, "td": true, "th": true,
+		"tr": true, "tt": true, "u": true, "var": true, "wbr": true,
+	}
+)
+
 // dropAddresses removes, in place, every address that is not shown from the
 // text under root, as an internal autolink is removed. An address may be split
 // over several styled runs, so adjacent ones are read together; the text of a
 // link or image is read by itself. Code is left as written.
 func (p trustLinkPolicy) dropAddresses(root ast.Node, src []byte) {
+	p.dropFrom(root, src, dropAll)
+}
+
+// dropScope says which addresses dropFrom removes.
+type dropScope int
+
+const (
+	dropAll    dropScope = iota
+	dropJoined           // only one that goes over several texts, as when a link between them has become text
+	dropLinked           // only one of this application that goes on in the text of a link
+)
+
+func (p trustLinkPolicy) dropFrom(root ast.Node, src []byte, scope dropScope) {
 	var run []ast.Node // adjacent text
 	read := func(n ast.Node) string {
 		switch n := n.(type) {
 		case *ast.Text:
 			v := n.Segment.Value(src)
 			if !n.IsRaw() {
-				v = decodeMarkdown(v)
+				v = decodeText(v)
 			}
 			if n.SoftLineBreak() || n.HardLineBreak() {
 				return string(v) + "\n"
@@ -522,6 +754,8 @@ func (p trustLinkPolicy) dropAddresses(root ast.Node, src []byte) {
 			return string(v)
 		case *ast.String:
 			return string(n.Value)
+		case *ast.RawHTML:
+			return string(n.Segments.Value(src))
 		}
 		return ""
 	}
@@ -541,6 +775,18 @@ func (p trustLinkPolicy) dropAddresses(root ast.Node, src []byte) {
 		}
 		s := b.String()
 		drop := p.internalAddresses(s, starts...)
+		if scope != dropAll {
+			own := p
+			own.appHostsOnly = true
+			drop = slices.DeleteFunc(drop, func(d [2]int) bool {
+				next, _ := slices.BinarySearch(starts, d[0]+1)
+				if next == len(starts) || starts[next] >= d[1] {
+					return true
+				}
+				// Before the host of www. there is no //.
+				return scope == dropLinked && !own.carriesInternal("//"+s[d[0]:d[1]])
+			})
+		}
 		start, next := 0, 0 // next is the first range not yet behind us
 		for i, n := range run {
 			end := ends[i]
@@ -567,14 +813,27 @@ func (p trustLinkPolicy) dropAddresses(root ast.Node, src []byte) {
 	}
 	var walk func(ast.Node)
 	walk = func(n ast.Node) {
-		switch n.(type) {
+		switch n := n.(type) {
 		case *ast.Text, *ast.String:
 			run = append(run, n)
+			return
+		case *ast.RawHTML:
+			// A placeholder typed without a backslash, as in host:<port>.
+			if name := trustAngled.FindSubmatch(n.Segments.Value(src)); name != nil && !trustTextTags[strings.ToLower(string(name[1]))] {
+				run = append(run, n)
+				return
+			}
+			flush()
 			return
 		case *ast.CodeSpan, *trustCode, *trustPre:
 			flush()
 			return
 		case *ast.Emphasis, *extast.Strikethrough:
+		case *ast.Link:
+			if scope != dropLinked {
+				flush()
+				defer flush()
+			}
 		default:
 			flush()
 			defer flush()
@@ -632,13 +891,36 @@ type trustLinkify struct {
 // which was judged whole and is not internal.
 const trustWholeAttr = "trust-whole"
 
-// trustJudged is the last address judged, so that each stretch of a text is
-// read once however often an address seems to begin in it.
-var trustJudged = parser.NewContextKey()
+// trustJudged is the last address judged, and trustListed the last list of
+// them, so that each stretch of a text is read once however often an address
+// seems to begin in it.
+var trustJudged, trustListed = parser.NewContextKey(), parser.NewContextKey()
 
 type judgedAddress struct {
 	start, end int // offsets in the source
 	internal   bool
+}
+
+// addressList is a run of addresses typed against each other, up to the first
+// internal one: keep is where the last one before that ends, end where the
+// internal one begins or, when there is none (keep is 0), where the run ends.
+type addressList struct{ start, keep, end int }
+
+// list reads the addresses in s from the one that ends at whole on, s being the
+// source from at.
+func (l trustLinkify) list(s string, at, whole int) addressList {
+	keep, i := whole, whole
+	for i < len(s) && strings.IndexByte(" \t\r\n<", s[i]) < 0 {
+		a, ok := l.policy.addressAt(s, i, nil)
+		if a.internal {
+			return addressList{at, at + keep, at + i}
+		}
+		if ok {
+			keep = a.end
+		}
+		i = max(i+1, a.end)
+	}
+	return addressList{at, 0, at + i}
 }
 
 func (l trustLinkify) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
@@ -656,27 +938,33 @@ func (l trustLinkify) Parse(parent ast.Node, block text.Reader, pc parser.Contex
 	if n := linkAhead(block, pc); n > 0 {
 		block, line = cutReader{block, n}, line[:n]
 	}
-	whole := 0 // where the address judged here ends, when it is not internal
+	whole := false // the address judged here is not internal
 	if !known && len(line) > skip {
-		if a, ok := l.policy.addressAt(util.BytesToReadOnlyString(line[skip:]), 0, nil); ok {
+		s := util.BytesToReadOnlyString(line[skip:])
+		if addressPrefix(s, 0) > 0 {
+			// A tag ends the address here; its text is read later.
+			if i := strings.IndexByte(s[:min(len(s), trustMaxAddress)], '<'); i >= 0 {
+				s = s[:i]
+			}
+		}
+		if a, ok := l.policy.addressAt(s, 0, nil); ok {
 			pc.Set(trustJudged, judgedAddress{at, at + a.end, a.internal})
 			if a.internal {
 				return nil
 			}
-			whole = a.end
+			whole = true
+			if list, _ := pc.Get(trustListed).(addressList); at < list.start || at >= list.end {
+				pc.Set(trustListed, l.list(s, at, a.end))
+			}
 		}
 	}
+	// linkify takes a list of addresses for one: it ends before an internal one.
+	if list, _ := pc.Get(trustListed).(addressList); list.keep > at && at >= list.start && list.keep-segment.Start < len(line) {
+		n := list.keep - segment.Start
+		block, line = cutReader{block, n}, line[:n]
+	}
 	node := l.InlineParser.Parse(parent, block, pc)
-	if link, ok := node.(*ast.AutoLink); ok && whole > 0 {
-		// It may hold more addresses than the one judged.
-		s, n := util.BytesToReadOnlyString(line[skip:]), len(link.Label(block.Source()))
-		for i := whole; i < n; {
-			a, _ := l.policy.addressAt(s, i, nil)
-			if a.internal {
-				return node
-			}
-			i = max(i+1, a.end)
-		}
+	if link, ok := node.(*ast.AutoLink); ok && whole {
 		link.SetAttributeString(trustWholeAttr, true)
 	}
 	return node
@@ -763,7 +1051,7 @@ func linkAhead(block text.Reader, pc parser.Context) int {
 	}
 	// linkify takes only an address with a dot in its host.
 	prefix := addressPrefix(util.BytesToReadOnlyString(addr), 0)
-	if prefix == 0 || bytes.IndexByte(addr[:max(0, bytes.IndexByte(addr, '['))], '.') < 0 {
+	if prefix == 0 || bytes.IndexByte(addr[:max(0, bytes.IndexByte(addr[:min(len(addr), trustMaxAddress)], '['))], '.') < 0 {
 		return 0
 	}
 	// The address cannot go past a space. The length looked at is bounded: a

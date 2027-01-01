@@ -350,8 +350,7 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 		// Only the address goes.
 		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
 		{"https://isms.test/risks/1—after dash", "—after dash"},
-		// A bar belongs to the path: all of it goes.
-		{"https://isms.test/risks/1|Approved|2026-01-01", ""},
+		{"https://isms.test/risks/1|Approved|2026-01-01", "|Approved|2026-01-01"},
 		{"https://isms.test|Approved|2026-01-01", "|Approved|2026-01-01"},
 		{"https://isms.test—our app", "—our app"},
 		{"https://isms.test、次に", "、次に"},

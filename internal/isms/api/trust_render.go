@@ -42,8 +42,8 @@ import (
 //     company or on one machine. An external address that carries an internal
 //     one counts as internal;
 //   - an internal address is also removed from text, from the text of a link
-//     that stays and from alt text, and a title holding one is left out. Code
-//     is left as written;
+//     that stays, also where it begins before the link, and from alt text, and
+//     a title holding one is left out. Code is left as written;
 //   - a written address (autolink) is its own text: an email address stays a
 //     mailto link, and any other external one that is no link stays readable.
 //     An internal address stays hidden.
@@ -142,6 +142,12 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			shown = append(shown, l)
 		}
 	}
+	for i, n := range nodes {
+		if l, ok := n.(*ast.AutoLink); ok && t.policy.goesOnEscaped(l, src) {
+			l.Parent().ReplaceChild(l.Parent(), l, rawString(string(l.Label(src))))
+			nodes[i] = &ast.AutoLink{} // nothing is left to judge
+		}
+	}
 	t.policy.dropAddresses(doc, src)
 	for _, n := range nodes {
 		if n.Parent() == nil {
@@ -155,7 +161,7 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			}
 			dest = trimAddress(dest)
 			// The title of a link is written as it is, that of an image decoded.
-			if t.policy.holdsAddress(string(n.Title)) || t.policy.holdsAddress(string(decodeMarkdown(n.Title))) {
+			if t.policy.holdsAddress(string(n.Title)) || t.policy.holdsAddress(string(decodeText(n.Title))) {
 				n.Title = nil
 			}
 			switch kind, docID := t.policy.classify(string(dest)); kind {
@@ -181,7 +187,7 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			// goldmark's image renderer decodes the destination: this makes it
 			// write the value checked here.
 			n.Destination = bytes.ReplaceAll(dest, []byte("&"), []byte("&amp;"))
-			if t.policy.holdsAddress(string(decodeMarkdown(n.Title))) {
+			if t.policy.holdsAddress(string(decodeText(n.Title))) {
 				n.Title = nil
 			}
 		case *ast.AutoLink:
@@ -211,11 +217,61 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			}
 		}
 	}
+	// A link that became text may join the text around it to an address, and a
+	// reader sees one that goes on in the text of a link that stays.
+	if len(nodes) > 0 {
+		for _, n := range nodes {
+			if l, ok := n.(*ast.AutoLink); ok && l.Parent() != nil && t.policy.goesOnInLink(l, src) {
+				l.Parent().ReplaceChild(l.Parent(), l, rawString(string(l.Label(src))))
+			}
+		}
+		t.policy.dropFrom(doc, src, dropJoined)
+		t.policy.dropFrom(doc, src, dropLinked)
+	}
 	for _, l := range slices.Backward(shown) {
 		if l.Parent() != nil && !hasContent(l, src) && !t.policy.showTitle(l) {
 			unwrapNode(l)
 		}
 	}
+}
+
+// goesOnEscaped reports that an autolink is only the start of an internal
+// address, the rest of which is written with escapes that linkify does not read.
+func (p trustLinkPolicy) goesOnEscaped(l *ast.AutoLink, src []byte) bool {
+	next, ok := l.NextSibling().(*ast.Text)
+	if !ok || l.AutoLinkType == ast.AutoLinkEmail {
+		return false
+	}
+	v := next.Segment.Value(src)
+	if len(v) == 0 || (v[0] != '&' && v[0] != '\\') {
+		return false
+	}
+	label := string(l.Label(src))
+	a, ok := p.addressAt(label+string(decodeText(v)), 0, nil)
+	return ok && a.internal && a.end > len(label)
+}
+
+// goesOnInLink reports that an autolink is only the start of an address of this
+// application, which goes on in the text of a link, or of a former one.
+func (p trustLinkPolicy) goesOnInLink(l *ast.AutoLink, src []byte) bool {
+	next := l.NextSibling()
+	for next != nil && next.Type() == ast.TypeInline && next.HasChildren() {
+		next = next.FirstChild()
+	}
+	var more string
+	switch n := next.(type) {
+	case *ast.Text:
+		more = string(decodeText(n.Segment.Value(src)))
+	case *ast.String:
+		more = string(n.Value)
+	}
+	if more == "" || l.AutoLinkType == ast.AutoLinkEmail {
+		return false
+	}
+	label := string(l.Label(src))
+	a, ok := p.addressAt(label+more, 0, nil)
+	p.appHostsOnly = true
+	return ok && a.internal && a.end > len(label) && p.carriesInternal("//"+(label + more)[:a.end])
 }
 
 // showTitle gives a link to a published document, which showed nothing but an

@@ -347,7 +347,7 @@ func TestTrustLinkPolicyHostBoundary(t *testing.T) {
 	}
 }
 
-// Without hosts, as on the manager screens, nothing is an own address and
+// Without hosts nothing is an own address and
 // company-only ones still are.
 func TestTrustLinkPolicyZeroValue(t *testing.T) {
 	got, err := renderTrustMarkdown([]byte("[a](https://isms.test/x) [b](http://localhost/SECRET) [c](/documents/SECRET) https://e.example/a//x"), trustLinkPolicy{})
@@ -475,6 +475,7 @@ func oracleShown(h string) string {
 		}
 		tok := z.Token()
 		switch {
+		case kind == xhtml.CommentToken: // not seen: the text around it is one
 		case kind == xhtml.TextToken && code == 0:
 			b.WriteString(tok.Data)
 		case tok.Data == "code" && kind == xhtml.StartTagToken:
@@ -544,7 +545,7 @@ func oracleTyped(text string) string {
 		case "company host":
 			// A browser takes these signs for part of the name, which is
 			// then not this short one.
-			if !strings.ContainsRune("=+~$&!*{}'(),;`", next) {
+			if !strings.ContainsRune("=+~$&!*{}'(),;`[<", next) {
 				return text[at[0]:at[1]] + host
 			}
 		}
@@ -597,6 +598,8 @@ func FuzzTrustLinks(f *testing.F) {
 	f.Add("/risks/R-1", "a b", uint8(0), "(https://ext.example/ok)")
 	for _, typed := range []string{
 		`("https://isms.test/x")`, "Links:HTTPS://isms.test./x", "a、https://isms.test", "http://intranet/文書", "http://192.168.1.10上の",
+		"https://s3.{region}.amazonaws.com/b", "https://app-<env>.isms.test/x", "http://app<env>.example.com", `https://isms.test:\<port\>/risks/R-1`, "https://isms.test/risks/1を参照|Approved",
+		"https://a.example/x,http://localhost:3000/cb,https://b.example", "https://trust.acme&#046;example/x", "It&#039;s at https://isms.test/x",
 		"https://web.archive.org/web/2020/https://bücher.example/x", "https://ext.example/?q=grc.isms.test/x", "_http://foo_http://a.b/_",
 		"https://login.example/?scope=api://1234/.default", "https://e.example/a[note](see below)", "WWW.ISMS.test",
 	} {

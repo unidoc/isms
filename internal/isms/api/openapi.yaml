@@ -944,8 +944,9 @@ paths:
         may read it (public for anyone; gated as for documents) and carries its parsed
         content (`items`, `entries` or `notices`) from the newest approved version of
         its document that parses for the kind. A viewer who may not read it, a document
-        with no approved version or none that parses, and a retired or deleted document
-        all give no row at all, not even a title. A certification's `url`, `file_name` and `file_size` are included
+        with no approved version or none that parses, a version of which the rules for
+        internal links leave nothing (an older one is not used instead), and a retired
+        or deleted document all give no row at all, not even a title. A certification's `url`, `file_name` and `file_size` are included
         only when the viewer may read it: at `public` for anyone, at `gated` with a
         valid visitor session cookie (`isms_trust_visitor`) for this organization and, when an NDA is set, an accepted or skipped NDA (`/trust/{slug}/nda`). The list is empty (`[]`) when nothing is published. The 404, 429 and
         500 responses and caching are as for `/trust/{slug}`.
@@ -6451,7 +6452,7 @@ components:
             document_status: { type: string, description: Status of the document at HEAD; empty when unreadable or deleted. }
             served_version:
               type: [object, 'null']
-              description: The version the parsed content visitors get comes from (the newest approved version that parses); null when none.
+              description: The version the parsed content visitors get comes from (the newest approved version that parses); null when none, and when the rules for internal links leave nothing of that version.
               required: [version, approved_at, content_hash]
               properties:
                 version: { type: string }

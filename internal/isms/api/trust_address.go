@@ -157,6 +157,12 @@ func asciiAlnum(r rune) bool {
 	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }
 
+// fullwidthAlnum reports a fullwidth digit or Latin letter, which a browser
+// reads as the plain one.
+func fullwidthAlnum(r rune) bool {
+	return r >= '０' && r <= '９' || r >= 'Ａ' && r <= 'Ｚ' || r >= 'ａ' && r <= 'ｚ'
+}
+
 // hostLength is how far the host name at the start of s goes. One of the
 // dotVariants belongs to it only with more of the name behind it.
 func hostLength(s string) int {
@@ -165,14 +171,55 @@ func hostLength(s string) int {
 			continue
 		}
 		if strings.ContainsRune(dotVariants, r) {
-			next, _ := utf8.DecodeRuneInString(s[i+utf8.RuneLen(r):])
-			if asciiAlnum(next) || (next >= '0' && next <= 'z') {
+			rest := s[i+utf8.RuneLen(r):]
+			next, _ := utf8.DecodeRuneInString(rest)
+			if asciiAlnum(next) || fullwidthAlnum(next) && !beginsSentence(rest) {
 				continue
 			}
 		}
 		return i
 	}
 	return len(s)
+}
+
+// beginsSentence reports that the word at the start of s, which begins with
+// fullwidth letters, goes on in a script written without spaces: text behind a
+// full stop, for no name is written like that.
+func beginsSentence(s string) bool {
+	for _, r := range s {
+		if unicode.In(r, unspaced...) {
+			return true
+		}
+		if !hostRune(r) || r == '.' {
+			break
+		}
+	}
+	return false
+}
+
+// hostLength is the function of that name, except that an internal host ends at
+// one of the dotVariants: a sentence begins there more often than another name.
+// One name alone does not, for it may be the start of any host.
+func (p trustLinkPolicy) hostLength(s string) int {
+	n := hostLength(s)
+	for i, r := range s[:min(n, 255)] { // the longest name there is
+		if !strings.ContainsRune(dotVariants, r) {
+			continue
+		}
+		switch p.hostKind(s[:i]) {
+		case hostApp:
+			return i
+		case hostCompany:
+			// The first parts of an IPv4 address are not all of it.
+			name, _ := mapHost(s[:i])
+			_, err := netip.ParseAddr(name)
+			dot := strings.LastIndexByte(name, '.')
+			if err == nil || dot >= 0 && !(name[dot+1] >= '0' && name[dot+1] <= '9') {
+				return i
+			}
+		}
+	}
+	return n
 }
 
 // placeholderEnd is where a placeholder in brackets at s[i:] ends, 0 when none
@@ -293,8 +340,11 @@ var unspaced = []*unicode.RangeTable{
 	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Bopomofo, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
 }
 
-// pathSyntax is what shows that a path goes on behind a word.
-var pathSyntax = regexp.MustCompile(`[/=\\]|[.?#&%_-][0-9A-Za-z]`)
+// pathSyntax is what shows that a path goes on behind a word: a slash that is
+// not one of a date or fraction, a query, or the extension of a file, at the end
+// or behind a letter that is not ASCII. Dates, decimals and the like are text.
+var pathSyntax = regexp.MustCompile(`[=\\]|[^0-9]/|/(?:[^0-9]|$)|\?[0-9A-Za-z%]|` +
+	`[^\x00-\x7f]\.[A-Za-z][0-9A-Za-z]{1,4}(?:[^0-9A-Za-z]|$)|\.[A-Za-z][0-9A-Za-z]{1,4}[^0-9A-Za-z]*$`)
 
 // pathGoesOn reads the path of an address at s[k:]. It returns 0 when text
 // written against the path begins there: a cell sign, or a word of a script
@@ -410,7 +460,7 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 			j = h + c + 1
 		}
 	} else {
-		j = h + hostLength(s[h:])
+		j = h + p.hostLength(s[h:])
 	}
 	own := false // the host itself is not shown
 	if n, unreadable := p.placeholderHost(s[h:], j-h); unreadable {
@@ -491,8 +541,9 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		return typedAddress{h + p.carrierEnd(s[h:end], j-h), true}, true
 	}
 	j = min(j, end)
-	// Text of a script without spaces written against an internal host.
-	if k := strings.IndexFunc(s[h:j], func(r rune) bool { return r >= utf8.RuneSelf }); k > 0 {
+	// Text of a script without spaces written against an internal host. What
+	// follows a full stop here is more of the name, see hostLength.
+	if k := strings.IndexFunc(s[h:j], func(r rune) bool { return r >= utf8.RuneSelf }); k > 0 && strings.IndexAny(s[h+k:j], dotVariants) != 0 {
 		prefix, rest := s[h:h+k], s[h+k:j]
 		if !strings.HasSuffix(prefix, ".") && !strings.ContainsFunc(rest, func(r rune) bool { return r == '.' || asciiAlnum(r) }) {
 			if kind := p.hostKind(prefix); kind == hostApp || kind == hostCompany {
@@ -585,6 +636,7 @@ func (p trustLinkPolicy) namesInternal(s string) bool {
 		s = before + "://" + strings.ReplaceAll(after, "_", "/")
 	}
 	s = shortScheme.ReplaceAllString(s, "${1}+://$2")
+	query := strings.IndexAny(s, "?#")
 	for at := 0; ; at++ {
 		i := strings.Index(s[at:], "//")
 		if i < 0 {
@@ -596,33 +648,61 @@ func (p trustLinkPolicy) namesInternal(s string) bool {
 		for at+1 < len(s) && s[at+1] == '/' {
 			at++
 		}
-		authority := s[at+1:]
-		if end := strings.IndexAny(authority, "/?# "); end >= 0 {
-			authority = authority[:end]
+		authority, path := s[at+1:], false
+		value := len(authority) // in a query these signs end it; in a path they are user info
+		for end := 0; end < len(authority); end++ {
+			if e := placeholderEnd(authority, end); e > 0 {
+				end = e - 1
+			} else if strings.IndexByte("/?# ", authority[end]) >= 0 {
+				path = authority[end] == '/'
+				authority = authority[:end]
+			} else if end < value && query >= 0 && at > query && strings.IndexByte("&;,|+\"'", authority[end]) >= 0 {
+				value = end
+			}
 		}
+		value = min(value, len(authority))
 		// The host is at the start, or after an @ of user info.
-		for {
-			host := authority
+		for from := 0; ; {
+			rest := authority[from:]
+			if from <= value {
+				rest = authority[from:value]
+			}
+			host := rest
 			if v6, ok := strings.CutPrefix(host, "["); ok {
 				host, _, _ = strings.Cut(v6, "]")
 			} else {
-				host = host[:hostLength(host)]
+				host = host[:p.hostLength(host)]
+			}
+			named := host
+			if n := len(host); n < len(rest) && strings.IndexByte("{[<$", rest[n]) >= 0 {
+				if end, unreadable := p.placeholderHost(rest, n); unreadable {
+					named = ""
+				} else if end > n {
+					named, _ = p.placeholderName(rest, n)
+				}
 			}
 			// What an @ follows at once is user information, not a host.
 			user := false
-			if before, _, ok := strings.Cut(authority[len(host):], "@"); ok {
+			if before, _, ok := strings.Cut(rest[len(host):], "@"); ok {
 				user = strings.IndexFunc(before, func(r rune) bool { return r >= utf8.RuneSelf || !userinfoByte(byte(r)) }) < 0
 			}
-			if host = strings.TrimRight(host, "_"); host != "" {
-				kind := p.hostKind(host)
-				if kind == hostApp || (kind == hostCompany && web && !user && !p.appHostsOnly) {
+			if named = strings.TrimRight(named, "_"); named != "" {
+				kind := p.hostKind(named)
+				if from > value {
+					// Another value: an email address or a handle, unless a path
+					// of this application follows.
+					if kind == hostApp && path && (len(host) == len(rest) || rest[len(host)] == ':') {
+						return true
+					}
+				} else if kind == hostApp || (kind == hostCompany && web && !user && !p.appHostsOnly) {
 					return true
 				}
 			}
-			var more bool
-			if _, authority, more = strings.Cut(authority, "@"); !more {
+			next := strings.IndexByte(authority[from:], '@')
+			if next < 0 {
 				break
 			}
+			from += next + 1
 		}
 	}
 	if _, query, ok := strings.Cut(s, "?"); ok {
@@ -653,10 +733,10 @@ func (p trustLinkPolicy) keepsTypedURL(u string) bool {
 }
 
 // oneReading parses dest, refusing the addresses a browser reads differently:
-// backslashes are slashes to it, it drops tabs and line breaks, and an http or
+// backslashes before the query are slashes to it, it drops tabs and line breaks, and an http or
 // scheme-relative address without a host takes one from the path.
 func oneReading(dest string) (*url.URL, bool) {
-	if strings.Contains(dest, `\`) || strings.ContainsFunc(dest, unicode.IsControl) {
+	if i := strings.IndexAny(dest, `\?#`); i >= 0 && dest[i] == '\\' || strings.ContainsFunc(dest, unicode.IsControl) {
 		return nil, false
 	}
 	u, err := url.Parse(dest)

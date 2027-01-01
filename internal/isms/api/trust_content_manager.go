@@ -311,11 +311,7 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 			if err != nil {
 				return trustInternalError(c, "resolving served version", err)
 			}
-			classes := []string{head.Classification}
-			if res.Served != nil {
-				classes = append(classes, res.Served.Classification)
-			}
-			if cls := sensitiveTrustClassification(classes...); cls != "" {
+			if cls := sensitiveTrustClassification(head.Classification, res.classification()); cls != "" {
 				return apiError(http.StatusConflict, CodeTrustClassificationConfirm, Value(cls))
 			}
 		}

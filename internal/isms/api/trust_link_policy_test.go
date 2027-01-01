@@ -602,6 +602,8 @@ func FuzzTrustLinks(f *testing.F) {
 		"https://a.example/x,http://localhost:3000/cb,https://b.example", "https://trust.acme&#046;example/x", "It&#039;s at https://isms.test/x",
 		"https://web.archive.org/web/2020/https://bücher.example/x", "https://ext.example/?q=grc.isms.test/x", "_http://foo_http://a.b/_",
 		"https://login.example/?scope=api://1234/.default", "https://e.example/a[note](see below)", "WWW.ISMS.test",
+		"https://isms。ｔｅｓｔ/x", "https://isms.test。ＩＳＯ担当", "https://ext.example/?u=https://a.example&c@isms.test/x", "https://ext.example/?u=https://app-{env}.isms.test/x",
+		"https://isms.test/risks/1を2027-01-15まで", `https://ext.example/?p=C:\docs`,
 	} {
 		f.Add(typed, "x", uint8(3), "")
 		f.Add("https://other.example", typed, uint8(0), "")

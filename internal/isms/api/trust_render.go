@@ -70,6 +70,8 @@ type trustLinkPolicy struct {
 	mapped    bool
 	// appHostsOnly leaves company hosts out of what an address carries.
 	appHostsOnly bool
+	// keepAll leaves every address in the text; see trustEmptiedByPolicy.
+	keepAll bool
 }
 
 const trustDocAttr = "data-trust-document"
@@ -135,6 +137,16 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 	for _, n := range breaks {
 		replaceBreak(n)
 	}
+	if t.policy.keepAll {
+		for _, n := range nodes {
+			if i, ok := n.(*ast.Image); ok {
+				if kind, _ := t.policy.classify(string(trimAddress(decodeMarkdown(i.Destination)))); kind != destKeep {
+					unwrapNode(i)
+				}
+			}
+		}
+		return
+	}
 	// Links that show something now: one that loses all of it goes.
 	var shown []*ast.Link
 	for _, n := range nodes {
@@ -186,7 +198,7 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 			}
 			// goldmark's image renderer decodes the destination: this makes it
 			// write the value checked here.
-			n.Destination = bytes.ReplaceAll(dest, []byte("&"), []byte("&amp;"))
+			n.Destination = bytes.ReplaceAll(bytes.ReplaceAll(dest, []byte("&"), []byte("&amp;")), []byte(`\`), []byte("%5C"))
 			if t.policy.holdsAddress(string(decodeText(n.Title))) {
 				n.Title = nil
 			}

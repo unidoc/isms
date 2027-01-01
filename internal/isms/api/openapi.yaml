@@ -944,8 +944,9 @@ paths:
         may read it (public for anyone; gated as for documents) and carries its parsed
         content (`items`, `entries` or `notices`) from the newest approved version of
         its document that parses for the kind. A viewer who may not read it, a document
-        with no approved version or none that parses, and a retired or deleted document
-        all give no row at all, not even a title. A certification's `url`, `file_name` and `file_size` are included
+        with no approved version or none that parses, a version of which the rules for
+        internal links leave nothing (an older one is not used instead), and a retired
+        or deleted document all give no row at all, not even a title. A certification's `url`, `file_name` and `file_size` are included
         only when the viewer may read it: at `public` for anyone, at `gated` with a
         valid visitor session cookie (`isms_trust_visitor`) for this organization and, when an NDA is set, an accepted or skipped NDA (`/trust/{slug}/nda`). The list is empty (`[]`) when nothing is published. The 404, 429 and
         500 responses and caching are as for `/trust/{slug}`.
@@ -1052,7 +1053,13 @@ paths:
         break, and a table as the document editor saves it, which is rebuilt
         as a plain table without its colours and widths), and internal links are
         reduced to their text, except a link to another published document, which
-        becomes `<a data-trust-document="<id>">` with no `href`. A written email
+        becomes `<a data-trust-document="<id>">` with no `href` (its text is that
+        document's title when it showed only an address). Internal means
+        this application, or a host that only works inside a company or on one
+        machine. An external address that carries an internal one, or one a
+        browser would read differently, is also reduced to its text. Internal
+        addresses are removed from text, link text and alt text, and a title
+        holding one is left out; code is left as written. A written email
         address is a `mailto:` link; any other written external address that is
         no link is plain text; an internal one, or one that cannot be read for
         sure, is left out. Returns the fixed
@@ -6176,7 +6183,7 @@ components:
             type: object
             required: [html, source]
             properties:
-              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except a plain `<br>` and an editor table, internal links reduced to text, a link to a published document as <a data-trust-document>). A bullet over 300 characters is sent without its editor tables; text still over 300, or a bullet that is only tables (no text and no image besides them), is cut at a word boundary and sent as escaped plain text ending in `...`." }
+              html: { type: string, description: "The bullet rendered like a document body (raw HTML dropped except a plain `<br>` and an editor table, internal links reduced to text and internal addresses removed as in a document body, a link to a published document as <a data-trust-document>). A bullet over 300 characters is sent without its editor tables; text still over 300, or a bullet that is only tables (no text and no image besides them), is cut at a word boundary and sent as escaped plain text ending in `...`." }
               source: { type: [object, 'null'], description: "The first link in the bullet to a published trust document; null when none.", required: [id, title], properties: { id: { type: string, format: uuid }, title: { type: string } } }
         entries:
           type: array
@@ -6445,7 +6452,7 @@ components:
             document_status: { type: string, description: Status of the document at HEAD; empty when unreadable or deleted. }
             served_version:
               type: [object, 'null']
-              description: The version the parsed content visitors get comes from (the newest approved version that parses); null when none.
+              description: The version the parsed content visitors get comes from (the newest approved version that parses); null when none, and when the rules for internal links leave nothing of that version.
               required: [version, approved_at, content_hash]
               properties:
                 version: { type: string }

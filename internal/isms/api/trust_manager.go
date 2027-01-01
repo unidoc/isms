@@ -294,9 +294,9 @@ func (s *Server) trustManagerItems(c echo.Context) ([]trustManagerItem, error) {
 		return rows[i].ID < rows[j].ID
 	})
 	out := make([]trustManagerItem, 0, len(rows))
-	var st *store.Store
+	var read trustManagerRead
 	for i := range rows {
-		row, err := s.trustManagerRow(c, orgID, &st, &rows[i])
+		row, err := s.trustManagerRow(c, orgID, &read, &rows[i])
 		if err != nil {
 			return nil, err
 		}
@@ -305,9 +305,49 @@ func (s *Server) trustManagerItems(c echo.Context) ([]trustManagerItem, error) {
 	return out, nil
 }
 
-// trustManagerRow builds one manager row. st is opened on first use and shared
-// across rows of one request.
-func (s *Server) trustManagerRow(c echo.Context, orgID int, st **store.Store, it *db.TrustCenterItem) (*trustManagerItem, error) {
+// trustManagerRead is what the manager rows of one request share, read on first
+// use.
+type trustManagerRead struct {
+	st     *store.Store
+	policy *trustLinkPolicy
+}
+
+// trustManagerPolicy is the link policy visitors get the content of the
+// organization with. What parses depends on it, so a manager is told of the
+// version visitors are served only when it is the same one.
+func (s *Server) trustManagerPolicy(c echo.Context, orgID int, read *trustManagerRead) (trustLinkPolicy, error) {
+	if read.policy != nil {
+		return *read.policy, nil
+	}
+	ctx := c.Request().Context()
+	org, err := s.db.GetOrganization(ctx, orgID)
+	if err != nil {
+		return trustLinkPolicy{}, err
+	}
+	rows, err := s.db.ListPublishedTrustCenterItems(ctx, orgID)
+	if err != nil {
+		return trustLinkPolicy{}, err
+	}
+	docs, _, err := s.trustServableItems(ctx, orgID, rows, nil, getUserEmail(c))
+	if err != nil {
+		return trustLinkPolicy{}, err
+	}
+	policy := s.trustLinkPolicyFor(org, docs)
+	read.policy = &policy
+	return policy, nil
+}
+
+// trustManagerServed is trustServedContent with the policy of trustManagerPolicy.
+func (s *Server) trustManagerServed(c echo.Context, orgID int, read *trustManagerRead, it *db.TrustCenterItem) (*trustContentResult, error) {
+	policy, err := s.trustManagerPolicy(c, orgID, read)
+	if err != nil {
+		return nil, err
+	}
+	return s.trustServedContent(c.Request().Context(), read.st, orgID, it.Reference, it.Kind, policy)
+}
+
+// trustManagerRow builds one manager row.
+func (s *Server) trustManagerRow(c echo.Context, orgID int, read *trustManagerRead, it *db.TrustCenterItem) (*trustManagerItem, error) {
 	row := &trustManagerItem{
 		ID: it.PublicID, Kind: it.Kind, Section: it.Section, AccessLevel: it.AccessLevel,
 		SortOrder: it.SortOrder, HiddenReason: it.HiddenReason, PublishedAt: it.PublishedAt.Unix(),
@@ -330,17 +370,17 @@ func (s *Server) trustManagerRow(c echo.Context, orgID int, st **store.Store, it
 		}
 	}
 	if it.Kind == db.TrustKindDocument || trustContentKind(it.Kind) {
-		if *st == nil {
+		if read.st == nil {
 			opened, err := s.storeForOrg(c.Request().Context(), orgID)
 			if err != nil {
 				return nil, trustInternalError(c, "opening repository", err)
 			}
-			*st = opened
+			read.st = opened
 		}
 		if it.Kind == db.TrustKindDocument {
-			row.Document = s.trustManagerDocumentFor(c, *st, orgID, it, row)
+			row.Document = s.trustManagerDocumentFor(c, read.st, orgID, it, row)
 		} else {
-			row.Content = s.trustManagerContentFor(c, *st, orgID, it, row)
+			row.Content = s.trustManagerContentFor(c, read, orgID, it, row)
 		}
 	}
 	return row, nil
@@ -468,31 +508,29 @@ func (s *Server) handlePatchTrustItem(c echo.Context) error {
 	if trustContentKind(it.Kind) && req.AccessLevel == db.TrustAccessRestricted {
 		return apiError(http.StatusBadRequest, CodeInvalidRequest)
 	}
-	var st *store.Store
+	var read trustManagerRead
 	if (it.Kind == db.TrustKindDocument || trustContentKind(it.Kind)) && req.AccessLevel == db.TrustAccessPublic &&
 		it.AccessLevel != db.TrustAccessPublic && !req.ConfirmClassification {
-		if st, err = s.storeForOrg(ctx, orgID); err != nil {
+		if read.st, err = s.storeForOrg(ctx, orgID); err != nil {
 			return trustInternalError(c, "opening repository", err)
 		}
-		head, err := s.trustDocumentHead(ctx, st, orgID, it.Reference)
+		head, err := s.trustDocumentHead(ctx, read.st, orgID, it.Reference)
 		if err != nil {
 			return trustInternalError(c, "reading document", err)
 		}
 		// The version that counts is the one visitors are served: for a card,
 		// FAQ or updates item the newest approved version that parses, not
 		// merely the newest approved one.
-		var served *trustServedVersion
+		classes := []string{head.Classification}
 		if trustContentKind(it.Kind) {
-			res, err := s.trustServedContent(ctx, st, orgID, it.Reference, it.Kind, trustLinkPolicy{})
+			res, err := s.trustManagerServed(c, orgID, &read, it)
 			if err != nil {
 				return trustInternalError(c, "resolving served version", err)
 			}
-			served = res.Served
-		} else if served, err = s.trustServed(ctx, st, orgID, it.Reference); err != nil {
+			classes = append(classes, res.classification())
+		} else if served, err := s.trustServed(ctx, read.st, orgID, it.Reference); err != nil {
 			return trustInternalError(c, "resolving served version", err)
-		}
-		classes := []string{head.Classification}
-		if served != nil {
+		} else if served != nil {
 			classes = append(classes, served.Classification)
 		}
 		if cls := sensitiveTrustClassification(classes...); cls != "" {
@@ -508,7 +546,7 @@ func (s *Server) handlePatchTrustItem(c echo.Context) error {
 	if it, err = s.db.GetTrustCenterItem(ctx, orgID, it.PublicID); err != nil {
 		return trustInternalError(c, "reading trust center item", err)
 	}
-	row, err := s.trustManagerRow(c, orgID, &st, it)
+	row, err := s.trustManagerRow(c, orgID, &read, it)
 	if err != nil {
 		return err
 	}

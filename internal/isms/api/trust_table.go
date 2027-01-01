@@ -1,13 +1,10 @@
 package api
 
 import (
-	"bytes"
-	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
@@ -36,7 +33,7 @@ const trustTableMaxSkipped = 5
 // that was not read after too many of those.
 const trustLeftOutAttr = "trust-left-out"
 
-type trustTableTransformer struct{ policy trustLinkPolicy }
+type trustTableTransformer struct{}
 
 func (t *trustTableTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
 	src := reader.Source()
@@ -114,7 +111,6 @@ func (t *trustTableTransformer) addBlocks(parent ast.Node, blocks []export.Block
 		switch b := b.(type) {
 		case export.Paragraph:
 			p := ast.NewParagraph()
-			t.policy.dropInternalURLs(b.Inlines)
 			addInlines(p, b.Inlines)
 			parent.AppendChild(parent, p)
 		case export.List:
@@ -188,8 +184,8 @@ func (t *trustTableTransformer) addTable(parent ast.Node, tb export.Table) {
 	}
 }
 
-// trustLiteralAttr marks a link from a table: its destination has been decoded
-// by the HTML parser already and must not be decoded again.
+// trustLiteralAttr marks a destination that is decoded already, by the HTML
+// parser or by the link transformer, and must not be decoded again.
 const trustLiteralAttr = "trust-literal"
 
 func addInlines(parent ast.Node, inlines []export.Inline) {
@@ -222,13 +218,8 @@ func addInlines(parent ast.Node, inlines []export.Inline) {
 			br.SetHardLineBreak(true)
 			parent.AppendChild(parent, br)
 		case export.Link:
-			dest := strings.TrimSpace(in.Href)
-			if !oneReading(dest) {
-				addInlines(parent, in.Inlines)
-				continue
-			}
 			l := ast.NewLink()
-			l.Destination = []byte(dest)
+			l.Destination = []byte(in.Href)
 			l.SetAttributeString(trustLiteralAttr, true)
 			addInlines(l, in.Inlines)
 			parent.AppendChild(parent, l)
@@ -242,203 +233,6 @@ func rawString(s string) *ast.String {
 	n := ast.NewString([]byte(s))
 	n.SetRaw(true)
 	return n
-}
-
-// oneReading refuses the addresses a browser reads differently from classify:
-// backslashes are slashes to it, and an http or scheme-relative address without
-// a host takes one from the path.
-func oneReading(dest string) bool {
-	if strings.Contains(dest, `\`) {
-		return false
-	}
-	u, err := url.Parse(dest)
-	if err != nil {
-		return false
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-		return u.Host != ""
-	case "":
-		return !strings.HasPrefix(dest, "//") || u.Host != ""
-	}
-	return true
-}
-
-// keepsLink reports whether a table link to href stays a link.
-func (p trustLinkPolicy) keepsLink(href string) bool {
-	dest := strings.TrimSpace(href)
-	if !oneReading(dest) {
-		return false
-	}
-	kind, docID := p.classify(dest)
-	if kind == destDocument {
-		_, ok := p.Docs[docID]
-		return ok
-	}
-	return kind == destKeep
-}
-
-// trustLinkifier reads text with goldmark's linkify and nothing else, so the
-// addresses found in typed cell text are the ones found in a paragraph.
-var trustLinkifier = parser.NewParser(
-	parser.WithBlockParsers(util.Prioritized(parser.NewParagraphParser(), 100)),
-	parser.WithInlineParsers(util.Prioritized(extension.NewLinkifyParser(), 999)),
-)
-
-// internalAddresses are the byte ranges of the URLs in s that name this
-// application, in order. Email addresses are left alone.
-func (p trustLinkPolicy) internalAddresses(s string) [][2]int {
-	src := []byte(s)
-	var out [][2]int
-	at := 0 // nodes come in text order; everything before at is read
-	_ = ast.Walk(trustLinkifier.Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if !entering {
-			return ast.WalkContinue, nil
-		}
-		switch n := n.(type) {
-		case *ast.Text:
-			at = max(at, n.Segment.Stop)
-		case *ast.AutoLink:
-			label := n.Label(src)
-			i := bytes.Index(src[at:], label)
-			if i < 0 {
-				break
-			}
-			start := at + i
-			at = start + len(label)
-			if n.AutoLinkType == ast.AutoLinkURL && !p.keepsTypedURL(string(n.URL(src))) {
-				out = append(out, [2]int{start, at})
-			}
-		}
-		return ast.WalkContinue, nil
-	})
-	return out
-}
-
-// keepsTypedURL reports whether a URL typed as text stays readable. One that
-// does not parse stays unless its host is recognisably this application's.
-// Only the host decides, so an external address of any scheme stays.
-func (p trustLinkPolicy) keepsTypedURL(u string) bool {
-	if parsed, err := url.Parse(u); err == nil {
-		return !p.internalHost(parsed.Hostname())
-	}
-	_, host, _ := strings.Cut(u, "://")
-	if i := strings.IndexAny(host, "/?#"); i >= 0 {
-		host = host[:i]
-	}
-	host = host[strings.LastIndex(host, "@")+1:]
-	host, _, _ = strings.Cut(host, ":")
-	if plain, err := url.PathUnescape(host); err == nil {
-		host = plain
-	}
-	return !p.internalHost(host)
-}
-
-// startsAddress reports the beginnings linkify knows an address by.
-func startsAddress(s string) bool {
-	for _, prefix := range []string{"http:", "https:", "ftp:", "www."} {
-		if strings.HasPrefix(s, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// internalAddressesInRuns is internalAddresses over the runs' joined text s,
-// where starts are the offsets the later runs begin at. In markdown the mark
-// that opens or closes a style lets linkify start right after it, so a run that
-// begins like an address is set off by a space in the text linkify reads.
-func (p trustLinkPolicy) internalAddressesInRuns(s string, starts []int) [][2]int {
-	var read strings.Builder
-	var spaces []int // where they are in the text read
-	done := 0
-	for _, at := range starts {
-		if startsAddress(s[at:]) {
-			read.WriteString(s[done:at])
-			spaces = append(spaces, read.Len())
-			read.WriteByte(' ')
-			done = at
-		}
-	}
-	read.WriteString(s[done:])
-	out := p.internalAddresses(read.String())
-	// Back to offsets in s; no address holds one of the spaces.
-	before := 0
-	for i := range out {
-		for before < len(spaces) && spaces[before] < out[i][0] {
-			before++
-		}
-		out[i][0] -= before
-		out[i][1] -= before
-	}
-	return out
-}
-
-// dropInternalURLs removes, in place, every bare URL of this application from
-// the text of a paragraph, as the link transformer removes an internal
-// autolink. A URL may be split over several styled runs, so adjacent runs are
-// read together; the label of a link that goes is read by itself. Code and the
-// labels of links that stay are left as written.
-func (p trustLinkPolicy) dropInternalURLs(inlines []export.Inline) {
-	var run []*export.Inline // adjacent text
-	flush := func() {
-		var b strings.Builder
-		var starts []int
-		for i, in := range run {
-			if i > 0 {
-				starts = append(starts, b.Len())
-			}
-			b.WriteString((*in).(export.Text).Text)
-		}
-		s := b.String()
-		drop := p.internalAddressesInRuns(s, starts)
-		start, next := 0, 0 // next is the first range not yet behind us
-		for _, in := range run {
-			t := (*in).(export.Text)
-			end := start + len(t.Text)
-			var kept strings.Builder
-			at := start
-			for next < len(drop) && drop[next][0] < end {
-				d := drop[next]
-				if d[0] > at {
-					kept.WriteString(s[at:d[0]])
-				}
-				at = max(at, min(d[1], end))
-				if d[1] > end {
-					break // it goes on in the next run
-				}
-				next++
-			}
-			kept.WriteString(s[at:end])
-			t.Text = kept.String()
-			*in = t
-			start = end
-		}
-		run = run[:0]
-	}
-	var walk func([]export.Inline)
-	walk = func(in []export.Inline) {
-		for i := range in {
-			switch v := in[i].(type) {
-			case export.Text:
-				if v.Code {
-					flush()
-				} else {
-					run = append(run, &in[i])
-				}
-			case export.Link:
-				flush()
-				if !p.keepsLink(v.Href) {
-					walk(v.Inlines)
-					flush()
-				}
-			default:
-				flush()
-			}
-		}
-	}
-	walk(inlines)
-	flush()
 }
 
 // trustElement is a table element; with no tag it only groups its children.

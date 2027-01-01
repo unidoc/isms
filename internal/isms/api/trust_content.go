@@ -117,6 +117,15 @@ func parseTrustContent(kind, body string, p trustLinkPolicy) (content *trustCont
 	return nil, nil, trustUnparseableNoEntries
 }
 
+// trustEmptiedByPolicy reports whether a body that does not parse for kind would
+// if the link policy left every address in its text. Which addresses it removes
+// depends on the hosts of the application and on what else is published.
+func trustEmptiedByPolicy(kind, body string, p trustLinkPolicy) bool {
+	p.keepAll = true
+	_, _, reason := parseTrustContent(kind, body, p)
+	return reason == ""
+}
+
 // trustTree is a parsed body with the means to render pieces of it.
 type trustTree struct {
 	md   goldmark.Markdown
@@ -494,20 +503,39 @@ type trustParseFailure struct {
 }
 
 // trustContentResult is the outcome of resolving a content document. Content is
-// nil when no approved version parses. Failed is set when the newest approved
-// version did not parse, whether or not an older one did.
+// nil when no approved version parses, or when Emptied is set. Failed is set when
+// the newest approved version did not parse, whether or not an older one did.
 type trustContentResult struct {
 	// Newest is the newest approved version, parsed or not; nil when none.
-	Newest   *trustServedVersion
-	Served   *trustServedVersion
+	Newest *trustServedVersion
+	Served *trustServedVersion
+	// Emptied is the version that would be served, had the link policy not
+	// removed all of it. Visitors then get nothing.
+	Emptied  *trustServedVersion
 	Content  *trustContent
 	Warnings []trustWarning
 	Failed   *trustParseFailure
 }
 
+// classification is that of the version visitors get, or would get once the link
+// policy leaves something of it, as when a document it links to is published.
+func (r *trustContentResult) classification() string {
+	for _, v := range []*trustServedVersion{r.Served, r.Emptied} {
+		if v != nil {
+			return v.Classification
+		}
+	}
+	return ""
+}
+
 // trustServedContent resolves what visitors get for a card, FAQ or updates
 // document: the newest approved version that parses for kind. Each version is
 // read at most once, and nothing is read past the version that parses.
+//
+// A version that is empty only because of the link policy ends the search too,
+// and nothing is served. Publishing or unpublishing another document must not
+// bring back an older version, which may be more sensitive than the one a
+// manager agreed to show.
 func (s *Server) trustServedContent(ctx context.Context, st *store.Store, orgID int, docID, kind string, p trustLinkPolicy) (*trustContentResult, error) {
 	res := &trustContentResult{}
 	newest := true
@@ -521,6 +549,10 @@ func (s *Server) trustServedContent(ctx context.Context, st *store.Store, orgID 
 				res.Failed = &trustParseFailure{Version: v.Version, Reason: reason}
 			}
 			newest = false
+			if trustEmptiedByPolicy(kind, v.Body, p) {
+				res.Emptied = v
+				return true, nil
+			}
 			return false, nil
 		}
 		res.Served, res.Content, res.Warnings = v, content, warns

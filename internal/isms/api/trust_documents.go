@@ -143,7 +143,7 @@ type trustDocInfo struct {
 // per request. Only document items: the callers that never serve cards, the FAQ
 // or updates (the document page, the overview, the NDA) pay nothing for them.
 func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []db.TrustCenterItem) (map[string]*trustDocInfo, error) {
-	docs, _, err := s.trustServableItems(ctx, orgID, items, nil)
+	docs, _, err := s.trustServableItems(ctx, orgID, items, nil, "system")
 	return docs, err
 }
 
@@ -153,8 +153,9 @@ func (s *Server) trustServableDocuments(ctx context.Context, orgID int, items []
 // retired or deleted is hidden. wantContent is asked before any repository read,
 // so a caller passes "this viewer may read the level" and a viewer who may not
 // costs nothing. The caller resolves the content, which needs the documents map
-// for its links. A nil wantContent skips every content item.
-func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.TrustCenterItem, wantContent func(db.TrustCenterItem) bool) (map[string]*trustDocInfo, map[int64]bool, error) {
+// for its links. A nil wantContent skips every content item. actor is recorded
+// for an item that is hidden.
+func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.TrustCenterItem, wantContent func(db.TrustCenterItem) bool, actor string) (map[string]*trustDocInfo, map[int64]bool, error) {
 	out := map[string]*trustDocInfo{}
 	live := map[int64]bool{}
 	var st *store.Store
@@ -179,7 +180,7 @@ func (s *Server) trustServableItems(ctx context.Context, orgID int, items []db.T
 			continue
 		}
 		if reason := trustHideReason(head); reason != "" {
-			s.hideTrustItem(ctx, orgID, it.ID, reason, "system")
+			s.hideTrustItem(ctx, orgID, it.ID, reason, actor)
 			continue
 		}
 		if it.Kind != db.TrustKindDocument {

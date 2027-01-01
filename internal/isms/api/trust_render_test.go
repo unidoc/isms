@@ -233,10 +233,10 @@ func TestRenderTrustMarkdownEditorTableHostile(t *testing.T) {
 		{"encoded internal path", `<p><a href="&#47;risks&#47;RISK-1">r</a></p>`, []string{"<p>r</p>"}, []string{"RISK-1", "<a"}},
 		// The address that was classified is the address the browser gets: one
 		// decoding of the attribute, never a second one.
-		{"once encoded dot stays encoded", `<p><a href="https://isms&amp;#46;test/risks/RISK-1">r</a></p>`,
-			[]string{`href="https://isms&amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
-		{"twice encoded dot stays encoded", `<p><a href="https://isms&amp;amp;#46;test/risks/RISK-1">r</a></p>`,
-			[]string{`href="https://isms&amp;amp;#46;test/risks/RISK-1"`}, []string{"isms.test", `isms&#46;`}},
+		{"once encoded dot stays encoded", `<p><a href="https://a.example&amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://a.example&amp;#46;test/risks/RISK-1"`}, []string{"a.example.test", `example&#46;`}},
+		{"twice encoded dot stays encoded", `<p><a href="https://a.example&amp;amp;#46;test/risks/RISK-1">r</a></p>`,
+			[]string{`href="https://a.example&amp;amp;#46;test/risks/RISK-1"`}, []string{"a.example.test", `example&#46;`}},
 		{"quote in href", `<p><a href='https://example.com/"onmouseover="x'>q</a></p>`, []string{`href="https://example.com/%22onmouseover=%22x"`}, []string{`"onmouseover="`}},
 		{"text escaped once", `<p>&lt;script&gt; &amp;lt; \* "q" 'a' &amp;amp;</p>`,
 			[]string{`<p>&lt;script&gt; &amp;lt; \* &quot;q&quot; 'a' &amp;amp;</p>`}, []string{"<script"}},
@@ -351,6 +351,7 @@ func TestRenderTrustMarkdownEditorTableTypedAddresses(t *testing.T) {
 		{"https://isms.test/risks/1、次に担当者が確認します。", "、次に担当者が確認します。"},
 		{"https://isms.test/risks/1—after dash", "—after dash"},
 		{"https://isms.test/risks/1|Approved|2026-01-01", "|Approved|2026-01-01"},
+		{"https://isms.test|Approved|2026-01-01", "|Approved|2026-01-01"},
 		{"https://isms.test—our app", "—our app"},
 		{"https://isms.test、次に", "、次に"},
 		{"https://isms.test(prod)", "(prod)"},
@@ -423,8 +424,8 @@ func TestRenderTrustMarkdownEditorTableAddressAfterStyle(t *testing.T) {
 			mark + "Link:" + mark + "https://ok.example/p end", "Link:https://ok.example/p end"})
 	}
 	cases = append(cases,
-		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:https://isms.test/1"},
-		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `"https://isms.test/1"`})
+		tc{"x:https://isms.test/1", "x:https://isms.test/1", "x:"},
+		tc{`"https://isms.test/1"`, `"https://isms.test/1"`, `""`})
 	for _, c := range cases {
 		t.Run(c.cell, func(t *testing.T) {
 			cell := visibleText(renderTrust(t, editorCell("<p>"+c.cell+"</p>")))
@@ -506,12 +507,13 @@ func TestRenderTrustMarkdownWrittenAddresses(t *testing.T) {
 	}
 }
 
-// A link typed against an address is read as part of it: none of it is shown.
+// A link typed against an address is read as a link of its own: an internal
+// one keeps only its text.
 func TestRenderTrustMarkdownAddressWithLinkAgainstIt(t *testing.T) {
 	for _, tc := range [][2]string{
-		{"ftp://files.example.com/x[risk](/risks/RISK-12)", "<p></p>"},
-		{"see https://example.com/100%,[risk](/documents/secret-doc)", "<p>see </p>"},
-		{"ftp://files.example.com/x![d](/documents/secret-doc)", "<p></p>"},
+		{"ftp://files.example.com/x[risk](/risks/RISK-12)", "<p>ftp://files.example.com/xrisk</p>"},
+		{"see https://example.com/100%,[risk](/documents/secret-doc)", "<p>see https://example.com/100%,risk</p>"},
+		{"ftp://files.example.com/x![d](/documents/secret-doc)", "<p>ftp://files.example.com/xd</p>"},
 	} {
 		t.Run(tc[0], func(t *testing.T) {
 			if got := strings.TrimSpace(renderTrust(t, tc[0])); got != tc[1] {

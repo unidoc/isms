@@ -2,8 +2,8 @@ package api
 
 import (
 	"bytes"
-	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,12 +33,20 @@ import (
 //     no text but the URL, so it is dropped), except a link to a
 //     document that is published in the same trust center, which becomes
 //     <a data-trust-document="<public id>">text</a> with no href so the page
-//     can route it in any hosting mode;
+//     can route it in any hosting mode. If it showed nothing but an address,
+//     it shows the document's title;
 //   - external http(s) links and images and mailto links are kept; every other
-//     scheme is reduced to its text;
+//     scheme is reduced to its text, as is an address a browser would read
+//     differently;
+//   - internal means this application, and hosts that only work inside a
+//     company or on one machine. An external address that carries an internal
+//     one counts as internal;
+//   - an internal address is also removed from text, from the text of a link
+//     that stays, also where it begins before the link, and from alt text, and
+//     a title holding one is left out. Code is left as written;
 //   - a written address (autolink) is its own text: an email address stays a
 //     mailto link, and any other external one that is no link stays readable.
-//     An address of this application stays hidden.
+//     An internal address stays hidden.
 
 // trustLinkPolicy says which destinations are internal and which documents a
 // link may point at.
@@ -56,6 +64,14 @@ type trustLinkPolicy struct {
 	// DocTitles maps the public id of a published document to its title; the
 	// card parser names the source of a bullet with it. Optional.
 	DocTitles map[string]string
+
+	// The hosts as mapped by withHosts.
+	apex, org string
+	mapped    bool
+	// appHostsOnly leaves company hosts out of what an address carries.
+	appHostsOnly bool
+	// keepAll leaves every address in the text; see trustEmptiedByPolicy.
+	keepAll bool
 }
 
 const trustDocAttr = "data-trust-document"
@@ -74,13 +90,17 @@ func renderTrustMarkdown(src []byte, p trustLinkPolicy) (string, error) {
 // the content parsers parse with it and render pieces of the tree with it, so
 // a bullet or an answer gets exactly the rules of a document body.
 func newTrustMarkdown(p trustLinkPolicy) goldmark.Markdown {
+	p = p.withHosts()
 	return goldmark.New(
-		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList, extension.Linkify),
-		goldmark.WithParserOptions(parser.WithASTTransformers(
-			// Tables first (lower runs earlier), so their links are rewritten too.
-			util.Prioritized(&trustTableTransformer{policy: p}, 50),
-			util.Prioritized(&trustLinkTransformer{policy: p}, 100),
-		)),
+		goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.TaskList),
+		goldmark.WithParserOptions(
+			parser.WithInlineParsers(util.Prioritized(trustLinkify{extension.NewLinkifyParser(), p}, 999)),
+			parser.WithASTTransformers(
+				// Tables first (lower runs earlier), so their links are rewritten too.
+				util.Prioritized(&trustTableTransformer{}, 50),
+				util.Prioritized(&trustLinkTransformer{policy: p}, 100),
+			),
+		),
 		goldmark.WithRendererOptions(
 			html.WithHardWraps(),
 			renderer.WithNodeRenderers(
@@ -117,14 +137,49 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 	for _, n := range breaks {
 		replaceBreak(n)
 	}
+	if t.policy.keepAll {
+		for _, n := range nodes {
+			if i, ok := n.(*ast.Image); ok {
+				if kind, _ := t.policy.classify(string(trimAddress(decodeMarkdown(i.Destination)))); kind != destKeep {
+					unwrapNode(i)
+				}
+			}
+		}
+		return
+	}
+	// Links that show something now: one that loses all of it goes.
+	var shown []*ast.Link
+	for _, n := range nodes {
+		if l, ok := n.(*ast.Link); ok && hasContent(l, src) {
+			shown = append(shown, l)
+		}
+	}
+	for i, n := range nodes {
+		if l, ok := n.(*ast.AutoLink); ok && t.policy.goesOnEscaped(l, src) {
+			l.Parent().ReplaceChild(l.Parent(), l, rawString(string(l.Label(src))))
+			nodes[i] = &ast.AutoLink{} // nothing is left to judge
+		}
+	}
+	t.policy.dropAddresses(doc, src)
 	for _, n := range nodes {
 		if n.Parent() == nil {
 			continue
 		}
 		switch n := n.(type) {
 		case *ast.Link:
-			switch kind, docID := t.policy.classify(string(n.Destination)); kind {
+			dest := n.Destination
+			if _, literal := n.AttributeString(trustLiteralAttr); !literal {
+				dest = decodeMarkdown(dest)
+			}
+			dest = trimAddress(dest)
+			// The title of a link is written as it is, that of an image decoded.
+			if t.policy.holdsAddress(string(n.Title)) || t.policy.holdsAddress(string(decodeText(n.Title))) {
+				n.Title = nil
+			}
+			switch kind, docID := t.policy.classify(string(dest)); kind {
 			case destKeep:
+				n.Destination = dest
+				n.SetAttributeString(trustLiteralAttr, true)
 			case destDocument:
 				if pub, ok := t.policy.Docs[docID]; ok {
 					n.Destination = nil
@@ -136,8 +191,16 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 				unwrapNode(n)
 			}
 		case *ast.Image:
-			if kind, _ := t.policy.classify(string(n.Destination)); kind != destKeep || isMailto(string(n.Destination)) {
+			dest := trimAddress(decodeMarkdown(n.Destination))
+			if kind, _ := t.policy.classify(string(dest)); kind != destKeep || isMailto(string(dest)) {
 				unwrapNode(n)
+				continue
+			}
+			// goldmark's image renderer decodes the destination: this makes it
+			// write the value checked here.
+			n.Destination = bytes.ReplaceAll(bytes.ReplaceAll(dest, []byte("&"), []byte("&amp;")), []byte(`\`), []byte("%5C"))
+			if t.policy.holdsAddress(string(decodeText(n.Title))) {
+				n.Title = nil
 			}
 		case *ast.AutoLink:
 			// The URL of an email autolink has no mailto:, so classify would
@@ -146,18 +209,98 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 				continue
 			}
 			u := string(n.URL(src))
-			if kind, _ := t.policy.classify(u); kind == destKeep {
+			// linkify may end an address early and make its last host look
+			// like a company one, which does not count when the whole address
+			// was judged.
+			_, whole := n.AttributeString(trustWholeAttr)
+			policy := t.policy
+			policy.appHostsOnly = whole
+			// The label is read as typed text too: a sign a browser takes into
+			// the host does not hide the address from a reader.
+			if kind, _ := policy.classify(u); kind == destKeep && (whole || len(policy.internalAddresses(u)) == 0) {
 				continue
 			}
 			// The label of an autolink is the URL itself: it is shown as text,
 			// or, for an internal address, not at all.
-			if t.policy.showsAsText(u) {
+			if whole || t.policy.showsAsText(u) {
 				n.Parent().ReplaceChild(n.Parent(), n, rawString(string(n.Label(src))))
 			} else {
 				n.Parent().RemoveChild(n.Parent(), n)
 			}
 		}
 	}
+	// A link that became text may join the text around it to an address, and a
+	// reader sees one that goes on in the text of a link that stays.
+	if len(nodes) > 0 {
+		for _, n := range nodes {
+			if l, ok := n.(*ast.AutoLink); ok && l.Parent() != nil && t.policy.goesOnInLink(l, src) {
+				l.Parent().ReplaceChild(l.Parent(), l, rawString(string(l.Label(src))))
+			}
+		}
+		t.policy.dropFrom(doc, src, dropJoined)
+		t.policy.dropFrom(doc, src, dropLinked)
+	}
+	for _, l := range slices.Backward(shown) {
+		if l.Parent() != nil && !hasContent(l, src) && !t.policy.showTitle(l) {
+			unwrapNode(l)
+		}
+	}
+}
+
+// goesOnEscaped reports that an autolink is only the start of an internal
+// address, the rest of which is written with escapes that linkify does not read.
+func (p trustLinkPolicy) goesOnEscaped(l *ast.AutoLink, src []byte) bool {
+	next, ok := l.NextSibling().(*ast.Text)
+	if !ok || l.AutoLinkType == ast.AutoLinkEmail {
+		return false
+	}
+	v := next.Segment.Value(src)
+	if len(v) == 0 || (v[0] != '&' && v[0] != '\\') {
+		return false
+	}
+	label := string(l.Label(src))
+	a, ok := p.addressAt(label+string(decodeText(v)), 0, nil)
+	return ok && a.internal && a.end > len(label)
+}
+
+// goesOnInLink reports that an autolink is only the start of an address of this
+// application, which goes on in the text of a link, or of a former one.
+func (p trustLinkPolicy) goesOnInLink(l *ast.AutoLink, src []byte) bool {
+	next := l.NextSibling()
+	for next != nil && next.Type() == ast.TypeInline && next.HasChildren() {
+		next = next.FirstChild()
+	}
+	var more string
+	switch n := next.(type) {
+	case *ast.Text:
+		more = string(decodeText(n.Segment.Value(src)))
+	case *ast.String:
+		more = string(n.Value)
+	}
+	if more == "" || l.AutoLinkType == ast.AutoLinkEmail {
+		return false
+	}
+	label := string(l.Label(src))
+	a, ok := p.addressAt(label+more, 0, nil)
+	p.appHostsOnly = true
+	return ok && a.internal && a.end > len(label) && p.carriesInternal("//"+(label + more)[:a.end])
+}
+
+// showTitle gives a link to a published document, which showed nothing but an
+// address, the document's title as its text.
+func (p trustLinkPolicy) showTitle(l *ast.Link) bool {
+	pub, ok := l.AttributeString(trustDocAttr)
+	if !ok {
+		return false
+	}
+	id, _ := pub.([]byte)
+	title := p.DocTitles[string(id)]
+	if title == "" || p.holdsAddress(title) {
+		return false
+	}
+	l.RemoveChildren(l)
+	l.AppendChild(l, rawString(title))
+	return true
 }
 
 // showsAsText reports whether an autolink that is no link stays readable: its
@@ -167,7 +310,8 @@ func (t *trustLinkTransformer) Transform(doc *ast.Document, reader text.Reader, 
 //     enough for an address with a path, nor for the schemes read in typed text;
 //   - without // the address must be plain ASCII with no path (tel:, urn:), and
 //     not http(s);
-//   - it must not name this application anywhere;
+//   - it must not name this application anywhere, and a web or ftp address
+//     must be one that stays when typed as text;
 //   - it must not hold "](": a link typed against an address is read as part
 //     of it, with the link's target.
 func (p trustLinkPolicy) showsAsText(u string) bool {
@@ -191,6 +335,9 @@ func (p trustLinkPolicy) showsAsText(u string) bool {
 			return false
 		}
 	} else if web || hasSlash(rest) || !plainASCII(unescapeValid(rest)) {
+		return false
+	}
+	if (web || scheme == "ftp") && !p.keepsTypedURL(u) || len(p.internalAddresses(u)) > 0 {
 		return false
 	}
 	read := strings.ToLower(u + " " + unescapeValid(u))
@@ -263,22 +410,25 @@ const (
 	destDocument                 // internal link that may point at a published document
 )
 
-func isMailto(dest string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(dest)), "mailto:")
+// trimAddress cuts what a browser cuts from both ends of an address.
+func trimAddress(b []byte) []byte {
+	return bytes.TrimFunc(b, func(r rune) bool { return r <= ' ' })
 }
 
-// classify decides what happens to a link destination. For destDocument the
-// second result is the lowercase document id the destination names.
+func isMailto(dest string) bool {
+	return strings.HasPrefix(strings.ToLower(dest), "mailto:")
+}
+
+// classify decides what happens to a link destination, given decoded as it will
+// be written. For destDocument the second result is the lowercase document id
+// the destination names.
 func (p trustLinkPolicy) classify(dest string) (destKind, string) {
-	dest = strings.TrimSpace(dest)
-	if dest == "" {
-		return destText, ""
-	}
+	// A fragment stays on the page however it is read.
 	if strings.HasPrefix(dest, "#") {
 		return destKeep, ""
 	}
-	u, err := url.Parse(dest)
-	if err != nil {
+	u, ok := oneReading(dest)
+	if dest == "" || !ok {
 		return destText, ""
 	}
 	scheme := strings.ToLower(u.Scheme)
@@ -295,10 +445,15 @@ func (p trustLinkPolicy) classify(dest string) (destKind, string) {
 	default:
 		return destText, ""
 	}
-	if !p.internalHost(u.Hostname()) {
-		return destKeep, ""
+	switch p.hostKind(u.Hostname()) {
+	case hostApp:
+		return p.internalPath(u.Path)
+	case hostPublic:
+		if userinfo, _, rest := splitAddress(dest); !p.carriesInternal(userinfo) && !p.carriesInternal(rest) {
+			return destKeep, ""
+		}
 	}
-	return p.internalPath(u.Path)
+	return destText, ""
 }
 
 // internalPath classifies a path that is known to be inside the application.
@@ -319,17 +474,6 @@ func (p trustLinkPolicy) internalPath(path string) (destKind, string) {
 		}
 	}
 	return destText, ""
-}
-
-func (p trustLinkPolicy) internalHost(host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == "" {
-		return false
-	}
-	if a := strings.ToLower(p.ApexHost); a != "" && (host == a || strings.HasSuffix(host, "."+a)) {
-		return true
-	}
-	return p.OrgHost != "" && host == strings.ToLower(p.OrgHost)
 }
 
 // trustLinkRenderer renders ast.Link like goldmark's own renderer, plus the

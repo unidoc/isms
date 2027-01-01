@@ -1,6 +1,6 @@
 """Authentication and authorization tests."""
 import requests
-from conftest import API, ADMIN_EMAIL, ADMIN_PASSWORD, READER_EMAIL, READER_PASSWORD, ORG_SLUG
+from conftest import ADMIN_EMAIL, ADMIN_PASSWORD, READER_EMAIL, READER_PASSWORD, ORG_SLUG
 
 
 def test_login_admin(api_url):

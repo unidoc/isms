@@ -180,7 +180,7 @@ func (s *Server) handleCreateTrustContent(c echo.Context) error {
 	if err != nil {
 		return trustInternalError(c, "reading trust center item", err)
 	}
-	row, err := s.trustManagerRow(c, orgID, &st, created)
+	row, err := s.trustManagerRow(c, orgID, &trustManagerRead{st: st}, created)
 	if err != nil {
 		return err
 	}
@@ -294,6 +294,7 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 	if err != nil {
 		return trustInternalError(c, "opening repository", err)
 	}
+	read := trustManagerRead{st: st}
 	if it.HiddenAt != nil {
 		head, err := s.trustDocumentHead(ctx, st, orgID, it.Reference)
 		if err != nil {
@@ -306,7 +307,7 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 		// confirmation as publishing applies: the document may have been
 		// reclassified while it was hidden.
 		if it.AccessLevel == db.TrustAccessPublic && !req.ConfirmClassification {
-			res, err := s.trustServedContent(ctx, st, orgID, it.Reference, it.Kind, trustLinkPolicy{})
+			res, err := s.trustManagerServed(c, orgID, &read, it)
 			if err != nil {
 				return trustInternalError(c, "resolving served version", err)
 			}
@@ -328,7 +329,7 @@ func (s *Server) handleRepublishTrustContentItem(c echo.Context) error {
 			return trustInternalError(c, "reading trust center item", err)
 		}
 	}
-	row, err := s.trustManagerRow(c, orgID, &st, it)
+	row, err := s.trustManagerRow(c, orgID, &read, it)
 	if err != nil {
 		return err
 	}
@@ -359,11 +360,11 @@ type trustManagerParseError struct {
 	Reason  string `json:"reason"`
 }
 
-func (s *Server) trustManagerContentFor(c echo.Context, st *store.Store, orgID int, it *db.TrustCenterItem, row *trustManagerItem) *trustManagerContent {
+func (s *Server) trustManagerContentFor(c echo.Context, read *trustManagerRead, orgID int, it *db.TrustCenterItem, row *trustManagerItem) *trustManagerContent {
 	ctx := c.Request().Context()
 	out := &trustManagerContent{DocumentID: it.Reference, Title: it.Reference, Warnings: []trustWarning{}}
 	failed := false
-	head, err := s.trustDocumentHead(ctx, st, orgID, it.Reference)
+	head, err := s.trustDocumentHead(ctx, read.st, orgID, it.Reference)
 	if err != nil {
 		log.Printf("trust center: org %d item %d document %s: %v", orgID, it.ID, it.Reference, err)
 		failed = true
@@ -377,7 +378,7 @@ func (s *Server) trustManagerContentFor(c echo.Context, st *store.Store, orgID i
 			out.Title, out.DocumentStatus = head.Title, head.Status
 		}
 	}
-	res, err := s.trustServedContent(ctx, st, orgID, it.Reference, it.Kind, trustLinkPolicy{})
+	res, err := s.trustManagerServed(c, orgID, read, it)
 	if err != nil {
 		log.Printf("trust center: org %d item %d document %s: %v", orgID, it.ID, it.Reference, err)
 		failed = true

@@ -4,7 +4,6 @@ Tests the full change request lifecycle including
 priority, category, risk assessment, and status transitions.
 """
 import requests
-from conftest import READER_EMAIL, ADMIN_EMAIL
 
 
 class TestChangesCRUD:

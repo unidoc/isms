@@ -383,6 +383,14 @@ func pathGoesOn(s string, k int) int {
 			return k + size
 		}
 	}
+	// Most often the next few bytes show it. A match at their end may be none
+	// with what follows.
+	if near := s[k:min(len(s), k+48)]; !cell {
+		end := strings.IndexFunc(near, func(r rune) bool { return pathEnd(r) || r == '|' })
+		if at := pathSyntax.FindStringIndex(near); end < 0 && at != nil && at[1] < len(near) {
+			return k + at[0] + 1
+		}
+	}
 	tail := s[k:min(len(s), k+far)]
 	end := strings.IndexFunc(tail, func(r rune) bool { return pathEnd(r) || r == '|' && !cell })
 	cut := end < 0 && len(tail) == far

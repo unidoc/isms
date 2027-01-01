@@ -230,7 +230,7 @@ func TestTrustLinkPolicyTime(t *testing.T) {
 		"http://a.example/x,http://localhost,", "_http://a.example/x,http://localhost,", "http://a.b,http://é.b,", "(http://a.example/,", "http://a.example&#46;", "a&#46;", "http://intranet/1を2027-01-15", "http://intranet/1を1/2", "https://isms。ａ", "https://a。ａ。", "https://" + strings.Repeat("a。", 60) + " ", "https://e.example/?u=https://a&b@", "https://e.example/?u=https://app-{e}.",
 		"https://e.example/?u=https://a" + strings.Repeat("&b@c", 50_000), "https://e.example/?u=https://a" + strings.Repeat("。ａ", 30_000), "https://e.example/?u=https://a" + strings.Repeat("{e}", 60_000), "http://intranet/1" + strings.Repeat("を1/2", 25_000),
 		"http://intranet/" + strings.Repeat("1を", 20_000) + "/", "http://intranet/" + strings.Repeat("|", 100_000) + "/", "http://a.example/?u=http://intranet/x" + strings.Repeat("|", 100_000),
-		"https://" + distinctRunes(100_000), "https://" + distinctRunes(900) + ".example ", "https://e.example/?u=https://" + distinctRunes(900) + ".example ", "https://isms.test/を", "http://intranetを",
+		"https://" + distinctRunes(100_000), "https://" + distinctRunes(900) + ".example ", "https://e.example/?u=https://" + distinctRunes(900) + ".example ", "https://isms.test/を", "http://intranetを", "https://isms.test" + strings.Repeat("/をa", 20_000),
 	} {
 		const size = 100_000
 		md := strings.Repeat(piece, max(1, size/len(piece)))

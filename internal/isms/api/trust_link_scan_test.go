@@ -215,8 +215,9 @@ func TestTrustLinkPolicyPublishedDocumentTitle(t *testing.T) {
 }
 
 // A text of many address beginnings renders in about the time its length
-// takes. The limit is far above that, for a slow machine, and far below what
-// reading the text over for each beginning takes.
+// takes. The limit is far above that, for a slow machine, and below what reading
+// the text over for each beginning takes. The sizes are kept small, for the
+// package has two minutes in CI.
 func TestTrustLinkPolicyTime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
@@ -229,14 +230,26 @@ func TestTrustLinkPolicyTime(t *testing.T) {
 		"http://a.example/x,http://localhost,", "_http://a.example/x,http://localhost,", "http://a.b,http://é.b,", "(http://a.example/,", "http://a.example&#46;", "a&#46;", "http://intranet/1を2027-01-15", "http://intranet/1を1/2", "https://isms。ａ", "https://a。ａ。", "https://" + strings.Repeat("a。", 60) + " ", "https://e.example/?u=https://a&b@", "https://e.example/?u=https://app-{e}.",
 		"https://e.example/?u=https://a" + strings.Repeat("&b@c", 50_000), "https://e.example/?u=https://a" + strings.Repeat("。ａ", 30_000), "https://e.example/?u=https://a" + strings.Repeat("{e}", 60_000), "http://intranet/1" + strings.Repeat("を1/2", 25_000),
 		"http://intranet/" + strings.Repeat("1を", 20_000) + "/", "http://intranet/" + strings.Repeat("|", 100_000) + "/", "http://a.example/?u=http://intranet/x" + strings.Repeat("|", 100_000),
+		"https://" + distinctRunes(100_000), "https://" + distinctRunes(900) + ".example ", "https://e.example/?u=https://" + distinctRunes(900) + ".example ", "https://isms.test/を", "http://intranetを",
 	} {
-		md := strings.Repeat(piece, 200_000/len(piece))
+		const size = 100_000
+		md := strings.Repeat(piece, max(1, size/len(piece)))
 		start := time.Now()
 		renderTrust(t, md)
-		if took := time.Since(start); took > 10*time.Second {
-			t.Errorf("%q: 200 KB took %v", piece, took)
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("%.60q: %d bytes took %v", piece, len(md), took)
 		}
 	}
+}
+
+// distinctRunes is a name of n bytes in which no character comes twice, the
+// slowest to map.
+func distinctRunes(n int) string {
+	var b strings.Builder
+	for r := '一'; b.Len() < n; r++ {
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // Ten times the text takes about ten times as long. Reading on to the end of the
@@ -245,7 +258,7 @@ func TestTrustLinkPolicyTimeGrowth(t *testing.T) {
 	if testing.Short() {
 		t.Skip("timing")
 	}
-	for _, piece := range []string{"_http://a.example/x,http://localhost,", "_http://a.b,http://é.b,", "_http://[a]"} {
+	for _, piece := range []string{"_http://a.example/x,http://localhost,", "_http://a.b,http://é.b,", "_http://[a]", "*a*-https://b.cc "} {
 		took := func(size int) time.Duration {
 			best := time.Hour
 			for range 3 {
@@ -255,8 +268,8 @@ func TestTrustLinkPolicyTimeGrowth(t *testing.T) {
 			}
 			return best
 		}
-		if short, long := took(200_000), took(2_000_000); long > 25*short {
-			t.Errorf("%q: 200 KB took %v, 2 MB %v", piece, short, long)
+		if short, long := took(50_000), took(500_000); long > 25*short {
+			t.Errorf("%q: 50 KB took %v, 500 KB %v", piece, short, long)
 		}
 	}
 }

@@ -97,6 +97,57 @@ func TestTrustLinkPolicyTextAgainstPath(t *testing.T) {
 	assertShown(t, [][]string{{"https://ext.example/a|b|c", "https://ext.example/a|b|c"}, {"https://ext.example/1を参照", "https://ext.example/1を参照"}})
 }
 
+// Text written against the slash at the end of an internal address stays when it
+// begins with a particle; a folder or file of that script goes.
+func TestTrustLinkPolicyTextAgainstSlash(t *testing.T) {
+	for _, text := range []string{
+		"を参照してください。", "をご覧ください", "をISO担当に確認", "を2027-01-15までに", "にアクセス", "にあります。", "は社内のみ", "から確認", "のご案内", "です。", "で",
+	} {
+		for _, own := range []string{"https://isms.test/", "http://intranet/", "http://localhost:3000/", "https://isms.test/risks/", "https://ext.example/?u=https://isms.test/"} {
+			assertShown(t, [][]string{{"詳細は " + own + text, "詳細は " + text}})
+		}
+		assertShown(t, [][]string{{"https://ext.example/" + text, "https://ext.example/" + text}})
+	}
+	for _, path := range []string{"文書/SECRET", "文書", "はじめに", "のれん", "にほんご", "を文書/SECRET", "を文書.pdf", "をa?id=SECRET", "からだ", "サーバ"} {
+		assertShown(t, [][]string{{"go http://intranet/" + path + " now", "go  now"}})
+	}
+}
+
+// Text written against a company host of one name stays.
+func TestTrustLinkPolicyTextAgainstName(t *testing.T) {
+	assertShown(t, [][]string{
+		{"社内Wikiは https://intranetにあります。", "社内Wikiは にあります。"},
+		{"http://localhostを開いてください", "を開いてください"},
+		{"http://localhostをISO担当に確認", "をISO担当に確認"},
+		{"http://localhost:3000を開いて", "を開いて"},
+		{"http://intranetは:", "は:"},
+		{"请打开http://intranet查看", "请打开查看"},
+		{"http://intranetได้", "ได้"},
+		// Letters of other scripts, a path or another part belong to the name.
+		{"go http://größe now", "go  now"},
+		{"go http://ab文書/SECRET now", "go  now"},
+		{"go http://文書 now", "go  now"},
+		{"go http://ab文書.local now", "go  now"},
+		{"https://intranet。ＯＫ", "https://intranet。ＯＫ"},
+		{"https://ext.exampleを参照", "https://ext.exampleを参照"},
+	})
+}
+
+// A host too long to open is not mapped, but the own name at its end is found.
+func TestTrustLinkPolicyLongHost(t *testing.T) {
+	for _, long := range []string{strings.Repeat("a", 1100), strings.Repeat("a.", 600) + "b", strings.Repeat("文", 400), strings.Repeat("%61", 400)} {
+		own := "https://" + long + ".isms.test/SECRET"
+		for _, md := range []string{own, "[" + own + "](https://ext.example)", "[x](" + own + ")", "https://ext.example/?u=" + own} {
+			if got := renderTrust(t, md); strings.Contains(got, "SECRET") {
+				t.Errorf("%.20q: %s", long, got[max(0, len(got)-200):])
+			}
+		}
+		if got := renderTrust(t, "https://"+long+".ext.example/KEPT"); !strings.Contains(got, "KEPT") {
+			t.Errorf("%.20q: external address is gone", long)
+		}
+	}
+}
+
 // Text is decoded once and as it is rendered, so what stays of it reads the
 // same and an own host is found however it is written.
 func TestTrustLinkPolicyDecodedOnce(t *testing.T) {

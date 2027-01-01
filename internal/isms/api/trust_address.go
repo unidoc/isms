@@ -36,6 +36,10 @@ const (
 // trustIDNA maps a host name as browsers do.
 var trustIDNA = idna.New(idna.MapForLookup(), idna.Transitional(false), idna.StrictDomainName(false), idna.CheckHyphens(false))
 
+// maxHost is more bytes than the longest name a browser can open has, however it
+// is written. Mapping takes the square of the length.
+const maxHost = 1000
+
 // mapHost is the form hosts are compared in.
 func mapHost(host string) (string, bool) {
 	host = unescapeValid(host)
@@ -45,6 +49,9 @@ func mapHost(host string) (string, bool) {
 			return "", false
 		}
 		return addr.Unmap().String(), true
+	}
+	if len(host) > maxHost {
+		return "", false
 	}
 	host, err := trustIDNA.ToASCII(host)
 	host = strings.TrimRight(strings.ToLower(host), ".")
@@ -84,6 +91,13 @@ func (p trustLinkPolicy) hostKind(host string) hostKind {
 			}
 			return r
 		}, unescapeValid(host))
+		// The end of a name that is too long tells whose it is.
+		if cut := len(visible) - maxHost/2; cut > maxHost/2 {
+			for !utf8.RuneStart(visible[cut]) {
+				cut++
+			}
+			visible = visible[cut:]
+		}
 		if name, ok = mapHost(visible); ok && own(name) {
 			return hostApp
 		}
@@ -346,16 +360,28 @@ var unspaced = []*unicode.RangeTable{
 var pathSyntax = regexp.MustCompile(`[=\\]|[^0-9]/|/(?:[^0-9]|$)|\?[0-9A-Za-z%]|` +
 	`[^\x00-\x7f]\.[A-Za-z][0-9A-Za-z]{1,4}(?:[^0-9A-Za-z]|$)|\.[A-Za-z][0-9A-Za-z]{1,4}[^0-9A-Za-z]*$`)
 
+// particle is how Japanese text goes on behind a name. No file or folder is
+// called so: a word such as はじめに begins with the same letter, but goes on in
+// Hiragana.
+var particle = regexp.MustCompile(`^(?:を|です|(?:[にはがでとのへもや]|から|まで|より|には|では|とは|にて|への|との|での)` +
+	`(?:[^\p{Hiragana}]|$|[ごお]|あり|ある|あっ|なり|なる|なっ|ない|こちら))`)
+
 // pathGoesOn reads the path of an address at s[k:]. It returns 0 when text
-// written against the path begins there: a cell sign, or a word of a script
-// without spaces after a letter or digit. Otherwise it returns up to where the
-// path is known to go, so that no stretch is looked at twice.
+// written against the path begins there: a cell sign, a word of a script
+// without spaces after a letter or digit, or a particle after a slash.
+// Otherwise it returns up to where the path is known to go, so that no stretch
+// is looked at twice.
 func pathGoesOn(s string, k int) int {
 	const far = 512 // as far as is looked; the path goes on when that is not enough
 	r, size := utf8.DecodeRuneInString(s[k:])
 	cell := r == '|'
-	if !cell && !(r >= utf8.RuneSelf && (asciiAlnum(rune(s[k-1])) || s[k-1] == ')') && unicode.In(r, unspaced...)) {
-		return k + size
+	if !cell {
+		before := rune(s[k-1])
+		word := (asciiAlnum(before) || before == ')') && unicode.In(r, unspaced...) ||
+			before == '/' && unicode.Is(unicode.Hiragana, r) && particle.MatchString(s[k:min(len(s), k+32)])
+		if r < utf8.RuneSelf || !word {
+			return k + size
+		}
 	}
 	tail := s[k:min(len(s), k+far)]
 	end := strings.IndexFunc(tail, func(r rune) bool { return pathEnd(r) || r == '|' && !cell })
@@ -462,11 +488,11 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 	} else {
 		j = h + p.hostLength(s[h:])
 	}
-	own := false // the host itself is not shown
+	own, sign := false, false // the host itself is not shown; it holds a placeholder
 	if n, unreadable := p.placeholderHost(s[h:], j-h); unreadable {
 		return none, false
 	} else if h+n > j {
-		j, own = h+n, true
+		j, own, sign = h+n, true, true
 	}
 	if strings.Trim(s[h:j], ".-_%") == "" {
 		return none, false
@@ -530,6 +556,11 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		}
 		end -= size
 	}
+	if end <= j && !sign {
+		if k := p.nameEnd(s[h:end]); k > 0 {
+			return typedAddress{h + k, true}, true
+		}
+	}
 	url := s[i:end]
 	if www {
 		url = "http://" + url
@@ -555,15 +586,35 @@ func (p trustLinkPolicy) addressAt(s string, i int, bounds []int) (typedAddress,
 		}
 	}
 	// Or other styled text written against it.
-	for _, b := range bounds {
-		if b > h && b < j {
-			kind := p.hostKind(s[h:b])
-			if kind == hostApp || (kind == hostCompany && strings.Contains(s[h:b], ".")) {
-				return typedAddress{b, true}, true
-			}
+	first, _ := slices.BinarySearch(bounds, h+1)
+	for _, b := range bounds[first:] {
+		if b >= j || b > h+maxHost {
+			break
+		}
+		kind := p.hostKind(s[h:b])
+		if kind == hostApp || (kind == hostCompany && strings.Contains(s[h:b], ".")) {
+			return typedAddress{b, true}, true
 		}
 	}
 	return typedAddress{end, false}, true
+}
+
+// nameEnd is where a company host of one name ends in host when text of a script
+// without spaces is written against it, as in https://intranetにあります; 0 when
+// there is none. With the text it would still be one name.
+func (p trustLinkPolicy) nameEnd(host string) int {
+	k := strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf })
+	if k <= 0 || strings.Contains(strings.TrimRight(host, "."), ".") {
+		return 0
+	}
+	if r, _ := utf8.DecodeRuneInString(host[k:]); !unicode.In(r, unspaced...) || p.hostKind(host[:k]) != hostCompany {
+		return 0
+	}
+	// Another full stop makes it a name of several parts, see hostLength.
+	if strings.ContainsAny(host[k:], dotVariants) {
+		return 0
+	}
+	return k
 }
 
 // carrierEnd is where an address that carries an internal one ends, s being the
@@ -622,7 +673,11 @@ func (p trustLinkPolicy) carriesInternal(s string) bool {
 		if p.namesInternal(s) {
 			return true
 		}
-		s = unescapeValid(s)
+		decoded := unescapeValid(s)
+		if decoded == s {
+			break
+		}
+		s = decoded
 	}
 	return false
 }
